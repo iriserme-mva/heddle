@@ -94,6 +94,48 @@ if(WIN32)
     target_link_libraries(heddle_repro PRIVATE ws2_32 winmm)
 endif()
 
+# ---- loader (standalone VST3 loader: host the REAL HeddleProxy outside
+#      Ableton, with a fake OSC surface + an in-process crash-dump handler) --
+# heddle_loader <path-to-HeddleProxy.vst3> [listenPort=9100]
+#
+# Why: the 0.1.14c field crash left NO minidump — consistent with Ableton
+# killing the process (TerminateProcess/ExitProcess) WITHOUT an in-DLL
+# exception, so the in-DLL SEH vector handler never fires. Hosting the real
+# plugin in our process (no external killer) means any genuine fatal exception
+# reaches the in-process handler and dumps. Same host-side module set as the
+# repro CLI (juce_gui_basics for the control window, audio_processors for the
+# AudioPluginFormatManager). NO juce_audio_plugin_client (same ODR reason as
+# smoke/render) and NO heddle_core — the loader sends raw OSC via its own
+# socket and pre-configures the plugin through setStateInformation. dbghelp
+# for the in-process minidump; /utf-8 so the em-dash literals survive.
+add_executable(heddle_loader
+    src/loader.cpp
+)
+target_link_libraries(heddle_loader
+    PRIVATE
+        juce::juce_core
+        juce::juce_events
+        juce::juce_graphics
+        juce::juce_gui_basics
+        juce::juce_audio_processors
+)
+target_compile_definitions(heddle_loader PRIVATE JUCE_WEB_BROWSER=0)
+target_compile_definitions(heddle_loader PRIVATE JUCE_USE_CURL=0)
+target_compile_definitions(heddle_loader PRIVATE JUCE_PLUGINHOST_VST3=1)
+# Needed for MessageManager::runDispatchLoopUntil (JUCE 8 disables the modal
+# dispatch loop by default).
+target_compile_definitions(heddle_loader PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1)
+if(MSVC)
+    # loader.cpp contains UTF-8 literals (em dashes) — compile as UTF-8 so
+    # wide-string conversion does not mangle them.
+    target_compile_options(heddle_loader PRIVATE /utf-8)
+endif()
+if(WIN32)
+    # ws2_32 (the fake OSC surface socket), winmm (JUCE), dbghelp (the
+    # in-process minidump).
+    target_link_libraries(heddle_loader PRIVATE ws2_32 winmm dbghelp)
+endif()
+
 # ---- render CLI (offline audio->audio) ------------------------------------
 # heddle-render <input.wav> <chain.json> <output.wav> [--bits 16|24|32]
 #
