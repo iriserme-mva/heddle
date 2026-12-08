@@ -44,9 +44,13 @@ current after every session** — last section first.
 - ✏️ **00010 rename:** proposed Rack+Link (alts: Core+Relay, Host+Remote) —
   awaiting Miha's pick; deliberately NOT in this ship (bundle ids + field-log
   grep churn).
-- 📮 Ship per the new rule; user acceptance protocol: delete all versions →
-  install to a custom path → uninstall → reinstall → must land at the
-  remembered custom path; remember.log line must end `reg=ok`.
+- 📮 **Delivered 2026-12-08 ~21:20 CET:** email to neworldemancer@gmail.com
+  (Sent UID 79, 27.6 MB with attachment, probe-verified) + Telegram DM
+  (file_id returned). Artifact `heddle-0.1.15-20261208-5ab02d5-setup-x64`:
+  MSI 27,054,080 B sha256 `a75ad3429cdf…`; plain 7z 20,204,557 B sha256
+  `b65e89559746…`, extensionless entry. User acceptance protocol: delete
+  all versions → install to a custom path → uninstall → reinstall → must
+  land at the remembered custom path; remember.log line must end `reg=ok`.
 
 ## Installer remember-paths: root-caused, fixed, silent-cycle verified (2026-12-08)
 
