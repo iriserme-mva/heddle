@@ -48,7 +48,10 @@ current after every session** — last section first.
   the SECOND reinstall run with both remembered custom paths prefilled
   (`D:\Program Files\samples\Heddle\` + `D:\Program Files\VST Plug-ins
   x64\VST3\`). First field proof the remember-paths CA works (the key was
-  never written by any build before the 6da6fcd fix).
+  never written by any build before the 6da6fcd fix). NOTE: the cycle ran
+  on **0.1.15** (the CA fix shipped there); the 0.1.15 `run-loader-test.bat`
+  parse bug is what he hit (". was unexpected at this time") — fixed in
+  0.1.16, pending his field install.
 
 ## 0.1.15: single-MSI ship format + loader bridge autoload fix (2026-12-08)
 
