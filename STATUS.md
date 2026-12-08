@@ -38,10 +38,11 @@ current after every session** — last section first.
   preserved across install → uninstall (keys survive) → reinstall; loader
   exe/bat/fallback bundles installed and removed; remember.log `reg=ok`;
   T4 defaults + CA writes. Core tests 79/79.
-- 📧 Emailed (supersedes 0.1.15, whose bat is broken). User mid-acceptance
-  on 0.1.15 at non-default `D:\Program Files\samples\Heddle` — remember key
-  + prefill carries it over; interim workaround for the broken 0.1.15 bat:
-  run `heddle_loader.exe 9100` directly from the loader dir.
+- 📧 Emailed, Sent UID 81 (supersedes 0.1.15, whose bat is broken). User
+  mid-acceptance on 0.1.15 at non-default `D:\Program Files\samples\Heddle`
+  — remember key + prefill carries it over; interim workaround for the
+  broken 0.1.15 bat: run `heddle_loader.exe 9100` directly from the loader
+  dir. Docs commit `8b597bc`.
 
 ## 0.1.15: single-MSI ship format + loader bridge autoload fix (2026-12-08)
 
