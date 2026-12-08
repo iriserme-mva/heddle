@@ -3,6 +3,46 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.16: Rack+Link rename + launcher bat fix (2026-12-08)
+
+- 🏷️ **Task 00010 (user-picked pair: Rack + Link):** `HeddleProxy.vst3` →
+  `HeddleRack.vst3`, `HeddleBridge.vst3` → `HeddleLink.vst3` — bundle outputs,
+  DAW display names (getName + editor title), BUNDLE_IDs (`com.heddle.rack` /
+  `com.heddle.link`), RUN-banner tokens (`plugin=HeddleRack/HeddleLink`), MSI
+  directories + Source paths, staging/ship scripts, bat, both READMEs (+
+  rename map). Deliberately KEPT legacy: field-log dirs (`~\HeddleProxy\`,
+  `~\HeddleBridge\` — where debug.log lives), ring names (`heddle.bridge.in/out`),
+  the `heddle-proxy.exe` tool, bridge `kAppName` (doubles as settings dir).
+  Loader discovery tries the current name first, then the legacy name — old
+  bundles keep working (verified: legacy-name stage loads both).
+- 🐛 **Launcher bat fix (user-reported in the field):** the 0.1.15
+  `run-loader-test.bat` died with ". was unexpected at this time" — cmd.exe
+  mis-parses quotes/parens inside `if (...)` echo blocks (introduced by my
+  0.1.15 edit). Rewritten with goto labels, zero parenthesized blocks;
+  `%~dp0` kept (works from ANY install dir, incl. non-default). Verified:
+  S1 clean no-exe message, S2 new-name discovery (Rack+Link load +
+  instantiate), S3 legacy-name discovery.
+- 🔢 **Stale JUCE `_resources.rc`:** bundles renamed but inner PEs still
+  stamped 0.1.15/HeddleProxy — JUCE does NOT rewrite `_resources.rc` on
+  reconfigure. Deleted the 3 stale ones + rebuilt → inner PEs now 0.1.16 +
+  ProductName HeddleRack/HeddleLink. LESSON: after any PRODUCT_NAME/VERSION
+  change, delete `*/*_plugin_artefacts/JuceLibraryCode/*_resources.rc` and
+  rebuild, or the PE stamp silently lags.
+- 📦 **Ship:** commit `22133b3` → `heddle-0.1.16-20261208-22133b3-setup-x64.msi`
+  (27,054,080 B, sha256 4e7c675a197c…) + plain 7z (round-trip OK,
+  extensionless entry). Dark-verified: CA Binary stream / `After="InstallFiles"`
+  / `NOT REMOVE` / both RegistrySearches / Rack+Link dirs / loader dir /
+  Version 0.1.16.0.
+- ✅ **Silent cycle 30/30 PASS** (per-user variant; ICE38+ICE64 suppressed
+  for the test build only — real per-machine MSI unaffected): custom paths
+  preserved across install → uninstall (keys survive) → reinstall; loader
+  exe/bat/fallback bundles installed and removed; remember.log `reg=ok`;
+  T4 defaults + CA writes. Core tests 79/79.
+- 📧 Emailed (supersedes 0.1.15, whose bat is broken). User mid-acceptance
+  on 0.1.15 at non-default `D:\Program Files\samples\Heddle` — remember key
+  + prefill carries it over; interim workaround for the broken 0.1.15 bat:
+  run `heddle_loader.exe 9100` directly from the loader dir.
+
 ## 0.1.15: single-MSI ship format + loader bridge autoload fix (2026-12-08)
 
 - 🎯 User ship rules (voice, 2026-12-08): **commit first → build → ship**;
