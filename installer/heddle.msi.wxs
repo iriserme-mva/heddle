@@ -36,7 +36,7 @@
 
   <Product Id="*"
            Name="Heddle"
-           Version="0.1.14.0"
+           Version="0.1.15.0"
            Manufacturer="iriserme-mva"
            Language="1033"
            UpgradeCode="7A1B6E52-9C3F-4D2A-B4E1-6F0D5C8A3E91">
@@ -56,9 +56,9 @@
     <!-- License agreement dialog (0.1.14): WiX's stock WixUI_InstallDir flow
          opens LicenseAgreementDlg between WelcomeDlg and the directory dialog
          IFF WixUILicenseRtf is set (the stock UI fragment conditions its
-         Next/Back routing on it). Source is relative to the .wxs file
-         (installer\), not the staged dist, like HeddleRememberPaths.vbs. -->
-    <Property Id="WixUILicenseRtf" Value="$(var.HEDDLE_SRC)\..\installer\HeddleLicense.rtf"/>
+         Next/Back routing on it). Staged into the ship root by
+         scripts/make_ship_pkg.py (referenced as $(var.HEDDLE_SRC)\file). -->
+    <Property Id="WixUILicenseRtf" Value="$(var.HEDDLE_SRC)\HeddleLicense.rtf"/>
 
     <!-- Editable VST3 plugin location. Default = the machine-wide VST3
          discovery folder (C:\Program Files\Common Files\VST3). The user can
@@ -144,7 +144,7 @@
          leaves it, and the next install's RegistrySearch pre-fills the fields.
          Return=ignore: a remember failure must never abort a good install. -->
     <Binary Id="HeddleRememberPathsVbsBin"
-            SourceFile="$(var.HEDDLE_SRC)\..\installer\HeddleRememberPaths.vbs"/>
+            SourceFile="$(var.HEDDLE_SRC)\HeddleRememberPaths.vbs"/>
     <CustomAction Id="HeddleRememberPaths"
                   BinaryKey="HeddleRememberPathsVbsBin"
                   VBScriptCall="HeddleRememberPaths"
@@ -270,12 +270,55 @@
             <File Id="fLicense" Source="$(var.HEDDLE_SRC)\LICENSE"
                   KeyPath="yes" Checksum="yes"/>
             <File Id="fReadme" Source="$(var.HEDDLE_SRC)\README.txt"/>
-            <!-- VBScript for the remember-paths custom action (FileKey
-                 HeddleRememberPathsVbs). Source is relative to the .wxs file
-                 (installer\), not the staged dist. -->
-            <File Id="HeddleRememberPathsVbs" Source="$(var.HEDDLE_SRC)\..\installer\HeddleRememberPaths.vbs"/>
             <RemoveFolder Id="CleanBinDir" Directory="BINDIR" On="uninstall"/>
           </Component>
+
+          <!-- Test loader (task 00006, 2026-12-08): the standalone VST3
+               drag-and-drop harness now ships INSIDE the main MSI - no more
+               side-MSI (one artifact to track, one place for versions). It
+               lives under the user-chosen INSTALLDIR (\loader), so it moves
+               with the remembered install path. The vst3\ fallback bundles
+               are the loader exe's last-resort discovery (registry remember
+               -> remember.log -> Common Files -> bundled). Fixed component
+               GUIDs: they MUST stay stable across builds or upgrades break. -->
+          <Directory Id="LOADERDIR" Name="loader">
+            <Component Id="cmpLoaderExe" Guid="7A10C4E2-3F5B-4A6D-9E81-2B4C6D8A0F13">
+              <File Id="fLoaderExe" Source="$(var.HEDDLE_SRC)\loader\heddle_loader.exe"
+                    KeyPath="yes" Checksum="yes"/>
+            </Component>
+            <Component Id="cmpLoaderBat" Guid="8B21D5F3-4A6C-4B7E-8F92-3C5D7E9B1A24">
+              <File Id="fLoaderBat" Source="$(var.HEDDLE_SRC)\loader\run-loader-test.bat"
+                    KeyPath="yes"/>
+            </Component>
+            <Component Id="cmpLoaderReadme" Guid="9C32E6A4-5B7D-4C8F-9AA3-4D6E8FAC2B35">
+              <File Id="fLoaderReadme" Source="$(var.HEDDLE_SRC)\loader\README-loader.txt"
+                    KeyPath="yes"/>
+            </Component>
+            <Directory Id="LoaderVstDir" Name="vst3">
+              <Directory Id="LoaderVstProxy" Name="HeddleProxy.vst3">
+                <Directory Id="LoaderVstProxyC" Name="Contents">
+                  <Directory Id="LoaderVstProxyW" Name="x86_64-win">
+                    <Component Id="cmpLoaderProxyVst" Guid="AD43F7B5-6C8E-4D9A-ABB4-5E7F9ABD3C46">
+                      <File Id="fLoaderProxyVst" Source="$(var.HEDDLE_SRC)\loader\vst3\HeddleProxy.vst3\Contents\x86_64-win\HeddleProxy.vst3"
+                            KeyPath="yes" Checksum="yes"/>
+                      <RemoveFolder Id="CleanLoaderVstProxy" Directory="LoaderVstProxy" On="uninstall"/>
+                    </Component>
+                  </Directory>
+                </Directory>
+              </Directory>
+              <Directory Id="LoaderVstBridge" Name="HeddleBridge.vst3">
+                <Directory Id="LoaderVstBridgeC" Name="Contents">
+                  <Directory Id="LoaderVstBridgeW" Name="x86_64-win">
+                    <Component Id="cmpLoaderBridgeVst" Guid="BE54A8C6-7D9F-4EAB-BCC5-6F8AABCE4D57">
+                      <File Id="fLoaderBridgeVst" Source="$(var.HEDDLE_SRC)\loader\vst3\HeddleBridge.vst3\Contents\x86_64-win\HeddleBridge.vst3"
+                            KeyPath="yes" Checksum="yes"/>
+                      <RemoveFolder Id="CleanLoaderVstBridge" Directory="LoaderVstBridge" On="uninstall"/>
+                    </Component>
+                  </Directory>
+                </Directory>
+              </Directory>
+            </Directory>
+          </Directory>
         </Directory>
 
         <!-- Multi-level relative default expressed as nested directories
@@ -341,7 +384,7 @@
             <!-- ICE43: a non-advertised shortcut component must key on an
                  HKCU registry key, not a file. -->
             <RegistryKey Root="HKCU" Key="Software\Heddle">
-              <RegistryValue Name="InstalledVersion" Type="string" Value="0.1.14"/>
+              <RegistryValue Name="InstalledVersion" Type="string" Value="0.1.15"/>
             </RegistryKey>
             <Shortcut Id="MenuHost" Name="Heddle Host"
                       Target="[BINDIR]heddle-host.exe"
@@ -377,6 +420,13 @@
       </Feature>
       <Feature Id="FeatureMenu" Title="Start menu links" Level="1">
         <ComponentRef Id="cmpMenu"/>
+      </Feature>
+      <Feature Id="FeatureLoader" Title="VST3 test loader (drag-and-drop harness)" Level="1">
+        <ComponentRef Id="cmpLoaderExe"/>
+        <ComponentRef Id="cmpLoaderBat"/>
+        <ComponentRef Id="cmpLoaderReadme"/>
+        <ComponentRef Id="cmpLoaderProxyVst"/>
+        <ComponentRef Id="cmpLoaderBridgeVst"/>
       </Feature>
     </Feature>
   </Product>

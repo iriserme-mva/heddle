@@ -545,6 +545,17 @@ int main(int argc, char** argv) {
         proxyFile = juce::File(bundlePaths[0].c_str());
     } else {
         proxyFile = discoverProxyVst3();
+        // OFF-BY-One FIX (2026-12-08, task 00007): the print/load loops below
+        // start at index 1, assuming bundlePaths[0] == the primary proxy. In
+        // the no-args case the primary was NEVER pushed (proxyFile is a
+        // separate variable), so the auto-added bridge sat at index 0 and was
+        // silently skipped — "the loader does not auto-start the bridge" on
+        // every bat run. Push the discovered primary first, then the bridge:
+        // no-args -> [proxy, bridge]; explicit args unchanged -> [primary,
+        // extras...]. The guard below still means "no explicit bundles"
+        // (size <= 1: just the primary we pushed).
+        if (!proxyFile.getFullPathName().isEmpty())
+            bundlePaths.push_back(proxyFile.getFullPathName().toStdString());
     }
     // Full-test setup: when the caller passes no explicit bundles, also load
     // HeddleBridge.vst3 (same remembered Vst3Dir) — mirrors the Ableton

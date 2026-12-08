@@ -1,9 +1,30 @@
-Heddle v0.1.14 - full Windows build (repo: iriserme-mva/heddle)
-Commit: dcba74c + 2026-11-24 run-marked logging (bridge + proxy)  Build date: 2026-11-24 (W. Europe)
-MSVC x64 Release build clean; bridge round-trip test green (PASS ratio=0.5000).
+Heddle v0.1.15 - full Windows build (repo: iriserme-mva/heddle)
+Commit: (injected by scripts/make_ship_pkg.py)  Build date: (injected)
+MSVC x64 RelWithDebInfo build; single-MSI ship format since 0.1.15.
+
+New in 0.1.15 (2026-12-08)
+  - SINGLE MSI: the VST3 test loader (drag-and-drop harness; auto-loads
+    proxy AND bridge; crash dumps) now ships inside the main installer -
+    no separate loader package any more.
+  - Install path preservation FIXED for real: previous installers never
+    wrote the HKCU remember key (two stacked bugs: CA sequencing + a VBS
+    RegRead/Set error). Your custom install + VST3 paths now pre-fill on
+    reinstall; proof line in %USERPROFILE%\Heddle\remember.log ends
+    "reg=ok". Acceptance test: uninstall -> reinstall -> lands at your
+    remembered custom path.
+  - Loader bridge autoload fixed (off-by-one silently skipped
+    HeddleBridge.vst3 on no-args runs; stdout now shows "extra VST3:").
+  - Ship pipeline: commit first -> build -> ship; artifact name carries
+    version + date + 7-char commit hash.
+  - OSC devices: the plugin binds ALL interfaces, but Windows Firewall
+    rules are per-executable - allow heddle_loader as well as your DAW
+    (details: loader\README-loader.txt).
 
 Contents
-  heddle-0.1.14-win-x64.msi   MSI installer (see below) - recommended
+  heddle-0.1.15-<date>-<commit7>-setup-x64.msi
+                              THE only shipped artifact. The mail archive
+                              carries this MSI alone, under an extensionless
+                              entry name (see NOTE below).
   bin/heddle-host.exe         standalone live host: loads a chain, live audio I/O, OSC control protocol
   bin/heddle-render.exe       offline audio renderer: heddle-render input.wav chain.json output.wav
   bin/heddle-proxy.exe        OSC fan-out router (no audio, no DAW needed)
@@ -11,24 +32,28 @@ Contents
   plugins/HeddleSmokePlugin.vst3  test VST3 (good DAW smoke-test target)
   plugins/HeddleBridge.vst3   DAW-facing shared-memory ring bridge
   plugins/HeddleProbeAudio.vst3 audio probe VST3
+  (the MSI additionally installs) loader\ - VST3 test loader (drag-and-drop
+    harness): heddle_loader.exe, run-loader-test.bat, README-loader.txt and
+    fallback vst3\ bundles. Runs from <install dir>\loader\.
   LICENSE                     Heddle License (owner: commercial; others: non-commercial)
   README.txt                  this file
 
 NOTE on the MSI filename in mail-delivered archives
-  Inside a mail-delivered 7z the installer is stored under a neutral name
-  (heddle-installer-x64, no ".msi" extension) because some mail scanners
-  reject the .msi extension by pattern. After extracting, RENAME the file
-  to heddle-0.1.14-win-x64.msi before double-clicking. In the loose zip the
-  file already carries its real .msi name.
+  Inside a mail-delivered 7z the installer is stored under its full ship
+  name WITHOUT the ".msi" extension (e.g. heddle-0.1.15-20261208-abcdef1-
+  setup-x64) because some mail scanners reject the .msi extension by
+  pattern. After extracting, ADD ".msi" to the name before double-clicking.
+  Since 0.1.15 the archive contains ONLY this MSI - all binaries ship in it.
 
-MSI installer (heddle-0.1.14-win-x64.msi)
+MSI installer (heddle-0.1.15-<date>-<commit7>-setup-x64.msi)
   Per-machine, 64-bit. Double-click to install (UAC elevation prompt is
   normal - it writes into Program Files). A license agreement dialog is
   shown before the directory step (owner: commercial; others:
   non-commercial - the full text is LICENSE in the install folder).
   Installs to:
-    C:\Program Files\Heddle\
+    C:\Program Files\Heddle\        (or your chosen install dir)
       bin\    the three executables
+      loader\ the VST3 test loader + fallback bundles
       LICENSE, README.txt
   VST3 plugins: the installer has its own "VST3 plugins" location line.
     Default: C:\Program Files\Common Files\VST3  (machine-wide DAW discovery)
@@ -39,7 +64,7 @@ MSI installer (heddle-0.1.14-win-x64.msi)
   them to the Program Files defaults.
   Start menu:  Start > All Programs > Heddle >  Heddle Host / Heddle Render / Heddle Proxy
   Uninstall:  Settings > Apps > Heddle.
-  Upgrades 0.1.8-0.1.13 installs in place (same product UpgradeCode).
+  Upgrades 0.1.8-0.1.14 installs in place (same product UpgradeCode).
     (If you prefer loose files over the installer: copy bin\* to any folder
     and the plugins\*.vst3 bundles into your DAW's VST3 folder.)
 

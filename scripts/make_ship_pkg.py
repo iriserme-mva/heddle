@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""Build + package the Heddle SINGLE-MSI ship (task 00006, 2026-12-08).
+
+User's ship rule (2026-12-08): **commit first -> build -> ship**. One MSI
+carries ALL binaries (main host/render/proxy exes, all four VST3 plugins,
+the test loader + its fallback bundles); the artifact name carries
+version + date + short commit hash. Delivery = email: plain 7z (NO header
+encryption - Gmail 552s those), entry RENAMED extensionless.
+
+Run with the hermes-tools python (has py7zr):
+  C:/Users/boima/AppData/Local/hermes/tools/python-3.14.9+20261021-win32-x64/python.exe \
+      scripts/make_ship_pkg.py [--allow-dirty]
+
+Stages dist/ship-<ver>/, builds via WiX 3.14 (installer/heddle.msi.wxs),
+wraps + verifies, prints a sha256 manifest. Does NOT email anything.
+"""
+import argparse
+import datetime
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+
+REPO = r"D:\Hermes\MV\projects\heddle"
+BUILD = os.path.join(REPO, "build-msvc-perf2")
+DIST = os.path.join(REPO, "dist")
+WIX = r"D:\Hermes\MV\tools\wix314"
+CANDLE = os.path.join(WIX, "candle.exe")
+LIGHT = os.path.join(WIX, "light.exe")
+WXS = os.path.join(REPO, "installer", "heddle.msi.wxs")
+OBJ = os.path.join(REPO, "installer", "obj")
+
+ARTIFACTS = {
+    # stage-relative dest -> build-tree source
+    os.path.join("bin", "heddle-host.exe"):
+        os.path.join(BUILD, "host", "RelWithDebInfo", "heddle-host.exe"),
+    os.path.join("bin", "heddle-render.exe"):
+        os.path.join(BUILD, "host", "RelWithDebInfo", "heddle-render.exe"),
+    os.path.join("bin", "heddle-proxy.exe"):
+        os.path.join(BUILD, "RelWithDebInfo", "heddle-proxy.exe"),
+    os.path.join("loader", "heddle_loader.exe"):
+        os.path.join(BUILD, "host", "RelWithDebInfo", "heddle_loader.exe"),
+    os.path.join("plugins", "HeddleProxy.vst3"):
+        os.path.join(BUILD, "host", "proxy_plugin", "heddle_proxy_plugin_artefacts",
+                    "RelWithDebInfo", "VST3", "HeddleProxy.vst3"),
+    os.path.join("plugins", "HeddleBridge.vst3"):
+        os.path.join(BUILD, "host", "heddle_bridge", "heddle_bridge_plugin_artefacts",
+                    "RelWithDebInfo", "VST3", "HeddleBridge.vst3"),
+    os.path.join("plugins", "HeddleSmokePlugin.vst3"):
+        os.path.join(BUILD, "host", "test_plugin", "heddle_smoke_plugin_artefacts",
+                    "RelWithDebInfo", "VST3", "HeddleSmokePlugin.vst3"),
+    os.path.join("plugins", "HeddleProbeAudio.vst3"):
+        os.path.join(BUILD, "HeddleProbeAudio.vst3"),
+}
+STATIC = {
+    os.path.join("loader", "run-loader-test.bat"):
+        os.path.join(REPO, "installer", "run-loader-test.bat"),
+    os.path.join("loader", "README-loader.txt"):
+        os.path.join(REPO, "installer", "loader_readme.txt"),
+    # CA + license sources: the wxs references them from the staging root
+    # ($(var.HEDDLE_SRC)\...), so they must be staged alongside (the old
+    # ..\installer\ pattern broke once staging moved to a subdirectory).
+    "HeddleRememberPaths.vbs":
+        os.path.join(REPO, "installer", "HeddleRememberPaths.vbs"),
+    "HeddleLicense.rtf":
+        os.path.join(REPO, "installer", "HeddleLicense.rtf"),
+    "LICENSE": os.path.join(REPO, "LICENSE"),
+}
+
+
+def sh(cmd, **kw):
+    p = subprocess.run(cmd, capture_output=True, text=True, **kw)
+    if p.returncode != 0:
+        print(p.stdout[-3000:])
+        print(p.stderr[-3000:], file=sys.stderr)
+        raise SystemExit("command failed: %s" % " ".join(cmd))
+    return p.stdout
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--allow-dirty", action="store_true",
+                    help="build even with uncommitted tracked changes "
+                         "(ship rule: commit FIRST)")
+    args = ap.parse_args()
+
+    # ---- version + commit ----
+    ver = None
+    for line in open(os.path.join(REPO, "CMakeLists.txt"), encoding="utf-8"):
+        if line.startswith("project(heddle_core VERSION "):
+            ver = line.split("VERSION ")[1].split()[0].strip(")")
+            break
+    if not ver:
+        raise SystemExit("version not found in CMakeLists.txt")
+    commit = sh(["git", "-C", REPO, "rev-parse", "--short=7", "HEAD"]).strip()
+    dirty = sh(["git", "-C", REPO, "status", "--porcelain", "--untracked-files=no"]).strip()
+    if dirty and not args.allow_dirty:
+        print("TREE DIRTY - ship rule is commit first. Uncommitted:", file=sys.stderr)
+        print(dirty, file=sys.stderr)
+        raise SystemExit(2)
+    if dirty:
+        print("WARNING: building with dirty tree (%s) - --allow-dirty" % commit)
+    date = datetime.date.today().strftime("%Y%m%d")
+    base = "heddle-%s-%s-%s-setup-x64" % (ver, date, commit)
+    print("[ship] version=%s commit=%s date=%s base=%s" % (ver, commit, date, base))
+
+    # ---- stage ----
+    stage = os.path.join(DIST, "ship-" + ver)
+    if os.path.isdir(stage):
+        shutil.rmtree(stage)
+    missing = [s for s in ARTIFACTS.values() if not os.path.exists(s)]
+    missing += [s for s in STATIC.values() if not os.path.exists(s)]
+    if missing:
+        raise SystemExit("missing artifacts (build first):\n  " + "\n  ".join(missing))
+
+    def copy_bundle(src, dst):
+        if os.path.isdir(dst):
+            shutil.rmtree(dst)  # avoid nesting into a stale bundle (ps1 lesson)
+        shutil.copytree(src, dst)
+
+    for dest_rel, src in list(ARTIFACTS.items()) + list(STATIC.items()):
+        dst = os.path.join(stage, dest_rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if dest_rel.endswith(".vst3"):
+            copy_bundle(src, dst)
+        else:
+            shutil.copy2(src, dst)
+    # loader fallback bundles = same builds as plugins/
+    for name in ("HeddleProxy.vst3", "HeddleBridge.vst3"):
+        copy_bundle(os.path.join(stage, "plugins", name),
+                    os.path.join(stage, "loader", "vst3", name))
+    # README.txt with fresh header (version/commit/date), rest of docs/README kept
+    readme_src = os.path.join(REPO, "docs", "README.txt")
+    lines = open(readme_src, encoding="utf-8").read().splitlines()
+    lines[0] = "Heddle v%s - full Windows build (repo: iriserme-mva/heddle)" % ver
+    lines[1] = ("Commit: %s  Build date: %s (W. Europe)  Ship rule: commit -> build -> ship"
+                % (commit, datetime.date.today().isoformat()))
+    open(os.path.join(stage, "README.txt"), "w", encoding="utf-8").write("\n".join(lines) + "\n")
+    print("[ship] staged %s" % stage)
+
+    # ---- MSI ----
+    os.makedirs(OBJ, exist_ok=True)
+    msi = os.path.join(stage, base + ".msi")
+    sh([CANDLE, "-arch", "x64", "-dHEDDLE_SRC=%s" % stage,
+        "-out", os.path.join(OBJ, "heddle_ship.wixobj"), WXS])
+    sh([LIGHT, os.path.join(OBJ, "heddle_ship.wixobj"),
+        "-ext", "WixUIExtension", "-ext", "WixUtilExtension", "-out", msi])
+    print("[ship] MSI built: %s (%d bytes)" % (msi, os.path.getsize(msi)))
+
+    # ---- plain 7z, extensionless renamed entry (Gmail-safe carrier) ----
+    out7z = os.path.join(stage, base + ".7z")
+    entry = base  # extensionless
+    builder = (
+        "import sys, py7zr\n"
+        "msi, entry, out = sys.argv[1:4]\n"
+        "with py7zr.SevenZipFile(out, 'w') as z:\n"
+        "    z.write(msi, arcname=entry)\n"
+    )
+    sh([sys.executable, "-c", builder, msi, entry, out7z])
+    print("[ship] 7z built: %s (%d bytes), entry=%r" % (out7z, os.path.getsize(out7z), entry))
+
+    # ---- verify round-trip ----
+    verifier = (
+        "import sys, py7zr, hashlib, tempfile, os\n"
+        "out, msi = sys.argv[1:3]\n"
+        "with py7zr.SevenZipFile(out) as z:\n"
+        "    names = z.getnames()\n"
+        "    assert names == [%r], names\n"
+        "    d = tempfile.mkdtemp()\n"
+        "    z.extractall(d)\n"
+        "h = lambda p: hashlib.sha256(open(p,'rb').read()).hexdigest()\n"
+        "extracted = os.path.join(d, names[0])\n"
+        "assert h(extracted) == h(msi), 'round-trip hash mismatch'\n"
+        "print('ROUNDTRIP_OK entry=' + names[0] + ' sha256=' + h(msi)[:12])\n"
+        % entry
+    )
+    res = sh([sys.executable, "-c", verifier, out7z, msi])
+    print("[ship] " + res.strip())
+
+    # ---- manifest ----
+    print("\n[ship] MANIFEST")
+    for root, _dirs, files in os.walk(stage):
+        for f in sorted(files):
+            if f.endswith((".wixpdb",)):
+                continue
+            p = os.path.join(root, f)
+            h = hashlib.sha256(open(p, "rb").read()).hexdigest()[:12]
+            print("  %10d  %s  %s" % (os.path.getsize(p), h,
+                                      os.path.relpath(p, stage).replace(os.sep, "/")))
+    print("\n[ship] DELIVER via email: attach %s" % out7z)
+
+
+if __name__ == "__main__":
+    main()

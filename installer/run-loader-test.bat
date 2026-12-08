@@ -17,9 +17,12 @@ REM Optional args are passed straight to the loader:
 REM   run-loader-test.bat                 full test, auto-discovered paths
 REM   run-loader-test.bat <port>          full test, custom listen port
 REM   run-loader-test.bat <port> <vst3> [more .vst3 ...]
-set "LOADER=C:\Program Files\Heddle\loader\heddle_loader.exe"
+REM The loader sits NEXT TO this bat inside the MSI install dir (0.1.15:
+REM single-MSI ship, user-configurable install dir - no hardcoded path).
+set "LOADER=%~dp0heddle_loader.exe"
 if not exist "%LOADER%" (
-  echo Loader not installed. Run the installer (heddle-loader-setup-x64) first.
+  echo Loader not installed. Run the Heddle installer first - the loader lives
+  echo in the install dir's "loader" subfolder (default: C:\Program Files\Heddle\loader).
   exit /b 1
 )
 if "%~1"=="" (

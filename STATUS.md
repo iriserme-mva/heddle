@@ -3,6 +3,51 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.15: single-MSI ship format + loader bridge autoload fix (2026-12-08)
+
+- 🎯 User ship rules (voice, 2026-12-08): **commit first → build → ship**;
+  ONE MSI carrying all binaries (main + test/debug tools + loader) — side
+  MSIs retired ("unmanageable mess"); artifact name = version + date +
+  commit hash; email the renamed MSI first (plain 7z, extensionless entry);
+  debug tools as wxs components.
+- 🔧 **00007 root cause — bridge never autoloaded:** off-by-one in loader
+  main(): no-args runs kept the discovered primary in `proxyFile` and never
+  pushed it into `bundlePaths`, so the auto-added bridge sat at index 0 while
+  BOTH the print and LOAD loops start at index 1 → silently skipped on every
+  bat run. Fixed (primary pushed first; explicit-args path unchanged).
+  Verified live: `extra VST3: ...HeddleBridge.vst3` + instantiate/prepare ok.
+- 📦 **00006 single MSI:** `FeatureLoader` in installer/heddle.msi.wxs
+  (loader exe + %~dp0 bat + README-loader.txt + vst3\ fallback bundles under
+  INSTALLDIR\loader — moves with the remembered install path); dead VBS File
+  row removed (CA is a Binary stream now); new `scripts/make_ship_pkg.py` =
+  the ship pipeline (stage → candle/light → `heddle-<ver>-<date>-<commit7>-
+  setup-x64.msi` → plain 7z extensionless entry → round-trip verify →
+  manifest; refuses a dirty tree without `--allow-dirty`). License/VBS
+  sources now referenced from the staging root. Loader MSI retired as a ship
+  vehicle (heddle_loader.msi.wxs kept for dev builds).
+- 🔢 **Version unification (0.1.15):** root CMakeLists project VERSION, all
+  three juce_add_plugin VERSION args (→ JucePlugin_VersionString → PE stamps
+  + RUN banners), kBuildRevision "0.1.14c"→"0.1.15", MSI Product 0.1.15.0 +
+  InstalledVersion registry. Stale JUCE resources.rc (0.1.14) removed and
+  regenerated — verified: proxy/bridge VST3 + host exe all stamp 0.1.15.
+- ✅ **Tests (this host):** silent install/uninstall/reinstall cycle against
+  a per-user test variant of the NEW wxs: **30/30 PASS** (remembered paths
+  land; keys survive uninstall; loader files install/remove; first-install
+  defaults written by CA; remember.log `reg=ok`). New
+  `scripts/osc_loader_probe.py` (task 00009): **6/6 PASS** against the
+  ship-staged 0.1.15 loader (proxy + bridge autoload, UDP :9100 listening,
+  OSC probes processed, field log grows). Real per-machine MSI builds clean.
+- 🔎 **00008 (OSC from loader):** plugin binds 0.0.0.0 (all interfaces —
+  netstat-confirmed under the loader) → LAN reachability is Windows Firewall
+  per-executable: Ableton's rule does not cover heddle_loader.exe. Guidance
+  added to README-loader.txt; awaiting the user's field check.
+- ✏️ **00010 rename:** proposed Rack+Link (alts: Core+Relay, Host+Remote) —
+  awaiting Miha's pick; deliberately NOT in this ship (bundle ids + field-log
+  grep churn).
+- 📮 Ship per the new rule; user acceptance protocol: delete all versions →
+  install to a custom path → uninstall → reinstall → must land at the
+  remembered custom path; remember.log line must end `reg=ok`.
+
 ## Installer remember-paths: root-caused, fixed, silent-cycle verified (2026-12-08)
 
 - 🎯 User task: "fix installation path preservation — registry is the right
