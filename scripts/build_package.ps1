@@ -6,7 +6,7 @@
 # What it does (idempotent; safe to re-run):
 #   1. Stages dist\ from the build tree build-msvc-perf2:
 #        bin\       heddle-host.exe, heddle-render.exe, heddle-proxy.exe
-#        plugins\   HeddleProxy.vst3, HeddleSmokePlugin.vst3, HeddleBridge.vst3,
+#        plugins\   HeddleRack.vst3, HeddleSmokePlugin.vst3, HeddleLink.vst3,
 #                   HeddleProbeAudio.vst3   (full .vst3 bundles)
 #        LICENSE, README.txt
 #   2. Builds dist\heddle-<ver>-win-x64.msi via WiX 3.14 (candle -arch x64 + light),
@@ -52,9 +52,9 @@ $exe = @(
   "Release\heddle-proxy.exe"
 )
 $vst3 = @(
-  "host\proxy_plugin\heddle_proxy_plugin_artefacts\Release\VST3\HeddleProxy.vst3",
+  "host\proxy_plugin\heddle_proxy_plugin_artefacts\Release\VST3\HeddleRack.vst3",
   "host\test_plugin\heddle_smoke_plugin_artefacts\Release\VST3\HeddleSmokePlugin.vst3",
-  "host\heddle_bridge\heddle_bridge_plugin_artefacts\Release\VST3\HeddleBridge.vst3",
+  "host\heddle_bridge\heddle_bridge_plugin_artefacts\Release\VST3\HeddleLink.vst3",
   "HeddleProbeAudio.vst3"
 )
 Write-Host "[pkg] staging dist\ ..."

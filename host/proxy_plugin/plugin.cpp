@@ -64,7 +64,7 @@ inline juce::String jstr(const std::string& x) { return juce::String::fromUTF8(x
 // banner version, the PE version resource and the MSI product version all
 // carry the same number (0.1.14/.b/.c used to share one product version,
 // so the banner was the only way to tell builds apart - kept as history).
-static const char* kBuildRevision = "0.1.15";
+static const char* kBuildRevision = "0.1.16";
 
 // ---------------------------------------------------------------------------
 // Field-forensics log (0.1.12): the 0.1.11 drag guard was falsified in the
@@ -223,7 +223,7 @@ public:
         // 0.1.14: instance-level run banner (the DAW may create processors
         // without opening the editor — enumeration scan included — so the
         // processor, not the editor, is the true "app start" marker).
-        fieldLog("RUN-START plugin=HeddleProxy ver=" JucePlugin_VersionString " bld="
+        fieldLog("RUN-START plugin=HeddleRack ver=" JucePlugin_VersionString " bld="
                  + juce::String(kBuildRevision) + " pid=" + juce::String(fieldPid())
                  + " instance created");
     }
@@ -231,14 +231,14 @@ public:
     ~ProxyProcessor() override {
         stopTimer();
         engine_.stop();
-        fieldLog("RUN-END plugin=HeddleProxy ver=" JucePlugin_VersionString " bld="
+        fieldLog("RUN-END plugin=HeddleRack ver=" JucePlugin_VersionString " bld="
                  + juce::String(kBuildRevision) + " pid=" + juce::String(fieldPid())
                  + " instance destroyed");
     }
 
     static juce::AudioProcessor* createPluginFilter() { return new ProxyProcessor(); }
 
-    const juce::String getName() const override { return "HeddleProxy"; }
+    const juce::String getName() const override { return "HeddleRack"; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
@@ -1123,7 +1123,7 @@ public:
         // RUN-START before a crash line is the run that died; a RUN-START
         // without a matching RUN-END = the DAW (and this plugin instance)
         // was killed, not closed cleanly.
-        fieldLog("RUN-START plugin=HeddleProxy ver=" JucePlugin_VersionString " bld="
+        fieldLog("RUN-START plugin=HeddleRack ver=" JucePlugin_VersionString " bld="
                  + juce::String(kBuildRevision) + " pid=" + juce::String(fieldPid())
                  + " editor open (DAW instance start)");
     }
@@ -1177,7 +1177,7 @@ public:
 
     ~ProxyEditor() override {
         // 0.1.14: closing run banner (pairs with the RUN-START in the ctor).
-        fieldLog("RUN-END plugin=HeddleProxy ver=" JucePlugin_VersionString " bld="
+        fieldLog("RUN-END plugin=HeddleRack ver=" JucePlugin_VersionString " bld="
                  + juce::String(kBuildRevision) + " pid=" + juce::String(fieldPid())
                  + " editor closed (clean)");
         // #9: final sync of the on-screen fields into cfg_. The DAW may have

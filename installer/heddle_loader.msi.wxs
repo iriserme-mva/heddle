@@ -4,7 +4,7 @@
   task 00008, 0.1.14c era).
 
   INSTALLS (all under C:\Program Files\Heddle\loader\):
-    heddle_loader.exe      standalone host: loads the real HeddleProxy.vst3,
+    heddle_loader.exe      standalone host: loads the real HeddleRack.vst3,
                            pre-configures it via setStateInformation (127.0.0.1:9100,
                            only-control, no targets), runs a fake OSC surface on
                            loopback to fill the RECEIVED/learn list, opens the
@@ -12,7 +12,7 @@
                            (crash-host-*.dmp) + the plugin's own 0.1.14c handler
                            (crash-*.dmp) both armed.
     heddle_loader.pdb      loader symbols (I symbolicate your dump with it)
-    vst3\HeddleProxy.vst3  FALLBACK copy of the 0.1.14c plugin (used only if the
+    vst3\HeddleRack.vst3  FALLBACK copy of the 0.1.14c plugin (used only if the
                            installed VST3 at C:\Program Files\Common Files\VST3\
                            is missing — the bat prefers the installed one)
     run-loader-test.bat    one-click launch
@@ -34,7 +34,7 @@
            Manufacturer="Heddle"
            UpgradeCode="2F8C4A1D-6B3E-4D7A-9C51-8E2B0F4D6A93">
     <Package InstallerVersion="200" Compressed="yes" InstallScope="perMachine"
-             Description="HeddleProxy standalone VST3 loader — reproduce the drag-and-drop crash without Ableton."/>
+             Description="HeddleRack/HeddleLink standalone VST3 loader — reproduce the drag-and-drop crash without Ableton (legacy; loader ships inside the main MSI since 0.1.15)."/>
     <MediaTemplate EmbedCab="yes"/>
 
     <MajorUpgrade DowngradeErrorMessage="A newer version of the Heddle VST3 Loader is already installed."/>
@@ -65,14 +65,14 @@
           <Directory Id="LoaderBindir" Name="loader">
             <!-- Fallback plugin, installed as a real directory bundle so JUCE's
                  VST3 format can discover it:
-                 loader\vst3\HeddleProxy.vst3\Contents\x86_64-win\HeddleProxy.vst3
+                 loader\vst3\HeddleRack.vst3\Contents\x86_64-win\HeddleRack.vst3
                  (the .vst3 here is the inner PE; the outer is the bundle dir). -->
             <Directory Id="LoaderVstDir" Name="vst3">
-              <Directory Id="LoaderVstBundle" Name="HeddleProxy.vst3">
+              <Directory Id="LoaderVstBundle" Name="HeddleRack.vst3">
                 <Directory Id="LoaderVstContents" Name="Contents">
                   <Directory Id="LoaderVstWin" Name="x86_64-win">
                     <!-- Fallback plugin: a Windows VST3 is a DIRECTORY bundle
-                         (HeddleProxy.vst3\Contents\x86_64-win\HeddleProxy.vst3)
+                         (HeddleRack.vst3\Contents\x86_64-win\HeddleRack.vst3)
                          and JUCE's VST3 format only discovers bundles — a bare
                          PE named .vst3 would not be found. So install the full
                          tree. The bundle's only meaningful file is the inner
@@ -82,24 +82,24 @@
                          Defined under the directory tree (not the ComponentGroup)
                          so it targets LoaderVstWin. -->
                     <Component Id="cmpLoaderVst" Guid="*">
-                      <File Id="fLoaderVst" Name="HeddleProxy.vst3"
-                            Source="$(var.HEDDLE_SRC)\vst3\HeddleProxy.vst3\Contents\x86_64-win\HeddleProxy.vst3"
+                      <File Id="fLoaderVst" Name="HeddleRack.vst3"
+                            Source="$(var.HEDDLE_SRC)\vst3\HeddleRack.vst3\Contents\x86_64-win\HeddleRack.vst3"
                             KeyPath="yes" Checksum="yes"/>
                     </Component>
                   </Directory>
                 </Directory>
               </Directory>
-              <!-- Fallback HeddleBridge.vst3: the full-test loads proxy + bridge
+              <!-- Fallback HeddleLink.vst3: the full-test loads proxy + bridge
                    together. The bat passes this to the loader only when the
                    user's remembered Vst3Dir does NOT already hold a bridge
                    (it prefers the installed one). Same directory-bundle shape
                    as the proxy fallback. -->
-              <Directory Id="LoaderBridgeBundle" Name="HeddleBridge.vst3">
+              <Directory Id="LoaderBridgeBundle" Name="HeddleLink.vst3">
                 <Directory Id="LoaderBridgeContents" Name="Contents">
                   <Directory Id="LoaderBridgeWin" Name="x86_64-win">
                     <Component Id="cmpLoaderBridge" Guid="1B56B0D6-5FC5-4852-B903-9DE1793B80C5">
-                      <File Id="fLoaderBridge" Name="HeddleBridge.vst3"
-                            Source="$(var.HEDDLE_SRC)\vst3\HeddleBridge.vst3\Contents\x86_64-win\HeddleBridge.vst3"
+                      <File Id="fLoaderBridge" Name="HeddleLink.vst3"
+                            Source="$(var.HEDDLE_SRC)\vst3\HeddleLink.vst3\Contents\x86_64-win\HeddleLink.vst3"
                             KeyPath="yes" Checksum="yes"/>
                     </Component>
                   </Directory>

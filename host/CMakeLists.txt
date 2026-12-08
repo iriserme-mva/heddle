@@ -94,9 +94,9 @@ if(WIN32)
     target_link_libraries(heddle_repro PRIVATE ws2_32 winmm)
 endif()
 
-# ---- loader (standalone VST3 loader: host the REAL HeddleProxy outside
+# ---- loader (standalone VST3 loader: host the REAL HeddleRack outside
 #      Ableton, with a fake OSC surface + an in-process crash-dump handler) --
-# heddle_loader <path-to-HeddleProxy.vst3> [listenPort=9100]
+# heddle_loader <path-to-HeddleRack.vst3> [listenPort=9100]
 #
 # Why: the 0.1.14c field crash left NO minidump — consistent with Ableton
 # killing the process (TerminateProcess/ExitProcess) WITHOUT an in-DLL
@@ -218,7 +218,7 @@ endif()
 # ---- heddle-bridge-test (t5 bridge round-trip, headless) ----------------------
 # heddle-bridge-test <heddle-host> <smoke-vst3>
 #
-# Drives the ring IPC end-to-end without loading the HeddleBridge VST3 (the
+# Drives the ring IPC end-to-end without loading the HeddleLink VST3 (the
 # plugin is a CI compile/instantiate check; this is the audio path). Spawns
 # heddle-host headless with --audio ring, writes a 0.5 constant into
 # heddle.bridge.in, reads heddle.bridge.out, and asserts the Gain-0.5 round-trip

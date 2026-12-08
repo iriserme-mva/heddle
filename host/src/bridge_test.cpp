@@ -1,6 +1,6 @@
 // heddle-bridge-test -- t5 bridge round-trip test (headless, cross-platform).
 //
-// Drives the shared-memory ring IPC end-to-end WITHOUT loading the HeddleBridge
+// Drives the shared-memory ring IPC end-to-end WITHOUT loading the HeddleLink
 // VST3 (the plugin is a CI compile/instantiate check; the real audio path is
 // the ring pair, which is what this exercises). It is therefore the "bridge"
 // for testing: it writes DAW-style audio into heddle.bridge.in, reads the chain

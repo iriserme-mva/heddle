@@ -1,4 +1,4 @@
-# HeddleBridge VST3 -- the DAW-facing half of the t5 bridge.
+# HeddleLink VST3 (0.1.16 rename: was HeddleBridge) -- the DAW-facing half of the t5 bridge.
 #
 # Routes DAW audio to/from a running heddle-host over named shared-memory rings
 # (heddle::AudioRing, from heddle_core). Built in CI as a compile + instantiation
@@ -10,17 +10,17 @@
 
 juce_add_plugin(heddle_bridge_plugin
     FORMATS VST3
-    PRODUCT_NAME "HeddleBridge"
-    NAME "HeddleBridge"
+    PRODUCT_NAME "HeddleLink"
+    NAME "HeddleLink"
     MANUFACTURER "Heddle"
     COMPANY_NAME "Heddle"
     COMPANY_WEBSITE "https://github.com/iriserme-mva/heddle"
     COMPANY_COPYRIGHT "Copyright (c) 2026 Heddle"
-    BUNDLE_ID "com.heddle.bridge"
+    BUNDLE_ID "com.heddle.link"
     PLUGIN_CODE "WftB"
-    VERSION "0.1.15"
+    VERSION "0.1.16"
     # Same crash as the smoke plugin (juce_vst3_helper 0xC0000005/SIGSEGV on
-    # CI with JUCE 8.0.4). HeddleBridge is a manual/DAW plugin, so moduleinfo
+    # CI with JUCE 8.0.4). HeddleLink is a manual/DAW plugin, so moduleinfo
     # scanning is not required.
     VST3_AUTO_MANIFEST FALSE)
 

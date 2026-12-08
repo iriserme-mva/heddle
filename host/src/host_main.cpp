@@ -14,7 +14,7 @@
 //     headless (CI) testing and OSC-only use.
 //   * --audio ring: no audio device is touched; instead the host owns two
 //     named shared-memory audio rings (PREFIX.in / PREFIX.out, default
-//     heddle.bridge.in / heddle.bridge.out) and a pump thread. The HeddleBridge
+//     heddle.bridge.in / heddle.bridge.out) and a pump thread. The HeddleLink
 //     VST3 (or the bridge round-trip test) writes interleaved float32 frames
 //     into PREFIX.in and reads the processed audio back from PREFIX.out. The
 //     pump paces the chain at the config's sample rate / block size, exactly
@@ -395,7 +395,7 @@ public:
                 heddle::AudioRing::remove(ringOutName_);
             // Retry briefly on "already exists": on Windows a named section
             // is only destroyed when its LAST handle closes, so a still-open
-            // HeddleBridge (its 1 Hz timer releases stale handles within a
+            // HeddleLink (its 1 Hz timer releases stale handles within a
             // second of the host dying) can keep the old section alive for
             // an instant after a stop/kill. Waiting out that window makes
             // stop -> start seamless instead of failing once.
@@ -418,7 +418,7 @@ public:
                     std::this_thread::sleep_for(std::chrono::milliseconds(150));
                 }
                 err = "a ring named '" + name +
-                      "' already exists (a previous HeddleBridge or "
+                      "' already exists (a previous HeddleLink or "
                       "heddle-host is still holding it)";
                 return heddle::AudioRing();
             };
@@ -742,7 +742,7 @@ private:
             "       [--no-inblock] [--substep N] [--version]\n"
             "  Live VST3 chain host (JUCE). OSC control over UDP; the config's\n"
             "  osc.port/bind_host are the defaults, --osc-port overrides the port.\n"
-            "  --audio ring serves the HeddleBridge VST3 over the shared-memory rings\n"
+            "  --audio ring serves the HeddleLink VST3 over the shared-memory rings\n"
             "  PREFIX.in / PREFIX.out (default heddle.bridge.in / heddle.bridge.out).\n"
             "  --gui opens a window with per-slot param sliders (default off,\n"
             "  headless).\n"
@@ -1673,7 +1673,7 @@ private:
     bool dbgWin_ = false;
     std::FILE* dbgWinFile_ = nullptr;  // unbuffered; HEDDLE_DBG_FILE path
 
-    // --audio ring: the two shared-memory rings (host owns both; the HeddleBridge
+    // --audio ring: the two shared-memory rings (host owns both; the HeddleLink
     // VST3 or the round-trip test attaches to them). ringIn_ = DAW -> host,
     // ringOut_ = host -> DAW. Only the pump thread touches the rings, so the
     // per-block scratch below needs no locking.

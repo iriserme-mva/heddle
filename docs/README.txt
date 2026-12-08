@@ -2,6 +2,15 @@ Heddle v0.1.15 - full Windows build (repo: iriserme-mva/heddle)
 Commit: (injected by scripts/make_ship_pkg.py)  Build date: (injected)
 MSVC x64 RelWithDebInfo build; single-MSI ship format since 0.1.15.
 
+New in 0.1.16 (2026-12-08)
+  - PLUGIN RENAME: HeddleProxy -> HeddleRack (main chain plugin),
+    HeddleBridge -> HeddleLink (DAW-facing bridge). Bundle files, DAW
+    display names, MSI and loader discovery all renamed; the loader still
+    discovers the LEGACY bundle names as a fallback. Kept legacy on
+    purpose: field-log dirs (~\HeddleProxy\, ~\HeddleBridge\), ring names
+    (heddle.bridge.in/out), the heddle-proxy.exe tool. Field-log banners
+    now say plugin=HeddleRack / plugin=HeddleLink.
+
 New in 0.1.15 (2026-12-08)
   - SINGLE MSI: the VST3 test loader (drag-and-drop harness; auto-loads
     proxy AND bridge; crash dumps) now ships inside the main installer -
@@ -28,9 +37,9 @@ Contents
   bin/heddle-host.exe         standalone live host: loads a chain, live audio I/O, OSC control protocol
   bin/heddle-render.exe       offline audio renderer: heddle-render input.wav chain.json output.wav
   bin/heddle-proxy.exe        OSC fan-out router (no audio, no DAW needed)
-  plugins/HeddleProxy.vst3    passthrough VST3 (audio stays dry; routes OSC; mapping + learn-list editor)
+  plugins/HeddleRack.vst3      passthrough VST3 (audio stays dry; routes OSC; mapping + learn-list editor) [was HeddleProxy]
   plugins/HeddleSmokePlugin.vst3  test VST3 (good DAW smoke-test target)
-  plugins/HeddleBridge.vst3   DAW-facing shared-memory ring bridge
+  plugins/HeddleLink.vst3      DAW-facing shared-memory ring bridge [was HeddleBridge]
   plugins/HeddleProbeAudio.vst3 audio probe VST3
   (the MSI additionally installs) loader\ - VST3 test loader (drag-and-drop
     harness): heddle_loader.exe, run-loader-test.bat, README-loader.txt and
