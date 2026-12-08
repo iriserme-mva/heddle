@@ -43,6 +43,12 @@ current after every session** — last section first.
   — remember key + prefill carries it over; interim workaround for the
   broken 0.1.15 bat: run `heddle_loader.exe 9100` directly from the loader
   dir. Docs commit `8b597bc`.
+- 🎉 **FIELD-CONFIRMED (2026-12-08 night):** user ran the acceptance cycle
+  on his machine — remember.log `reg=ok`, and the screenshot he sent shows
+  the SECOND reinstall run with both remembered custom paths prefilled
+  (`D:\Program Files\samples\Heddle\` + `D:\Program Files\VST Plug-ins
+  x64\VST3\`). First field proof the remember-paths CA works (the key was
+  never written by any build before the 6da6fcd fix).
 
 ## 0.1.15: single-MSI ship format + loader bridge autoload fix (2026-12-08)
 
