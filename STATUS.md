@@ -3,6 +3,61 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## Installer remember-paths: root-caused, fixed, silent-cycle verified (2026-12-08)
+
+- 🎯 User task: "fix installation path preservation — registry is the right
+  place; build + test with silent installs/uninstalls and verify path
+  preservation for a new installation; ask to uninstall old if present."
+  The remember-paths mechanism (HKCU\Software\Heddle\Remembered +
+  RegistrySearch prefill + VBS CA write) has existed since 0.1.14 but had
+  **never worked end-to-end**. The silent-cycle test below exposed TWO stacked
+  root causes; both fixed in `installer/heddle.msi.wxs` +
+  `installer/HeddleRememberPaths.vbs`:
+- **BUG 1 (CA sequencing):** the CA used `FileKey=<VBS File>` with only
+  `Before="InstallFinalize"` → the engine scheduled it BEFORE InstallFiles →
+  the script file was not on disk yet → Error 1101 swallowed by
+  `Return="ignore"` → CA was a no-op on EVERY install. Fix: embed the VBS as a
+  **Binary stream** (no on-disk dependency) + `After="InstallFiles"`. (WiX
+  3.14 forbids After+Before on one Custom — CNDL0035 — so Before is dropped;
+  the engine still keeps it inside the InstallInitialize..InstallFinalize
+  window, ICE77-clean.)
+- **BUG 2 (VBS, the silent killer):** the helper did `Set key =
+  sh.RegRead(...)` — RegRead returns a STRING and Set-on-string raises
+  "Object required"; VBScript error handling is PER-PROCEDURE, so the
+  caller's `On Error Resume Next` could not save the Sub → it aborted at that
+  line BEFORE RegWrite, always → the registry key was never written in any
+  build; only remember.log worked (which is why the loader has a log
+  fallback). Fix: direct RegWrite (creates-or-overwrites; the read-check
+  dance was pointless), per-write Err capture, and `reg=ok/errN` appended to
+  the remember.log trace line so a field run proves the write happened.
+- Also fixed: condition `1` → **`NOT REMOVE`** (bare 1 ran the CA during
+  uninstalls too — harmless while the key existed, but it would RESURRECT a
+  deliberately-cleared key with defaults); write-side separator normalization
+  (`/`→`\`) because the engine's CostFinalize rejects forward-slash dir
+  targets (1606) and msiexec drops drive letters on forward-slash `/i` paths
+  (1314). Both lessons are in the wxs/vbs comments.
+- ✅ **Verification — silent cycles on this host** (per-user test variant of
+  the REAL wxs: identical CA/AppSearch logic, writable LocalAppData root,
+  `-sval`; boima is non-admin so a per-machine silent install is impossible
+  here): **26/26 PASS** — T1 seeded-key install lands at remembered
+  InstallDir+Vst3Dir, CA writes key, remember.log appended; T2 uninstall
+  removes files, **key survives**; T3 reinstall lands at remembered paths
+  again; T4 empty-registry first install → defaults + CA writes defaults.
+  Real per-machine wxs rebuilds clean (candle/light 0 errors; dark confirms
+  BinaryKey + After=InstallFiles + NOT REMOVE + both RegistrySearches).
+  Harness: `C:/Users/boima/AppData/Local/hermes/profiles/mv/cache/scratch/test_preserve.py`
+  (reusable; purges ghost registrations, verifies uninstall-key placement).
+- ⚠️ Test-env gotchas logged for reuse: MSI table strings are ANSI (not
+  UTF-16) in binary scans; per-user-scope test builds still registered under
+  HKLM on this host (search all hives); `{{ProductCode}}` double-brace = 1619.
+- 📦 **NOT shipped yet** — user wants to discuss adjustments to the last
+  binaries first ("once verified works - get back to me"). Ship through the
+  normal `build_package.ps1` cycle when green-lit. Loader-MSI remember-paths
+  and the old-version-uninstall prompt are deferred to that discussion:
+  MajorUpgrade already replaces registered same-UpgradeCode versions (code
+  stable since 0.1.8), so the prompt would only catch cross-product or
+  pre-registration leftovers.
+
 ## 0.1.14c field result (2026-11-26)
 
 - ✅ **First clean drag completion in history.** Reinstalled 0.1.14c

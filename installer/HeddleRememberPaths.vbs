@@ -19,41 +19,52 @@
 ' silent.
 Option Explicit
 
+' 2026-12-08 BUG FOUND BY SILENT-CYCLE TEST (the second "install path not
+' preserved" layer): the old helper did `Set key = sh.RegRead(...)` -- RegRead
+' returns a STRING and Set-on-string raises "Object required"; VBScript error
+' handling is PER-PROCEDURE, so the caller's On Error Resume Next could not
+' save the Sub -- it aborted at that line BEFORE its RegWrite, in every build.
+' The Remembered registry key was therefore NEVER written by this CA; only the
+' remember.log trace worked (hence the loader's remember.log fallback).
+' Fixed: RegWrite directly (it creates OR overwrites -- the read-check dance
+' was pointless), per-write error capture, and the reg=ok/errN status is
+' appended to the trace line so a field run proves the write happened.
+
 Function HeddleRememberPaths()
   On Error Resume Next
-  Dim sId, sVst, sh, fso
+  Dim sId, sVst, sh, fso, sReg, home, lf, ts
   sId  = Session.Property("INSTALLDIR")
   sVst = Session.Property("VST3DIR")
+  ' Normalize separators: the MSI engine's CostFinalize rejects forward-slash
+  ' or mixed-separator directory targets (Error 1606), and a hand-edited or
+  ' foreign-format remembered value would brick the next install. Always
+  ' store canonical backslash form.
+  sId  = Replace(sId, "/", "\")
+  sVst = Replace(sVst, "/", "\")
 
   Set sh = CreateObject("WScript.Shell")
+
+  sReg = ""
   If Len(sId) > 0 Then
-    Call SetHkuString(sh, "Software\Heddle\Remembered", "InstallDir", sId)
+    sh.RegWrite "HKCU\Software\Heddle\Remembered\InstallDir", sId, "REG_SZ"
+    If Err.Number <> 0 Then sReg = sReg & " InstallDir=ERR" & Err.Number
+    Err.Clear
   End If
   If Len(sVst) > 0 Then
-    Call SetHkuString(sh, "Software\Heddle\Remembered", "Vst3Dir", sVst)
+    sh.RegWrite "HKCU\Software\Heddle\Remembered\Vst3Dir", sVst, "REG_SZ"
+    If Err.Number <> 0 Then sReg = sReg & " Vst3Dir=ERR" & Err.Number
+    Err.Clear
   End If
+  If Len(sReg) = 0 Then sReg = " reg=ok"
 
   ' Field-forensics trace (best effort -- never fails the install).
-  Dim home, lf, ts
   home = sh.ExpandEnvironmentStrings("%USERPROFILE%")
   lf = home & "\Heddle\remember.log"
   Set fso = CreateObject("Scripting.FileSystemObject")
   If Not fso.FolderExists(home & "\Heddle") Then fso.CreateFolder home & "\Heddle"
   ts = FormatDateTime(Now, 5)
-  fso.OpenTextFile(lf, 8, True).WriteLine ts & "  remember InstallDir=" & sId & " Vst3Dir=" & sVst
+  fso.OpenTextFile(lf, 8, True).WriteLine ts & "  remember InstallDir=" & sId & " Vst3Dir=" & sVst & sReg
   If Err.Number <> 0 Then Err.Clear
 
   HeddleRememberPaths = 0
 End Function
-
-Sub SetHkuString(sh, keyPath, valueName, value)
-  Dim key
-  Set key = sh.RegRead("HKCU\" & keyPath & "\" & valueName)
-  ' RegRead throws (and leaves Err set) if the value does not exist yet.
-  If Err.Number <> 0 Then
-    sh.RegWrite "HKCU\" & keyPath & "\" & valueName, value, "REG_SZ"
-    Err.Clear
-  Else
-    sh.RegWrite "HKCU\" & keyPath & "\" & valueName, value, "REG_SZ"
-  End If
-End Sub

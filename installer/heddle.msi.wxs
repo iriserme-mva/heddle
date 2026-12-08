@@ -126,20 +126,27 @@
     <SetDirectory Id="INSTALLDIR" Value="[PREV_INSTALLDIR]">PREV_INSTALLDIR</SetDirectory>
     <SetDirectory Id="VST3DIR" Value="[PREV_VST3DIR]">PREV_VST3DIR</SetDirectory>
 
-    <!-- Remember-paths WRITE side (0.1.14). An immediate VBScript custom
-         action writes the final INSTALLDIR / VST3DIR to the non-owned
-         HKCU\Software\Heddle\Remembered key (see HeddleRememberPaths.vbs,
-         embedded in cmpDocs). The VBS function name MUST match the CustomAction
-         Id. ICE77 forces script custom actions to sit between
-         InstallInitialize and InstallFinalize, so this is IMMEDIATE and is
-         sequenced just before InstallFinalize: by then the SetDirectory
-         pre-fill + the user's dialog edits have all committed to INSTALLDIR /
-         VST3DIR, so the properties read here are final. Because no MSI
-         component owns the Remembered key, uninstall leaves it, and the next
-         install's RegistrySearch (above) pre-fills the fields. Return=ignore:
-         a remember failure must never abort a good install. -->
+    <!-- Remember-paths WRITE side (0.1.14). A VBScript custom action from an
+         EMBEDDED BINARY stream writes the final INSTALLDIR / VST3DIR to the
+         non-owned HKCU\Software\Heddle\Remembered key (see
+         HeddleRememberPaths.vbs). BINARY, not FileKey: a FileKey CA resolves
+         its script at the file's TARGET path, which does not exist until
+         InstallFiles has run — with Before-only sequencing the engine placed
+         the CA early, the script read failed (Error 1101, swallowed by
+         Return=ignore), and the remember key was NEVER written (the real
+         "install path not preserved" root cause, found by silent-cycle test
+         2026-12-08). A Binary stream has no on-disk dependency. Sequenced
+         After=InstallFiles so the final target paths (SetDirectory pre-fill +
+         dialog edits) are committed; WiX 3.14 forbids combining After and
+         Before on one Custom (CNDL0035), so Before is omitted — the engine
+         still places it inside the InstallInitialize..InstallFinalize window
+         (ICE77). Because no MSI component owns the Remembered key, uninstall
+         leaves it, and the next install's RegistrySearch pre-fills the fields.
+         Return=ignore: a remember failure must never abort a good install. -->
+    <Binary Id="HeddleRememberPathsVbsBin"
+            SourceFile="$(var.HEDDLE_SRC)\..\installer\HeddleRememberPaths.vbs"/>
     <CustomAction Id="HeddleRememberPaths"
-                  FileKey="HeddleRememberPathsVbs"
+                  BinaryKey="HeddleRememberPathsVbsBin"
                   VBScriptCall="HeddleRememberPaths"
                   Execute="immediate"
                   Return="ignore"/>
@@ -153,8 +160,20 @@
          The user's field machine ran the 0.1.14 upgrade, the key was never
          written, and the next dialog showed the Program Files defaults.
          Unconditional: the CA writes the (possibly unchanged) final paths,
-         which is exactly what must be remembered after an upgrade. -->
-      <Custom Action="HeddleRememberPaths" Before="InstallFinalize">1</Custom>
+         which is exactly what must be remembered after an upgrade.
+         SEQUENCE LESSON (2026-12-08, silent-cycle test): After=InstallFiles
+         guarantees the Binary CA runs in the execute sequence with final
+         paths; see the WRITE-side comment for the FileKey failure mode.
+         CONDITION LESSON #2 (2026-12-08, silent-cycle test): the condition
+         is NOT REMOVE, not bare 1 - REMOVE=1 is set ONLY in a real removal
+         transaction (uninstall, or the old product during an upgrade's
+         RemoveExistingProducts). Bare 1 made the CA run during uninstalls
+         too: harmless while the key existed (T2 proved values survive), but
+         after a user deliberately CLEARED the key, an uninstall would have
+         resurrected it with defaults. NOT REMOVE never fires on removal and
+         still fires on fresh install, in-place upgrade (new product's own
+         run), repair, and maintenance - unlike the old NOT Installed trap. -->
+      <Custom Action="HeddleRememberPaths" After="InstallFiles">NOT REMOVE</Custom>
     </InstallExecuteSequence>
 
     <UIRef Id="WixUI_InstallDir"/>
