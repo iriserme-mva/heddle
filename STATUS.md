@@ -3,6 +3,47 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.16f: vst-down lifecycle + per-chain hosts (2026-12-09)
+
+- 🆕 **Feature (user spec, 3 refinement messages):** when a VST shuts down
+  (Rack editor closed / Ableton exits / Link editor closed / unloaded) it
+  sends `/heddle/vst-down [who, chainPrefix] auto` to heddle-host. Host:
+  `auto=1` → close immediately, **no confirmation** (new **AUTO-CLOSE
+  HOST** checkbox in the Link editor, persisted); `auto=0` → ask (console
+  `Y/N [y/N, 30 s]` when a console exists; desktop dialog via
+  `AlertWindow::showAsync` when hidden — Link spawns hosts with
+  `CREATE_NO_WINDOW`); 30 s timeout = stay open. `closehost.txt` next to
+  the exe → polled every 500 ms → unconditional close + delete.
+- 🧬 **Per-chain isolation ("each chain should have its own host"):**
+  `Start host` now generates a fresh ring prefix (`heddle.<8 hex>`) +
+  scans for a free OSC port (9001+) per launch, passed as
+  `--ring`/`--osc-port` → hosts never share rings/ports. Registry handoff
+  `HKCU\Software\Heddle\HostLink {Port,Prefix,Auto}` (written by Start
+  host, cleared by Stop host) lets Rack bye the RIGHT host. Host ignores
+  byes whose prefix ≠ its own (wrong-chain guard; stale handoffs safe).
+- 🛡️ **Probe gate:** DAW scans / loader type-probe instances (never
+  prepared) no longer fire false byes — `prepared_` flag gates the Rack
+  release/dtor hooks (caught live: the probe instance's teardown asked
+  the host to close right after startup).
+- 🐛 **Two real bugs caught by testing:** (1) `oscEncode` iterates
+  `msg.typeTags` — `OscMsg::make(addr)` + manual push_back sends an
+  argument-LESS message unless `typeTags = {'s','s','i'}` is set
+  (`DBG-DECODE-FAIL` on the wire); (2) host needed `#include
+  <windows.h>` BEFORE the JUCE headers (JUCE's LEAN-guarded include
+  shadows it; console APIs undeclared) + NOMINMAX.
+- ✅ **Verified (T1–T6, T8 matrix, this host):** banner `bld=0.1.16f`;
+  console ask + both timeout/decline branches; marker close+delete+exit 0;
+  auto=1 immediate close; wrong-chain ignore; real Rack graceful-quit bye
+  via handoff with debounce (probe silent); hidden-host (DETACHED) dialog
+  appears / survives 30 s / closes via marker. Field-pending: Link byes
+  inside live Ableton, dialog button clicks, checkbox UI.
+- 📦 Ship: `da4da5a`, MSI 27,107,328 B, 7z sha256 `b412b75a8298…`,
+  ROUNDTRIP_OK, emailed (probe + IMAP-verified). wxs/core/bat unchanged →
+  preserve/A-B/dark gates carried over from e (30/30, PASS, CA check).
+  Task doc: `tasks/00014_vst_down_lifecycle.md`. Test kit:
+  `D:/Hermes/MV/scratch/host-test/` + `scripts/dev/vstdown_send.py`,
+  `scripts/dev/winclose.py`.
+
 ## 0.1.16e: ownership hardening + installer upgrade fix (2026-12-09)
 
 - 🔒 **Ownership hardened (user review point 2):** drag payloads now built
