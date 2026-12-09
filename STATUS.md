@@ -3,6 +3,32 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.16c: crash-dump writer fix + FIRST controlled drag-crash repro (2026-12-09)
+
+- 🐛 **Dumps were written to the CWD, not the log dir:** both SEH handlers
+  called `CreateFileW(d.getFileName())` — JUCE `getFileName()` is the
+  BASENAME → relative path → the dump landed in the process CWD (the bat's
+  folder = `<install>\loader`), while the field log printed the INTENDED
+  full path. Fix: `getFullPathName()` in both handlers. kBuildRevision
+  `0.1.16c`. Commit `d3c317c`.
+- 🎉 **Drag crash reproduced in the loader** (field, pid 44232, bld=0.1.16,
+  09:14): `DRAG-START source=learn /bank1/f1` → 0xC0000005 → THREE dumps
+  (plugin handler ×2 + loader handler ×1, 166,725 B each) — found by the
+  user in `D:\Program Files\samples\Heddle\loader\` (CWD bug above), sent
+  for symbolication. 0.1.16 PDBs rebuilt from the exact commit (worktree
+  `22133b3` → `D:/Hermes/MV/scratch/heddle-0116/build`, PE stamp verified
+  0.1.16/HeddleRack). First controlled repro OUTSIDE Ableton.
+- 📋 Field notes from the same run: learn rows 0→10 were **TouchOSC
+  traffic** (fake surface still broken in 0.1.16) — TouchOSC reached the
+  default 0.0.0.0:9100 bind, so same-host destination 127.0.0.1:9100 works;
+  user restored the Defender-quarantined exe ~09:05 and was advised the
+  folder exclusion (`D:\Program Files\samples`).
+- ✅ Verified: staged Rack carries the 0.1.16c token; per-user silent
+  cycle 30/30 on the fresh staging. Ship:
+  `heddle-0.1.16-20261209-d3c317c-setup-x64.msi` (27,062,272 B, sha
+  9d957f2ebb29…) + 7z round-trip OK. Emailed (SUPERSEDES the 0.1.16b mail
+  from minutes earlier — user had not installed it yet).
+
 ## 0.1.16b: loader OSC receive-chain fixes (2026-12-09)
 
 - 🐛🐛 **Two root causes, found by instrumentation** (field report: editor
