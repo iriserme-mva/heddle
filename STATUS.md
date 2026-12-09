@@ -3,6 +3,51 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.19 shipped: named rack configs + Control registry host discovery (2026-12-09)
+
+- ✅ **0.1.19 (`1538925`) shipped** — MSI 27,115,520 B, 7z 20,266,053 B sha
+  `d8c0bdf63377…`, emailed (probe→IMAP→Sent verified). Supersedes 0.1.18.
+- **Named rack configs**: `ChainConfig.name` (core; optional `"name"` key —
+  dump omits it when empty so old configs round-trip byte-identical; merge:
+  non-empty override wins; round-trip test added). Rack editor gained a
+  **CHAIN NAME** field (settings `chainName`; editing it re-encodes chainJson
+  so AUTO-START picks it up); `buildConfigJson` stamps it; `launchNewHost`
+  stamps the CURRENT name into pre-0.1.19 chainJson via a config round-trip.
+- **Host**: `writeHostRegistry` publishes `<port>,<pid>,<name>` (UTF-8→wide).
+  Rack `registryHostEntry` parses the optional third field; **the pid parse is
+  now bounded by the commas** (a name containing digits could otherwise
+  corrupt it — latent in the 0.1.18 two-field parse pattern). Handshake and
+  re-attach logs carry the name.
+- **Control**: `enumerateLiveHosts` (registry table + pid liveness),
+  **"+ ADD FROM REGISTRY"** button beside "+ ADD TARGET" + **auto-discover on
+  editor open** — appends every not-yet-listed live host as a
+  `127.0.0.1:<port>` target (dedup by ip+port, safe to re-run); the chain name
+  becomes the row label (`targetNames_` vector, kept in lockstep by every
+  row-creation path + defensive resizes); `reg-discover` fieldLog lines.
+- **Bug caught by the live test**: the `targetNames_` push initially landed in
+  the row BUILD LOOP (12-space-indent anchor twin) instead of `addTargetRow`
+  (8-space) → discover appended rows then indexed the name vector OOB → the
+  editor ctor died silently after its RUN-START line (no "createEditor
+  returned"; loaders otherwise fine). Fixed + defensive resizes in discover and
+  remove paths. Lesson: when two code paths share an indentation-twin snippet,
+  assert the anchor against surrounding context, not the snippet alone.
+- **JUCE-fork pitfall (new)**: the build-tree fork's `TextEditor` lacks
+  `setJustificationType`/`setOutline`/`onTextStateChange`/`TextEditor::FocusLost`
+  /`Return` — style with `setFont` + `applyFontToAllText` + `setColour` and
+  commit on `onFocusLost` (idempotent re-store is harmless).
+- **Gates**: build RC=0; ctest 100% (name round-trip included); PE stamps
+  0.1.19 on both plugins (stale-rc deletion applied); dark 0 errors;
+  preserve 30/30 (per-user variant; light needs `-sice:ICE38 -sice:ICE64` —
+  and note light WRITES the MSI before ICE validation, so validation errors
+  leave a usable file with rc≠0; the silent cycle passed on it either way).
+- **Live matrix**: named auto-start (registry `60365,14472,TestChain` +
+  handshake log `name=TestChain`); loader2's Control editor auto-discovered
+  (`reg-discover: 2 live, 2 appended [TestChain, TestChain]`); dedup, per-rack
+  isolation and graceful-quit auto-close all clean; Defender cold-scan stall
+  on first spawn of freshly relinked exes observed again (environmental).
+- **Not implemented**: discovery by name QUERY (it appends all live hosts;
+  names label the rows and remain the future filter key).
+
 ## 0.1.18 shipped: multi-rack unique hosts + AUTO-START + restart-surviving identity + name alignment (2026-12-09)
 
 - ✅ **0.1.18 (`84cbb2c`) shipped** — MSI 27,107,328 B sha `3cfdb4a5538c…`,
