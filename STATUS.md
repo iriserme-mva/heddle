@@ -19,7 +19,11 @@ current after every session** — last section first.
   preserve 30/30.
 - Note: the 0.1.20 CI run (48360178879) was superseded mid-flight by this
   push (concurrency-cancel pattern again — jobs that ran were green);
-  0.1.21's run re-verifies everything on 3 OSes.
+  0.1.21's run re-verifies everything on 3 OSes. **Confirmed 2026-12-09:
+  run 48362364256 (head 4cabd96) SUCCESS on all 8 jobs** — the macOS pair
+  needed one `rerun-failed-jobs` (infra cancels, no superseding run; second
+  occurrence of the macos-15 flake). 0.1.21 confirmed fully green on all
+  3 OSes.
 
 ## 0.1.20 shipped: button-only discovery + exact target-table state (2026-12-09)
 
