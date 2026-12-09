@@ -49,7 +49,25 @@
 
     <Icon Id="hosticon" SourceFile="$(var.HEDDLE_SRC)\bin\heddle-host.exe"/>
 
-    <MajorUpgrade DowngradeErrorMessage="A newer version of Heddle is already installed."/>
+    <!-- 0.1.16e field fix (Miha, 2026-12-09): installing a newer build did
+         NOT ask or auto-remove the old one. Cause: every bugfix build shares
+         Product Version 0.1.16.0 (b/c/d/e), and a MajorUpgrade WITHOUT
+         AllowSameVersionUpgrades generates Upgrade rows with
+         IncludeMaximum="no" - same-version products are never detected, so
+         installs went SIDE-BY-SIDE and left ghost registrations (the old
+         uninstaller later deleting files that now belong to the new
+         product). AllowSameVersionUpgrades="yes" makes the upgrade detect
+         and remove any other 0.1.16.x ProductCode under the shared
+         UpgradeCode. Schedule stays afterInstallInitialize (default): the
+         old product is removed after the new install initializes and before
+         its files are written; the remember-paths CA is conditioned
+         NOT REMOVE so it does not run during the old product's removal and
+         the remembered custom dirs survive the upgrade. DAWs holding the
+         .vst3 open can still block the removal - standard MSI behaviour:
+         close the DAW and rerun (deliberate: IgnoreRemoveFailure would
+         re-create the ghost problem). -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of Heddle is already installed."/>
 
     <Property Id="WIXUI_INSTALLDIR" Value="INSTALLDIR"/>
 
