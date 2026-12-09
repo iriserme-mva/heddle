@@ -52,6 +52,11 @@ current after every session** — last section first.
   save/load (VST3 state), so it is code-verified only — the ship email asks
   Miha to exercise it in Ableton (`reattached to surviving host` in
   `%USERPROFILE%\HeddleBridge\debug.log`, no second host spawned).
+- **CI green on the shipped tree**: run 48337844862 (f179fd2, includes all
+  0.1.18 code + the renamed ci.yml targets) success on all jobs; the
+  intermediate run 48337777695 shows "failure" only because the second
+  push's concurrency cancelled its still-building macOS jobs
+  (ubuntu/windows host jobs were success there).
 
 ## CI auto-fix: host_main.cpp unguarded windows.h on Linux/macOS (2026-12-09)
 
