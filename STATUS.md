@@ -3,6 +3,24 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.21 shipped: chain names readable in the Control target list (2026-12-09)
+
+- ✅ **0.1.21 (`053a1bc`) shipped** — MSI 27,115,520 B, 7z 20,258,350 B sha
+  `bb059afde23f…`, emailed (probe→IMAP→Sent verified). Supersedes 0.1.20.
+- Trigger (user, verbatim): "Chain names are shown in controll targets?" —
+  they are (ID column carries the name for registry-added + persisted
+  targets), but the 56 px column clipped longer names mid-letter.
+- Fix: ID column 56→66 px (ON toggle shifted; IP/PORT untouched);
+  `setTargetLabel()` helper — name-or-`t<N>` text + FULL-name tooltip on
+  every labelling path (state restore, discovery append, row-removal
+  shifts). Manual rows / unnamed hosts keep `t<N>`.
+- Gates: build RC=0, core 80/80 (3116 assertions), zero-row open smoke
+  (bld=0.1.21 + "table restored" log + createEditor returned), dark 0,
+  preserve 30/30.
+- Note: the 0.1.20 CI run (48360178879) was superseded mid-flight by this
+  push (concurrency-cancel pattern again — jobs that ran were green);
+  0.1.21's run re-verifies everything on 3 OSes.
+
 ## 0.1.20 shipped: button-only discovery + exact target-table state (2026-12-09)
 
 - ✅ **0.1.20 (`9c16949`) shipped** — MSI 27,115,520 B, 7z 20,259,494 B sha
