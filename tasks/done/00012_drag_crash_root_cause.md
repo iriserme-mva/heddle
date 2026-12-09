@@ -1,6 +1,6 @@
 # 00012 — Drag-crash root cause: dangling var payload (freed DynamicObject)
 
-**Status:** Done — awaiting user field test of 0.1.16d
+**Status:** Done — FIELD-VERIFIED by user 2026-12-09 ("doesnt crash on drag anymore")
 **Target version:** 0.1.16d (product 0.1.16)
 **Description:** The intermittent drag-drop crash (Ableton 0.1.14 era, loader
 0.1.16 field dump pid 44232) was root-caused and fixed. The drag payload var

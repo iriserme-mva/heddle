@@ -47,9 +47,10 @@ current after every session** — last section first.
   `f560d1e84604…`; dark check green (CA BinaryKey/After=InstallFiles/
   NOT REMOVE/HeddlePrev* ×4, Rack+Link components ×4 each, Version 0.1.16.0);
   per-user silent cycle **30/30 PASS**. Emailed (supersedes b and c).
-- 📋 Task doc: `tasks/done/00012_drag_crash_root_cause.md`. Next: user
-  field test — multiple held drags under TouchOSC traffic, expect DRAG-OP-END
-  + DROP lines, no crash; dumps+logs now both land in C:\HeddleTest\logs.
+- 📋 Task doc: `tasks/done/00012_drag_crash_root_cause.md`. **FIELD-VERIFIED
+  2026-12-09: user reports drag no longer crashes** (0.1.16d, drag under
+  TouchOSC traffic). Residual check: drops should fill the route row and the
+  log should show DRAG-OP-END + DROP lines per drag.
 
 ## 0.1.16c: crash-dump writer fix + FIRST controlled drag-crash repro (2026-12-09)
 
