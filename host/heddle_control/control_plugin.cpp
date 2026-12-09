@@ -64,7 +64,7 @@ inline juce::String jstr(const std::string& x) { return juce::String::fromUTF8(x
 // banner version, the PE version resource and the MSI product version all
 // carry the same number (0.1.14/.b/.c used to share one product version,
 // so the banner was the only way to tell builds apart - kept as history).
-static const char* kBuildRevision = "0.1.20";
+static const char* kBuildRevision = "0.1.21";
 
 // ---------------------------------------------------------------------------
 // Field-forensics log (0.1.12): the 0.1.11 drag guard was falsified in the
@@ -1490,8 +1490,8 @@ public:
         targetsHost_->setSize(416, numTargets_ * tRowH + 4);
         for (size_t i = 0; i < targetEn_.size(); ++i) {
             const int y = (int) i * tRowH;
-            targetId_[i]->setBounds(16, y + 5, 56, 24);
-            targetEn_[i]->setBounds(76, y + 4, 44, 20);
+            targetId_[i]->setBounds(16, y + 5, 66, 24);   // 0.1.21: +10 for names
+            targetEn_[i]->setBounds(86, y + 4, 44, 20);   // 0.1.21: shifted with the wider ID column
             targetIp_[i]->setBounds(136, y, 150, 24);
             targetPort_[i]->setBounds(292, y, 64, 24);
             targetClr_[i]->setBounds(364, y + 2, 44, 26);
@@ -1717,12 +1717,10 @@ private:
         targetClr_.pop_back();
         targetNames_.pop_back();
         if (numTargets_ > 0) --numTargets_;
-        // Renumber the ID labels (0.1.19: a registry name replaces "t<N>").
+        // Renumber/rename the ID labels (0.1.21: via setTargetLabel, names
+        // keep their full-name tooltips after shifts).
         for (size_t i = 0; i < targetId_.size(); ++i)
-            targetId_[i]->setText(targetNames_[i].isEmpty()
-                                      ? "t" + juce::String(i)
-                                      : targetNames_[i],
-                                  juce::dontSendNotification);
+            setTargetLabel((int) i);
         refreshLayout();
         status_->setText("target row removed - press APPLY", juce::dontSendNotification);
     }
@@ -1931,10 +1929,7 @@ private:
             targetIp_[r]->setText("127.0.0.1", juce::dontSendNotification);
             targetPort_[r]->setText(juce::String(h.port), juce::dontSendNotification);
             targetNames_[r] = juce::String(h.name.c_str());
-            targetId_[r]->setText(targetNames_[r].isEmpty()
-                                      ? "t" + juce::String((int)r)
-                                      : targetNames_[r],
-                                  juce::dontSendNotification);
+            setTargetLabel((int) r);
             if (!names.isEmpty()) names << ", ";
             names << (targetNames_[r].isEmpty()
                           ? "t" + juce::String((int)r)
@@ -1953,6 +1948,18 @@ private:
         }
         fieldLog("reg-discover: " + juce::String((int)hosts.size()) + " live, "
                  + juce::String(added) + " appended [" + names + "]");
+    }
+
+    // 0.1.21: set a target row's ID label -- the chain name when known (full
+    // name in the tooltip; the column is narrow), "t<N>" otherwise.
+    void setTargetLabel(int row) {
+        if (row < 0 || row >= (int) targetId_.size()) return;
+        const bool named = row < (int) targetNames_.size()
+                        && !targetNames_[row].isEmpty();
+        targetId_[row]->setText(named ? targetNames_[row]
+                                      : "t" + juce::String(row),
+                                juce::dontSendNotification);
+        targetId_[row]->setTooltip(named ? targetNames_[row] : juce::String());
     }
 
     // Copy editor field values into owner_.cfg_ (targets + routes + listen).
@@ -2085,9 +2092,7 @@ private:
             targetNames_.push_back(owner_.cfg_.targets.size() > (size_t) i
                                        ? juce::String(owner_.cfg_.targets[i].name.c_str())
                                        : juce::String());
-            if (!targetNames_.back().isEmpty())
-                targetId_.back()->setText(targetNames_.back(),
-                                          juce::dontSendNotification);
+            setTargetLabel((int) targetId_.size() - 1);
         }
         addTargetBtn_ = new HeddleButton("atd", "+ ADD TARGET", HeddleButton::Kind::Neutral);
         addTargetBtn_->onClick = [this] {
