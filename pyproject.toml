@@ -1,0 +1,21 @@
+# Heddle dev-tooling configuration.
+#
+# The C++ build stays CMake (core + host layers). This file covers the
+# Python side: the ship/packaging tooling in scripts/ and the test-harness
+# tooling in scripts/dev/ (MSI preserve + upgrade A/B tests, OSC churn
+# spammer). The C++ build is NOT affected by anything here.
+#
+# Install the dev tools with:  pip install -e ".[dev]"   (or: uv sync --extra dev)
+
+[project]
+name = "heddle-devtools"
+version = "0.1.16"
+description = "Dev/test harness tooling for the Heddle repo (MSI preserve/upgrade tests, OSC churn, crash-dump analysis deps)"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "py7zr",        # scripts/make_ship_pkg.py: plain-7z carrier + round-trip verify
+    "minidump",     # field-crash dump analysis (exception records, module lists, raw stack scans)
+]
