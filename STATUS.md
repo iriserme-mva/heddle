@@ -3,6 +3,34 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.20 shipped: button-only discovery + exact target-table state (2026-12-09)
+
+- ✅ **0.1.20 (`9c16949`) shipped** — MSI 27,115,520 B, 7z 20,259,494 B sha
+  `51cd71d008fd…`, emailed (probe→IMAP→Sent verified). Supersedes 0.1.19.
+- **User adjustments to 0.1.19** (verbatim): "Don't Auto discover on editor
+  open, just on button click - on open last used settings of whole table
+  should be preserved in vst cfg, along with number of lanes added - can be
+  more or less than default".
+- **Changes**: (1) the editor-open auto-discover hook is gone — discovery is
+  "+ ADD FROM REGISTRY" click-only; (2) `numTargets_` = the EXACT stored row
+  count (was `max(1, …)`, so a zero-row table snapped back to one row on
+  reopen — now zero survives); (3) core `ProxyTarget.name` (optional key;
+  dump omits when empty so old configs stay byte-identical; parse accepts it;
+  inert for routing) — discovered chain names now persist through project
+  save/reload instead of degrading to t0/t1… (dedup then blocked relabelling);
+  `readInputs` feeds the row labels back into `cfg_`, so names ride the state.
+- **Field-forensics line**: editor open logs `table restored: N target row(s),
+  M route(s) from state [names…]` to `~\HeddleProxy\debug.log` — the proof
+  a field run restores what was saved.
+- **Gates**: core 80/80 cases (3116 assertions) incl. the new name
+  round-trip; zero-row editor-open smoke (no crash, correct log, PE stamps
+  0.1.20 after stale-rc deletion); dark 0 errors; preserve 30/30 (per-user
+  variant, clean light rc=0 with `-sice:ICE38 -sice:ICE64`).
+- **Still awaiting field tests** (user's Ableton session): the 0.1.18 restart
+  re-attach (`reattached to surviving host` in the rack debug.log) and the
+  0.1.20 table round-trip — the same save-project/reopen cycle exercises
+  both.
+
 ## 0.1.19 shipped: named rack configs + Control registry host discovery (2026-12-09)
 
 - ✅ **0.1.19 (`1538925`) shipped** — MSI 27,115,520 B, 7z 20,266,053 B sha
