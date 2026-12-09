@@ -3,6 +3,46 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.22 shipped: field-bug fixes from the first 0.1.2x Ableton session (2026-12-09)
+
+- ✅ **0.1.22 (`47efba7`) shipped** — MSI 27,115,520 B, 7z 20,261,713 B sha
+  `aa5f6dec2b14…`, emailed (probe→IMAP→Sent verified). Supersedes 0.1.21.
+  User also CONFIRMED the reinstall is clean now ("old is deleted").
+- **Field report (verbatim)**: "when i click add from registry - i get 2 fake
+  entries, but not real 9100, and dicover doesnt discover anything anymore;
+  finally - params on heddlecontrol arent saves - all table resets when i
+  close and reopen the plugin window. please fix all."
+- **Fix 1 — stale registry sweep**: `enumerateHostEntries` returns ALL table
+  entries with pid-liveness flags; dead entries are deleted on editor open
+  (read-only dump `reg-table on open: …`) and on button press. Live orphans
+  (host survived a killed Ableton — no bye ever arrived) are indistinguishable
+  by liveness alone → row tooltips now carry `name | port | pid | prefix`
+  (Task Manager matchable); status line lists the ports appended.
+- **Fix 2 — discover diagnostics**: DISCOVER logs `querying ip:port [name]`
+  + outcome (`NO REPLY` / `N params`); the rack editor's OSC PORT field now
+  shows the host's LIVE port (`liveOscPort()` synced in the 2 Hz editor tick
+  — the handshake fills it even on the AUTO-START path; it used to sit stale,
+  which explains "not real 9100" expectations).
+- **Fix 3 — table reset root cause: two stale-row wipe vectors.** (a) When
+  the DAW applies state while an editor is open, the 4 Hz snapshot tick's
+  `readInputs()` overwrote the restored `cfg_` with STALE rows →
+  `setStateInformation` now calls `applyStateToEditor()` → `resyncFromState()`
+  (rebuilds target rows + names + labels, route rows, listen fields, then
+  pins `lastSnap_` so the next tick is a no-op; logs `resync:`). (b) The
+  `~ProxyEditor` final `readInputs()` — same stale-row hazard during a close
+  that races a state re-apply — REMOVED (the 4 Hz tick already keeps cfg_
+  current). `editor_` tracked in the processor, detached with an
+  `== this` guard (new-editor-before-old-destruction safe).
+- **Fork gotchas re-confirmed**: `setTooltip` takes ONE argument (no
+  NotificationType); `std::string` has no `isEmpty`; out-of-line-caller
+  methods need explicit `public:`.
+- **Gates**: build RC=0, core 80/80 (3116 assertions), live sweep test
+  (seeded dead-pid entry → swept on open + logged), dark 0, preserve 30/30,
+  PE stamps 0.1.22.
+- **Still untestable locally**: the DAW state path (loader swallows
+  setStateInformation) — resync + the user's save/reopen cycle is the field
+  verification; email carries the test plan.
+
 ## 0.1.21 shipped: chain names readable in the Control target list (2026-12-09)
 
 - ✅ **0.1.21 (`053a1bc`) shipped** — MSI 27,115,520 B, 7z 20,258,350 B sha
