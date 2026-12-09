@@ -127,14 +127,23 @@
 #include <utility>
 #include <vector>
 
-// 0.1.16f: Win32 console API for the vst-down Y/N prompt (GetStdHandle /
-// WaitForSingleObject / ReadConsoleA). Included BEFORE the JUCE headers so
-// JUCE's own guarded <windows.h> (WIN32_LEAN_AND_MEAN) cannot shadow it;
-// NOMINMAX keeps the min/max macros away from std::min/std::max users.
+// 0.1.16f: console API for the vst-down Y/N prompt -- Windows: Win32
+// (GetStdHandle / WaitForSingleObject / ReadConsoleA); POSIX: isatty +
+// select() (consoleAskClose below carries both variants). The Windows
+// header is included BEFORE the JUCE headers so JUCE's own guarded
+// <windows.h> (WIN32_LEAN_AND_MEAN) cannot shadow it; NOMINMAX keeps the
+// min/max macros away from std::min/std::max users. Must stay _WIN32-
+// guarded: the Linux/macOS host jobs have no windows.h (CI run
+// 48281125582, host/ubuntu + host/macos both fatal on this include).
+#if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
+#else
+#include <sys/select.h>
+#include <unistd.h>
+#endif
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_devices/juce_audio_devices.h>
@@ -179,6 +188,19 @@ void logInfo(const std::string& msg) {
 void logErr(const std::string& msg) {
     std::fprintf(stderr, "[heddle-host] ERROR: %s\n", msg.c_str());
     std::fflush(stderr);
+}
+
+// 0.1.16f: is there a console/stdin to prompt on? Windows: a real stdin
+// handle (Link-spawned hidden hosts run CREATE_NO_WINDOW -> null handles,
+// so they take the desktop-dialog path). POSIX: stdin is a tty. Drives the
+// console-vs-dialog choice in onVstDown.
+bool stdinIsConsole() {
+#if defined(_WIN32)
+    const HANDLE hin = GetStdHandle(STD_INPUT_HANDLE);
+    return hin != nullptr && hin != INVALID_HANDLE_VALUE;
+#else
+    return ::isatty(::fileno(stdin)) != 0;
+#endif
 }
 
 // 0.1.16f build token (the product version stays 0.1.16; the letter tracks
@@ -1447,8 +1469,7 @@ private:
         logInfo(who + " shut down - asking whether to close the host");
         // Console ask when one exists; Link-spawned hosts run CREATE_NO_WINDOW
         // (no console at all) -> desktop dialog instead.
-        const HANDLE hin = GetStdHandle(STD_INPUT_HANDLE);
-        if (hin != nullptr && hin != INVALID_HANDLE_VALUE)
+        if (stdinIsConsole())
             std::thread([this] { consoleAskClose(); }).detach();
         else
             guiAskClose();
@@ -1488,7 +1509,9 @@ private:
     // Console Y/N with a 30 s wait (CLI runs and GUI-launched-from-console
     // both have one; a double-clicked GUI with no console keeps running --
     // closehost.txt is the no-console escape hatch). Own thread: the OSC
-    // pump and the main loop keep working while we wait.
+    // pump and the main loop keep working while we wait. Only ever called
+    // when stdinIsConsole() says a console exists.
+#if defined(_WIN32)
     void consoleAskClose() {
         HANDLE hin = GetStdHandle(STD_INPUT_HANDLE);
         if (hin == nullptr || hin == INVALID_HANDLE_VALUE) {
@@ -1516,6 +1539,34 @@ private:
                     : "30 s timeout - staying open (closehost.txt still closes)");
         vstDownAsked_.store(false);
     }
+#else
+    // POSIX counterpart: 30 s select() on stdin, then one byte. Same
+    // semantics: y/Y closes; anything else, EOF or timeout keeps running.
+    void consoleAskClose() {
+        std::fprintf(stderr, "[heddle-host] %s shut down - close the host? "
+                             "[y/N, 30 s] ", vstDownWho_.c_str());
+        std::fflush(stderr);
+        fd_set rfds;
+        FD_ZERO(&rfds);
+        FD_SET(STDIN_FILENO, &rfds);
+        timeval tv {};
+        tv.tv_sec = 30;
+        const int ready =
+            ::select(STDIN_FILENO + 1, &rfds, nullptr, nullptr, &tv);
+        char ch = 0;
+        if (ready == 1 && ::read(STDIN_FILENO, &ch, 1) == 1
+            && (ch == 'y' || ch == 'Y')) {
+            logInfo("user confirmed - closing host");
+            quit_.store(true);
+            vstDownAsked_.store(false);
+            return;
+        }
+        logInfo(ready == 1
+                    ? "user declined - staying open"
+                    : "30 s timeout - staying open (closehost.txt still closes)");
+        vstDownAsked_.store(false);
+    }
+#endif
 
     // closehost.txt next to the host exe = unconditional close (deleted on
     // detection). Polled every 500 ms on its own thread; works headless.
