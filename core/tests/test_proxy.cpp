@@ -111,6 +111,25 @@ TEST_CASE("proxy config parse/validate/dump round-trip") {
     CHECK(err.find("target index") != std::string::npos);
 }
 
+TEST_CASE("proxy target name round-trips; omitted when empty (0.1.20)") {
+    ProxyConfig c;
+    c.targets.push_back(ProxyTarget{"127.0.0.1", 9001, true, "Guitars"});
+    c.targets.push_back(ProxyTarget{"127.0.0.1", 9002, true, ""});
+    const std::string text = proxy::dump(c);
+    // only the named target carries the key
+    CHECK(text.find("\"name\"") != std::string::npos);
+    ProxyConfig rt;
+    std::string err;
+    REQUIRE(proxy::parse(text, rt, &err));
+    REQUIRE(rt.targets.size() == 2);
+    CHECK(rt.targets[0].name == "Guitars");
+    CHECK(rt.targets[1].name.empty());
+    // unnamed configs keep the key out entirely (byte-identical round-trip)
+    ProxyConfig bare;
+    bare.targets.push_back(ProxyTarget{"127.0.0.1", 9001, true, ""});
+    CHECK(proxy::dump(bare).find("\"name\"") == std::string::npos);
+}
+
 TEST_CASE("proxy routes only-control over UDP (rewrite + drop)") {
     constexpr int listenPort = 42101;
     constexpr int targetPort = 42102;

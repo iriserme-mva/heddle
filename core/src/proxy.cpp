@@ -70,6 +70,8 @@ ProxyTarget targetFromJson(const json& o, std::string& err) {
         t.port = o["port"].get<int>();
     if (o.contains("enabled") && o["enabled"].is_boolean())
         t.enabled = o["enabled"].get<bool>();
+    if (o.contains("name") && o["name"].is_string())
+        t.name = o["name"].get<std::string>();   // 0.1.20: optional label
     (void) err;
     return t;
 }
@@ -157,9 +159,11 @@ std::string dump(const ProxyConfig& c) {
     j["listen_host"] = c.listenHost;
     j["mode"] = c.mode;
     json targets = json::array();
-    for (const auto& t : c.targets)
-        targets.push_back(json{{"ip", t.ip}, {"port", t.port},
-                               {"enabled", t.enabled}});
+    for (const auto& t : c.targets) {
+        json tj{{"ip", t.ip}, {"port", t.port}, {"enabled", t.enabled}};
+        if (!t.name.empty()) tj["name"] = t.name;   // 0.1.20: omitted when empty
+        targets.push_back(std::move(tj));
+    }
     j["targets"] = std::move(targets);
     json routes = json::array();
     for (const auto& r : c.routes) {

@@ -27,6 +27,10 @@ struct ProxyTarget {
     std::string ip;       // e.g. "127.0.0.1"
     int port = 0;         // e.g. 9001
     bool enabled = true;  // disabled targets are skipped by 'full' mode
+    // 0.1.20: optional display name (e.g. the rack chain name discovered
+    // from the registry host table). Inert for routing; persisted with the
+    // config so labels survive a project round-trip. Omitted when empty.
+    std::string name;
 };
 
 // ---------------------------------------------------------------------------

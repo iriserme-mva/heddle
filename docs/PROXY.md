@@ -52,7 +52,7 @@ one layout fan out to differently-named slots/params on each target.
   "listen_host": "0.0.0.0",       // bind address (127.0.0.1 for loopback)
   "mode": "only-control",          // "off" | "only-control" | "full"
   "targets": [                     // unbounded
-    { "ip": "127.0.0.1", "port": 9001, "enabled": true },
+    { "ip": "127.0.0.1", "port": 9001, "enabled": true, "name": "Guitars" },
     { "ip": "192.168.1.40", "port": 9001, "enabled": false }
   ],
   "routes": [                      // only-control routing table
@@ -63,7 +63,9 @@ one layout fan out to differently-named slots/params on each target.
 }
 ```
 
-- `targets` — destination Heddle instances (ip + port). `enabled:false` targets
+- `targets` — destination Heddle instances (ip + port; optional `name` —
+  display label only, e.g. a discovered rack chain name — persisted with the
+  config, never routed). `enabled:false` targets
   are skipped by `full` mode and by any `only-control` route pointing at them;
   an output socket is still opened so a target can be re-enabled live without
   re-binding.

@@ -64,7 +64,7 @@ inline juce::String jstr(const std::string& x) { return juce::String::fromUTF8(x
 // banner version, the PE version resource and the MSI product version all
 // carry the same number (0.1.14/.b/.c used to share one product version,
 // so the banner was the only way to tell builds apart - kept as history).
-static const char* kBuildRevision = "0.1.19";
+static const char* kBuildRevision = "0.1.20";
 
 // ---------------------------------------------------------------------------
 // Field-forensics log (0.1.12): the 0.1.11 drag guard was falsified in the
@@ -1140,7 +1140,9 @@ public:
         // std::vector<ProxyRoute> has no cap, so the editor matches it.
         numRows_ = (int) std::max<size_t>((size_t) kDefaultRoutes,
                                           owner_.cfg_.routes.size());
-        numTargets_ = std::max(1, (int) owner_.cfg_.targets.size());
+        // 0.1.20: EXACT last-used row count -- "more or less than default"
+        // (zero included) must survive the project round-trip (user ask).
+        numTargets_ = (int) owner_.cfg_.targets.size();
         // The window is capped (HeddleLayout::winCapH); when the content
         // outgrows it the Viewport scrolls the overflow instead of the whole
         // window growing off-screen (#8).
@@ -1244,9 +1246,20 @@ public:
         fieldLog("RUN-START plugin=HeddleControl ver=" JucePlugin_VersionString " bld="
                  + juce::String(kBuildRevision) + " pid=" + juce::String(fieldPid())
                  + " editor open (DAW instance start)");
-        // 0.1.19: auto-discover live named hosts once on open (dedup by
-        // ip+port makes it idempotent; rows are appended, APPLY commits).
-        discoverFromRegistry();
+        // 0.1.20: discovery is BUTTON-ONLY now (user directive: no auto
+        // discover on open). Log what the state restored instead -- names
+        // included, so a field run proves the table survived the project.
+        {
+            juce::String nm;
+            for (const auto& n : targetNames_)
+                if (!n.isEmpty()) {
+                    if (nm.isNotEmpty()) nm << ", ";
+                    nm << n;
+                }
+            fieldLog("table restored: " + juce::String(numTargets_) + " target row(s), "
+                     + juce::String(numRows_) + " route(s) from state"
+                     + (nm.isEmpty() ? juce::String() : " [" + nm + "]"));
+        }
     }
 
     // ---- DragAndDropContainer lifecycle (0.1.14 drag-crash fix) -----------
@@ -1962,6 +1975,8 @@ private:
             t.ip = ip.toStdString();
             t.port = p;
             t.enabled = targetEn_[i]->getToggleState();
+            if (i < targetNames_.size())
+                t.name = targetNames_[i].toStdString();   // 0.1.20: label -> state
             if (!t.ip.empty() && t.port > 0) ts.push_back(std::move(t));
         }
         owner_.cfg_.targets = std::move(ts);
@@ -2026,7 +2041,8 @@ private:
         // Target ID labels (t0, t1, ...) sit on the left of each row inside
         // the host; they travel with the scroll. Rows are created on demand,
         // so the labels are created with them (see addTargetRow/build loop).
-        // One live row per stored target (min 1); ADD TARGET appends more.
+        // One live row per stored target (0.1.20: EXACT stored count --
+        // zero allowed); ADD TARGET appends more.
         for (int i = 0; i < numTargets_; ++i) {
             targetId_.push_back(new juce::Label("tid" + juce::String(i), "t" + juce::String(i)));
             auto* idL = targetId_.back();
@@ -2065,7 +2081,13 @@ private:
             };
             targetClr_.push_back(txBtn);
             targetsHost_->addAndMakeVisible(txBtn);
-            targetNames_.push_back(juce::String());   // 0.1.19: registry name
+            // 0.1.20: the persisted name (state round-trip) becomes the label.
+            targetNames_.push_back(owner_.cfg_.targets.size() > (size_t) i
+                                       ? juce::String(owner_.cfg_.targets[i].name.c_str())
+                                       : juce::String());
+            if (!targetNames_.back().isEmpty())
+                targetId_.back()->setText(targetNames_.back(),
+                                          juce::dontSendNotification);
         }
         addTargetBtn_ = new HeddleButton("atd", "+ ADD TARGET", HeddleButton::Kind::Neutral);
         addTargetBtn_->onClick = [this] {
