@@ -104,6 +104,7 @@ static juce::File fieldLogFile() {
 
 #if JUCE_WINDOWS
 extern "C" unsigned long __stdcall GetCurrentProcessId();
+extern "C" int __stdcall SetEnvironmentVariableA(const char*, const char*);
 static unsigned int fieldPid() {
     return static_cast<unsigned int>(GetCurrentProcessId());
 }
@@ -201,7 +202,12 @@ static std::vector<unsigned char> bareOscFloat(const std::string& addr, float v)
     const size_t n = addr.size() + 1;
     const size_t n4 = (n + 3) & ~size_t(3);
     p.insert(p.end(), addr.begin(), addr.end());
-    p.insert(p.end(), n4 - n, 0);
+    // FIX 2026-12-09: the NUL terminator itself was missing (old code
+    // inserted only n4-n = pad zeros), so EVERY fake-surface datagram was
+    // one byte short: the address ran into the type tags, oscDecode failed,
+    // and the engine silently dropped all of them (learn list never filled).
+    // Correct prefix = addr + NUL + pad-to-4 = n4 bytes total.
+    p.insert(p.end(), n4 - addr.size(), 0);
     // Argument type tags: ",f" (comma + float), padded to 4.
     p.insert(p.end(), {0x2c, 0x66, 0x00, 0x00});
     // Float value, big-endian.
@@ -618,6 +624,30 @@ int main(int argc, char** argv) {
     juce::AudioPluginFormatManager mgr;
     mgr.addDefaultFormats();
 
+    // FIX 2026-12-09 preconfig injection: JUCE's VST3 host wrapper SWALLOWS
+    // setStateInformation (instrumented run: the plugin's DBG-STATE entry
+    // never fired through it), so the loader's port/host config never
+    // reached the engine — it stayed on the constructor default
+    // 0.0.0.0:9100 while the fake surface sent to the CLI port (nothing
+    // listening -> empty learn list, dead DISCOVER, "TouchOSC won't
+    // connect"). Inject the same JSON via an env var that ProxyProcessor
+    // reads in its constructor. DAWs never set it -> normal state restore
+    // is unaffected.
+    const std::string preJson =
+        "{\n"
+        "  \"listen_port\": " + std::to_string(listenPort) + ",\n"
+        "  \"listen_host\": \"127.0.0.1\",\n"
+        "  \"mode\": \"only-control\",\n"
+        "  \"targets\": [],\n"
+        "  \"routes\": []\n"
+        "}\n";
+#if JUCE_WINDOWS
+    ::SetEnvironmentVariableA("HEDDLE_RACK_PRECONFIG", preJson.c_str());
+#else
+    extern "C" int setenv(const char*, const char*, int);
+    ::setenv("HEDDLE_RACK_PRECONFIG", preJson.c_str(), 1);
+#endif
+
     // Owning vector (createPluginInstance hands back unique_ptr). The proxy
     // is allInstances[0]; extras follow.
     std::vector<std::unique_ptr<juce::AudioProcessor>> allInstances;
@@ -654,19 +684,14 @@ int main(int argc, char** argv) {
     }
     step("pump-before-config done (processor timer live)");
 
-    // Pre-config through the DAW-save path: setStateInformation -> the
-    // plugin's proxy::parse -> cfg_ -> engine_.start(). Empty targets/routes
-    // pass validate() (the loops no-op), so the engine binds the listen port
-    // with no downstream targets — enough to pump the RECEIVED/learn list.
+    // Pre-config: the env var (above) is what the processor actually read at
+    // construction; this setStateInformation call is kept as a belt-and-
+    // braces path (works if/when the host wrapper forwards state). Empty
+    // targets/routes pass validate() (the loops no-op), so the engine binds
+    // the listen port with no downstream targets — enough to pump the
+    // RECEIVED/learn list.
     {
-        const std::string j =
-            "{\n"
-            "  \"listen_port\": " + std::to_string(listenPort) + ",\n"
-            "  \"listen_host\": \"127.0.0.1\",\n"
-            "  \"mode\": \"only-control\",\n"
-            "  \"targets\": [],\n"
-            "  \"routes\": []\n"
-            "}\n";
+        const std::string& j = preJson;
         instance->setStateInformation(j.data(), (int)j.size());
         step(("setStateInformation ok (listen 127.0.0.1:" +
               std::to_string(listenPort) + " only-control)").c_str());
@@ -703,7 +728,13 @@ int main(int argc, char** argv) {
     auto* panel = new LoaderPanel(hostedNames, listenPort, [] { g_stop = true; });
     win->setContentNonOwned(panel, true);
     win->setBounds(20, 40, 620, 470);
-    win->centreWithSize(620, 470);
+    // Park bottom-right so it never covers the plugin editor (which opens
+    // top-left at 260,60) - 2026-12-09: user could not spot the editor.
+    {
+        const auto desk = juce::Desktop::getInstance()
+                              .getDisplays().getTotalBounds(false);
+        win->setBounds(desk.getRight() - 640, desk.getBottom() - 490, 620, 470);
+    }
     win->setVisible(true);
     win->toFront(true);
     step("loader window up — interact with the plugin editor; STOP to quit");

@@ -7,6 +7,7 @@
 #include "heddle/proxy.hpp"
 
 #include <chrono>
+#include <cstdio>
 #include <fstream>
 #include <limits>
 #include <map>
@@ -284,6 +285,17 @@ int ProxyEngine::pump() {
     while (impl_->listen.poll(m, nullptr)) {
         ++got;
         ++received_;
+        // DBG-PUMP: first 3 messages verbatim, then every 200th tick summary.
+        {
+            static int dbgN = 0;
+            if (dbgN < 3)
+                std::fprintf(stderr, "DBG-PUMP recv#%d addr='%s' floats=%d\n",
+                             dbgN, m.addr.c_str(), (int)m.floats.size());
+            ++dbgN;
+            if (dbgN % 200 == 0)
+                std::fprintf(stderr, "DBG-PUMP ticks-with-recv=%d received_=%lld\n",
+                             dbgN, (long long)received_);
+        }
         // Learn list: record EVERY received message (all modes, before any
         // routing decision) so the editor can surface the surface's real
         // address layout. Distinct addresses, newest-first; a repeat refreshes

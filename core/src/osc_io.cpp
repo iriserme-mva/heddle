@@ -1,4 +1,5 @@
 #include "heddle/osc_io.hpp"
+#include <cstdio>
 
 // Portable UDP: Winsock2 on Windows, BSD sockets elsewhere.
 #ifdef _WIN32
@@ -200,13 +201,19 @@ bool OscUdp::poll(OscMsg& out, SourceAddr* src) {
         src->port = ntohs(from.sin_port);
         char ipbuf[INET_ADDRSTRLEN] = {0};
 #ifdef _WIN32
-        (void)inet_ntop(AF_INET, &from.sin_addr, ipbuf, sizeof(ipbuf));
+        (void)inet_ntop(AF_INET, &from.sin_addr, ipbuf, sizeof ipbuf);
 #else
-        (void)inet_ntop(AF_INET, &from.sin_addr, ipbuf, (socklen_t)sizeof(ipbuf));
+        inet_ntop(AF_INET, &from.sin_addr, ipbuf, sizeof ipbuf);
 #endif
         src->ip = ipbuf;
     }
-    return oscDecode(buf, size_t(n), out);
+    if (!oscDecode(buf, size_t(n), out)) {
+        static int dbgDecodes = 0;
+        if (dbgDecodes++ < 20)
+            std::fprintf(stderr, "DBG-DECODE-FAIL recvfrom got %d bytes\n", n);
+        return false;
+    }
+    return true;
 }
 
 bool OscUdp::sendTo(const OscMsg& msg, const SourceAddr& dest) {

@@ -64,7 +64,7 @@ inline juce::String jstr(const std::string& x) { return juce::String::fromUTF8(x
 // banner version, the PE version resource and the MSI product version all
 // carry the same number (0.1.14/.b/.c used to share one product version,
 // so the banner was the only way to tell builds apart - kept as history).
-static const char* kBuildRevision = "0.1.16";
+static const char* kBuildRevision = "0.1.16b";
 
 // ---------------------------------------------------------------------------
 // Field-forensics log (0.1.12): the 0.1.11 drag guard was falsified in the
@@ -218,6 +218,26 @@ public:
         cfg_.listenPort = 9100;
         cfg_.listenHost = "0.0.0.0";
         cfg_.mode = "only-control";
+        // Loader preconfig (heddle_loader.exe): JUCE's VST3 host wrapper
+        // swallows setStateInformation, so the loader injects its JSON via
+        // this env var instead (see loader.cpp preJson). Never set in a DAW.
+        {
+            const auto pre = juce::SystemStats::getEnvironmentVariable(
+                "HEDDLE_RACK_PRECONFIG", "");
+            if (!pre.isEmpty()) {
+                std::string perr;
+                ProxyConfig next;
+                if (proxy::parse(pre.toStdString(), next, &perr)) {
+                    cfg_ = std::move(next);
+                    fieldLog(juce::String("DBG-PRECONFIG applied from env -> ") +
+                             juce::String(cfg_.listenHost.c_str()) + ":" +
+                             juce::String(cfg_.listenPort));
+                } else {
+                    fieldLog("DBG-PRECONFIG parse FAILED: " +
+                             juce::String(perr.c_str()));
+                }
+            }
+        }
         startTimerHz(200);  // pump OSC ~5ms (non-blocking) on the msg thread
         installCrashDumpHandlers();  // 0.1.14c: minidump on fatal exception
         // 0.1.14: instance-level run banner (the DAW may create processors
@@ -291,10 +311,14 @@ public:
             startFailed_ = true;
             statusMsg_ = "start failed: " + err;
             startBackoffMs_ = juce::jmin<int64_t>(startBackoffMs_ * 2, 30000);
+            fieldLog("DBG-START engine start FAILED: " + juce::String(err.c_str()));
         } else {
             startFailed_ = false;
             startBackoffMs_ = 1000;
             statusMsg_ = "running";
+            fieldLog(juce::String("DBG-START engine STARTED on ") +
+                     juce::String(cfg_.listenHost.c_str()) + ":" +
+                     juce::String(cfg_.listenPort));
         }
     }
 
@@ -331,6 +355,7 @@ public:
         dest.replaceAll(j.toRawUTF8(), j.getNumBytesAsUTF8());
     }
     void setStateInformation(const void* data, int sizeInBytes) override {
+        fieldLog("DBG-STATE setStateInformation called bytes=" + juce::String(sizeInBytes));
         if (data == nullptr || sizeInBytes <= 0) return;
         const juce::String j(reinterpret_cast<const char*>(data), sizeInBytes);
         std::string err;
@@ -340,8 +365,16 @@ public:
             statusMsg_ = "state loaded";
             // Re-apply immediately (idempotent; a no-op bind if already up).
             std::string serr;
-            if (!engine_.start(cfg_, &serr))
+            if (!engine_.start(cfg_, &serr)) {
                 statusMsg_ = "state loaded (start failed: " + serr + ")";
+                fieldLog("DBG-STATE parse OK but engine start FAILED: " + juce::String(serr.c_str()));
+            } else {
+                fieldLog(juce::String("DBG-STATE parse OK, engine start OK -> ") +
+                         juce::String(cfg_.listenHost.c_str()) + ":" +
+                         juce::String(cfg_.listenPort));
+            }
+        } else {
+            fieldLog("DBG-STATE parse FAILED: " + juce::String(err.c_str()));
         }
     }
 
@@ -1042,7 +1075,7 @@ public:
         viewport_->setViewedComponent(content_, false);
         addAndMakeVisible(viewport_);
 
-        title_ = new juce::Label("t", "Heddle Proxy - OSC fan-out");
+        title_ = new juce::Label("t", "HeddleRack - OSC fan-out");
         title_->setFont(hf(15.0f, juce::Font::bold));
         title_->setColour(juce::Label::textColourId, HeddlePalette::text());
         addAndMakeVisible(title_);
