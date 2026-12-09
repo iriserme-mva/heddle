@@ -64,7 +64,7 @@ inline juce::String jstr(const std::string& x) { return juce::String::fromUTF8(x
 // banner version, the PE version resource and the MSI product version all
 // carry the same number (0.1.14/.b/.c used to share one product version,
 // so the banner was the only way to tell builds apart - kept as history).
-static const char* kBuildRevision = "0.1.21";
+static const char* kBuildRevision = "0.1.22";
 
 // ---------------------------------------------------------------------------
 // Field-forensics log (0.1.12): the 0.1.11 drag guard was falsified in the
@@ -114,7 +114,28 @@ static unsigned int fieldPid() { return 0; }
 // Heddle\Hosts\<ringPrefix> (name optional, may contain commas -- readers
 // parse the first two fields only). Enumerate the table, keep live hosts
 // (pid check). POSIX has no registry -> empty list.
-struct RegHost { int port = 0; std::string name; };
+struct RegHost {
+    int port = 0;
+    std::string name;
+    std::string prefix;   // registry value name (ring prefix)
+    long pid = 0;
+    bool alive = false;
+};
+
+// 0.1.22: drop a registry host-table entry (sweep of dead hosts).
+static void removeRegistryEntry(const std::string& prefix) {
+#if JUCE_WINDOWS
+    HKEY k = nullptr;
+    if (::RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Heddle\\Hosts", 0,
+                        KEY_WRITE, &k) == ERROR_SUCCESS) {
+        const std::wstring vname(prefix.begin(), prefix.end());
+        ::RegDeleteValueW(k, vname.c_str());
+        ::RegCloseKey(k);
+    }
+#else
+    (void)prefix;
+#endif
+}
 
 static bool regPidAlive(long pid) {
 #if JUCE_WINDOWS
@@ -130,7 +151,10 @@ static bool regPidAlive(long pid) {
 #endif
 }
 
-static std::vector<RegHost> enumerateLiveHosts() {
+// 0.1.22: enumerate the host table -- ALL entries, each flagged alive/dead
+// (pid check), with prefix/pid/name parsed. The discover sweep deletes the
+// dead ones; the fieldLog shows the full table. POSIX: no registry -> empty.
+static std::vector<RegHost> enumerateHostEntries() {
     std::vector<RegHost> out;
 #if JUCE_WINDOWS
     HKEY k = nullptr;
@@ -144,11 +168,13 @@ static std::vector<RegHost> enumerateLiveHosts() {
         if (::RegEnumValueW(k, i, vname, &nlen, nullptr, nullptr,
                             reinterpret_cast<BYTE*>(vbuf), &vlen) != ERROR_SUCCESS)
             break;
+        RegHost h;
+        const std::wstring vws(vname);
+        h.prefix.assign(vws.begin(), vws.end());
         const std::wstring data(vbuf);
         const size_t c1 = data.find(L',');
         if (c1 == std::wstring::npos) continue;
         const size_t c2 = data.find(L',', c1 + 1);
-        RegHost h;
         for (size_t j = 0; j < c1; ++j)
             if (data[j] >= L'0' && data[j] <= L'9')
                 h.port = h.port * 10 + (int)(data[j] - L'0');
@@ -157,7 +183,8 @@ static std::vector<RegHost> enumerateLiveHosts() {
             for (size_t j = c1 + 1; j < c2; ++j)
                 if (data[j] >= L'0' && data[j] <= L'9')
                     pid = pid * 10 + (long)(data[j] - L'0');
-        if (!regPidAlive(pid)) continue;
+        h.pid = pid;
+        h.alive = (h.port > 0) && regPidAlive(pid);
         if (c2 != std::wstring::npos) {
             const std::wstring rest = data.substr(c2 + 1);
             char mb[256] = {};
@@ -269,6 +296,8 @@ class ProxyEditor;
 // ===========================================================================
 // Processor
 // ===========================================================================
+class ProxyEditor;
+
 class ProxyProcessor : public juce::AudioProcessor,
                        public juce::Timer {
 public:
@@ -417,6 +446,10 @@ public:
     // ------------------------------------------------------------------
     // State: the routing table as JSON (round-trips through proxy::dump).
     // ------------------------------------------------------------------
+    // 0.1.22: the live editor (state-resync target) + out-of-line notify.
+    ProxyEditor* editor_ = nullptr;
+    void applyStateToEditor();
+
     void getStateInformation(juce::MemoryBlock& dest) override {
         const juce::String j = jstr(proxy::dump(cfg_));
         dest.replaceAll(j.toRawUTF8(), j.getNumBytesAsUTF8());
@@ -429,6 +462,10 @@ public:
         ProxyConfig next;
         if (proxy::parse(j.toStdString(), next, &err)) {
             cfg_ = std::move(next);
+            // 0.1.22: rebuild the live editor from the restored config --
+            // otherwise its 4 Hz snapshot tick would readInputs() STALE
+            // rows over the fresh state (the reported "table resets").
+            applyStateToEditor();
             statusMsg_ = "state loaded";
             // Re-apply immediately (idempotent; a no-op bind if already up).
             std::string serr;
@@ -1260,6 +1297,24 @@ public:
                      + juce::String(numRows_) + " route(s) from state"
                      + (nm.isEmpty() ? juce::String() : " [" + nm + "]"));
         }
+        // 0.1.22: read-only registry hygiene on open -- dump the host table
+        // (field diagnostics) and sweep DEAD entries (a crashed/killed host
+        // never removed its row; they would otherwise linger as phantom
+        // targets). NO rows are appended: discovery stays button-only (user
+        // directive, 0.1.20).
+        {
+            const std::vector<RegHost> hosts = enumerateHostEntries();
+            juce::String dump;
+            for (const auto& h : hosts) {
+                if (!dump.isEmpty()) dump << " | ";
+                dump << (h.name.empty() ? jstr(h.prefix) : jstr(h.name))
+                     << ":" << h.port << "/pid" << (long) h.pid
+                     << (h.alive ? " live" : " DEAD");
+                if (!h.alive) removeRegistryEntry(h.prefix);
+            }
+            fieldLog("reg-table on open: "
+                     + (dump.isEmpty() ? juce::String("(empty)") : dump));
+        }
     }
 
     // ---- DragAndDropContainer lifecycle (0.1.14 drag-crash fix) -----------
@@ -1314,11 +1369,12 @@ public:
         fieldLog("RUN-END plugin=HeddleControl ver=" JucePlugin_VersionString " bld="
                  + juce::String(kBuildRevision) + " pid=" + juce::String(fieldPid())
                  + " editor closed (clean)");
-        // #9: final sync of the on-screen fields into cfg_. The DAW may have
-        // already taken its state snapshot, and the 4 Hz timer keeps cfg_
-        // current regardless — this is belt-and-braces for a save taken
-        // between the last tick and the window close.
-        readInputs();
+        // 0.1.22: NO final readInputs() here. When the DAW re-applies state
+        // while this editor is closing, syncing STALE rows would wipe the
+        // restored cfg_ (the reported "table resets on reopen"). The 4 Hz
+        // tick keeps cfg_ current, and resyncFromState() covers the state
+        // race in the other direction.
+        if (owner_.editor_ == this) owner_.editor_ = nullptr;
     }
 
     void timerCallback() override {
@@ -1903,7 +1959,15 @@ private:
         // pushes; a mismatch would index out of bounds).
         if (targetNames_.size() < targetPort_.size())
             targetNames_.resize(targetPort_.size(), juce::String());
-        const std::vector<RegHost> hosts = enumerateLiveHosts();
+        const std::vector<RegHost> hosts = enumerateHostEntries();
+        // 0.1.22: sweep stale entries (a host killed/crashed never removed
+        // its row) so dead hosts can never show up as targets again.
+        for (const auto& h : hosts)
+            if (!h.alive) {
+                removeRegistryEntry(h.prefix);
+                fieldLog("reg-discover: swept dead entry " + jstr(h.prefix)
+                         + " (pid " + juce::String((long) h.pid) + ")");
+            }
         if (hosts.empty()) {
             status_->setText("no live hosts in the registry host table",
                              juce::dontSendNotification);
@@ -1912,8 +1976,9 @@ private:
         }
         int added = 0;
         juce::String names;
+        juce::String ports;
         for (const auto& h : hosts) {
-            if (h.port <= 0) continue;
+            if (h.port <= 0 || !h.alive) continue;
             bool known = false;
             for (size_t i = 0; i < targetPort_.size(); ++i) {
                 const juce::String ip = targetIp_[i]->getText().trim();
@@ -1930,6 +1995,16 @@ private:
             targetPort_[r]->setText(juce::String(h.port), juce::dontSendNotification);
             targetNames_[r] = juce::String(h.name.c_str());
             setTargetLabel((int) r);
+            // 0.1.22: full identity in the tooltip (the narrow column clips
+            // long names; the pid lets the user match Task Manager).
+            targetId_[r]->setTooltip((targetNames_[r].isEmpty()
+                                          ? juce::String("host")
+                                          : targetNames_[r])
+                                         + " | port " + juce::String(h.port)
+                                         + " | pid " + juce::String((long) h.pid)
+                                         + " | " + jstr(h.prefix));
+            if (!ports.isEmpty()) ports << ", ";
+            ports << juce::String(h.port);
             if (!names.isEmpty()) names << ", ";
             names << (targetNames_[r].isEmpty()
                           ? "t" + juce::String((int)r)
@@ -1939,17 +2014,84 @@ private:
         if (added > 0) {
             readInputs();
             refreshLayout();
-            status_->setText(juce::String(added)
-                                 + " host(s) added from registry - press APPLY",
+            status_->setText(juce::String(added) + " host(s) added (ports: "
+                                 + ports + ") - press APPLY",
                              juce::dontSendNotification);
         } else {
-            status_->setText("all live hosts already listed",
+            status_->setText("no live hosts to append (all listed or swept)",
                              juce::dontSendNotification);
         }
-        fieldLog("reg-discover: " + juce::String((int)hosts.size()) + " live, "
-                 + juce::String(added) + " appended [" + names + "]");
+        {
+            juce::String dump;
+            for (const auto& h : hosts) {
+                if (!dump.isEmpty()) dump << " | ";
+                dump << (h.name.empty() ? jstr(h.prefix) : jstr(h.name))
+                     << ":" << h.port << "/pid" << (long) h.pid
+                     << (h.alive ? " live" : " DEAD");
+            }
+            fieldLog("reg-discover: table=[" + dump + "] appended="
+                     + juce::String(added) + " [" + names + "]");
+        }
     }
 
+    // 0.1.22: rebuild every field from owner_.cfg_ after a state load (the
+    // DAW may apply state while this editor is already open -- without the
+    // resync the 4 Hz snapshot tick would readInputs() the STALE rows over
+    // the restored config). PUBLIC: called out-of-line by the processor.
+    public:
+    void resyncFromState() {
+        const ProxyConfig& c = owner_.cfg_;
+        // Targets: exact row count, then rewrite each row from cfg.
+        while ((int) targetEn_.size() > (int) c.targets.size())
+            removeTargetRow((int) targetEn_.size() - 1);
+        while ((int) targetEn_.size() < (int) c.targets.size())
+            addTargetRow();
+        for (size_t i = 0; i < c.targets.size(); ++i) {
+            targetIp_[i]->setText(jstr(c.targets[i].ip), juce::dontSendNotification);
+            targetPort_[i]->setText(juce::String(c.targets[i].port), juce::dontSendNotification);
+            targetEn_[i]->setToggleState(c.targets[i].enabled, juce::dontSendNotification);
+            targetNames_[i] = jstr(c.targets[i].name);
+            setTargetLabel((int) i);
+        }
+        // Routes: fill the existing rows (empty rows stay empty -- readInputs
+        // filters them); grow when the stored routes outnumber the rows.
+        while (numRows_ < (int) c.routes.size()) addRouteRow();
+        for (int i = 0; i < numRows_; ++i) {
+            if (i < (int) c.routes.size()) {
+                const ProxyRoute& r = c.routes[(size_t) i];
+                routeSrc_[i]->setText(jstr(r.srcAddr), juce::dontSendNotification);
+                routeTgt_[i]->setSelectedId(r.targetIdx + 1, juce::dontSendNotification);
+                routeSlot_[i]->setText(jstr(r.slot), juce::dontSendNotification);
+                routeParam_[i]->setText(jstr(r.param), juce::dontSendNotification);
+                routeArg_[i]->setText(juce::String(r.arg), juce::dontSendNotification);
+                routeMin_[i]->setText(juce::String(r.inMin), juce::dontSendNotification);
+                routeMax_[i]->setText(juce::String(r.inMax), juce::dontSendNotification);
+                routeCurve_[i]->setSelectedId(idFromCurve(r.curve), juce::dontSendNotification);
+                routeK_[i]->setText(juce::String(r.curvature), juce::dontSendNotification);
+            } else {
+                routeSrc_[i]->setText(juce::String(), juce::dontSendNotification);
+                routeTgt_[i]->setSelectedId(1, juce::dontSendNotification);
+                routeSlot_[i]->setText(juce::String(), juce::dontSendNotification);
+                routeParam_[i]->setText(juce::String(), juce::dontSendNotification);
+                routeArg_[i]->setText(juce::String(), juce::dontSendNotification);
+                routeMin_[i]->setText(juce::String(), juce::dontSendNotification);
+                routeMax_[i]->setText(juce::String(), juce::dontSendNotification);
+                routeCurve_[i]->setSelectedId(1, juce::dontSendNotification);
+                routeK_[i]->setText(juce::String(), juce::dontSendNotification);
+            }
+        }
+        // Listen fields.
+        listenEd_->setText(juce::String(c.listenPort), juce::dontSendNotification);
+        hostEd_->setText(jstr(c.listenHost), juce::dontSendNotification);
+        // Snapshot NOW so the next 4 Hz tick is a no-op until the user edits.
+        lastSnap_ = fieldSnapshot();
+        refreshLayout();
+        fieldLog("resync: editor rebuilt from state ("
+                 + juce::String((int) c.targets.size()) + " target(s), "
+                 + juce::String((int) c.routes.size()) + " route(s))");
+    }
+
+    private:
     // 0.1.21: set a target row's ID label -- the chain name when known (full
     // name in the tooltip; the column is narrow), "t<N>" otherwise.
     void setTargetLabel(int row) {
@@ -2219,6 +2361,8 @@ private:
             readInputs();  // use the currently-typed targets
             const int ti = discTgt_->getSelectedId() - 1;
             if (ti < 0 || ti >= (int) owner_.cfg_.targets.size()) {
+                fieldLog("discover: no valid target (table size "
+                         + juce::String((int) owner_.cfg_.targets.size()) + ")");
                 status_->setText("discover: pick a valid target (set ip+port)", juce::dontSendNotification);
                 return;
             }
@@ -2226,11 +2370,18 @@ private:
                              juce::dontSendNotification);
             // Run on the message thread (this is already it); a short block is
             // acceptable for a manual button press.
-            ProxyDiscovered d = owner_.engine_.discover(owner_.cfg_.targets[ti], 1500);
+            const ProxyTarget& dt = owner_.cfg_.targets[(size_t) ti];
+            fieldLog("discover: querying " + jstr(dt.ip) + ":"
+                     + juce::String(dt.port)
+                     + (dt.name.empty() ? juce::String() : " [" + dt.name + "]"));
+            ProxyDiscovered d = owner_.engine_.discover(dt, 1500);
             if (!d.ok) {
+                fieldLog("discover: NO REPLY");
                 status_->setText("discover: no reply", juce::dontSendNotification);
                 return;
             }
+            fieldLog("discover: " + juce::String((int) d.params.size())
+                     + " params");
             std::vector<DiscoveredModel::Entry> ents;
             ents.reserve(d.params.size());
             for (const auto& p : d.params) ents.push_back({ti, p});
@@ -2424,7 +2575,14 @@ private:
 
 // Out-of-line definition: ProxyEditor is complete here.
 juce::AudioProcessorEditor* ProxyProcessor::createEditor() {
-    return new ProxyEditor(*this);
+    ProxyEditor* e = new ProxyEditor(*this);
+    editor_ = e;
+    return e;
+}
+
+// 0.1.22: out-of-line -- ProxyEditor is incomplete inside the class.
+void ProxyProcessor::applyStateToEditor() {
+    if (editor_ != nullptr) editor_->resyncFromState();
 }
 
 }  // namespace heddle_proxy

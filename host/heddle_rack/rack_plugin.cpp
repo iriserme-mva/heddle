@@ -481,6 +481,9 @@ public:
     // Read by the editor's own timer (message thread). Written here by
     // timerCallback (also message thread) -- no lock.
     juce::String getBridgeStatus() const { return status_; }
+    // 0.1.22: the host's LIVE OSC port (handshake-completed; 0 until known)
+    // so the editor shows the port the host actually listens on.
+    int liveOscPort() const { return hostOscPort_; }
     // The DAW's current sample rate (set in prepareToPlay) so the launcher can
     // pre-fill the config's sample_rate with the session's actual rate.
     int getDaWSampleRate() const { return daWSampleRate_; }
@@ -1321,6 +1324,12 @@ public:
 
     void timerCallback() override {
         status_.setText(proc_.getBridgeStatus(), juce::dontSendNotification);
+        // 0.1.22: show the host's LIVE port -- the handshake fills it even
+        // on the AUTO-START path (the field used to lag behind and showed a
+        // port the host was not actually listening on).
+        const int live = proc_.liveOscPort();
+        if (live > 0 && oscValue_.getText().getIntValue() != live)
+            oscValue_.setText(juce::String(live), juce::dontSendNotification);
     }
 
     void resized() override {
