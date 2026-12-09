@@ -64,7 +64,7 @@ inline juce::String jstr(const std::string& x) { return juce::String::fromUTF8(x
 // banner version, the PE version resource and the MSI product version all
 // carry the same number (0.1.14/.b/.c used to share one product version,
 // so the banner was the only way to tell builds apart - kept as history).
-static const char* kBuildRevision = "0.1.16c";
+static const char* kBuildRevision = "0.1.16d";
 
 // ---------------------------------------------------------------------------
 // Field-forensics log (0.1.12): the 0.1.11 drag guard was falsified in the
@@ -404,21 +404,33 @@ private:
 // ===========================================================================
 inline juce::var dragVarDiscovered(int targetIdx, const std::string& slot,
                                    const std::string& param) {
-    auto obj = std::make_shared<juce::DynamicObject>();
+    // OWNERSHIP: var(ReferenceCountedObject*) takes exactly one reference
+    // (incReferenceCount) and the var's destructor drops it (cleanUp ->
+    // decReferenceCount -> delete at zero). NEVER wrap the payload in a
+    // std::shared_ptr: when that shared_ptr goes out of scope it calls
+    // `delete` directly, bypassing JUCE's refcount — the returned var is
+    // then left holding a dangling DynamicObject*, and the first property
+    // read mid-drag (RouteTable::isInterestedInDragSource -> isDragDescription
+    // -> var::getProperty -> var::getDynamicObject -> dynamic_cast) hits
+    // freed/reused heap. That was the drag crash (field dump pid 44232,
+    // 0.1.16b: AV in __RTDynamicCast+0x32 reading a freed payload; chain
+    // DragImageComponent::mouseDrag -> updateLocation -> isInterestedInDragSource
+    // -> var::getProperty -> var::getDynamicObject). Raw new + var() is the
+    // ownership-correct pattern.
+    auto* obj = new juce::DynamicObject();
     obj->setProperty("type", "discovered");
     obj->setProperty("targetIdx", targetIdx);
     obj->setProperty("slot", juce::String::fromUTF8(slot.data()));
     obj->setProperty("param", juce::String::fromUTF8(param.data()));
-    // var(ReferenceCountedObject*) ref-counts the object; the shared_ptr
-    // below still owns one reference until it goes out of scope.
-    return juce::var(obj.get());
+    return juce::var(obj);
 }
 inline juce::var dragVarReceived(const std::string& addr, int numFloats) {
-    auto obj = std::make_shared<juce::DynamicObject>();
+    // Same ownership rule as dragVarDiscovered — no shared_ptr wrapper.
+    auto* obj = new juce::DynamicObject();
     obj->setProperty("type", "received");
     obj->setProperty("addr", juce::String::fromUTF8(addr.data()));
     obj->setProperty("numFloats", numFloats);
-    return juce::var(obj.get());
+    return juce::var(obj);
 }
 inline bool isDragDescription(const juce::var& d) {
     const juce::var t = d.getProperty("type", juce::var());
