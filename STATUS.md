@@ -3,6 +3,51 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.16e: ownership hardening + installer upgrade fix (2026-12-09)
+
+- 🔒 **Ownership hardened (user review point 2):** drag payloads now built
+  inside `juce::ReferenceCountedObjectPtr<DynamicObject>` (increments on
+  adoption, decrements on destruction — exception-safe), then
+  `var(obj.get())` takes exactly one JUCE reference. `std::shared_ptr` is
+  the WRONG tool for JUCE objects — its control block deletes behind var's
+  back (the original bug); `var` has no `setProperty` (get/has only), so
+  payloads must be built on the DynamicObject. Commit `06f5206`.
+- 🔍 **Both drag sources verified (point 1):** surface rows (RECEIVED →
+  `dragVarReceived`) and controls rows (DISCOVERED → `dragVarDiscovered`)
+  share exactly those two builders; consumers (`isInterestedInDragSource`
+  mid-drag, `dropOnRoute` at drop: discovered→TGT/SLOT/PARAM,
+  received→SURFACE ADDR/ARG) read only via `getProperty`. User confirmed
+  SURFACE drags live; DISCOVERED needs a live chain host → Ableton test
+  planned (bld=0.1.16e banner check included).
+- 📦 **Installer upgrade fixed (user report: next installer neither asked
+  nor auto-uninstalled the old build):** root cause — all bugfix builds
+  share `Version="0.1.16.0"` and `<MajorUpgrade>` lacked
+  `AllowSameVersionUpgrades="yes"`, so the generated Upgrade rows exclude
+  the same version (IncludeMaximum=no) → old products never detected →
+  side-by-side installs + ghost registrations (and the old uninstaller
+  later deletes files now owned by the new product). Flag added (wxs
+  comment documents the mechanics). Verified: dark round-trip shows the
+  flag embedded (Schedule=afterInstallValidate, WIX_UPGRADE_DETECTED);
+  **A/B functional test PASS** — old-logic variant installed, new variant
+  installed over it: old auto-removed, exactly one registration,
+  ProductCode replaced, loader exe present. Remember-paths CA is
+  `NOT REMOVE` → remembered dirs survive the upgrade's removal phase. A
+  DAW holding the .vst3 can still block removal: close it and rerun
+  (deliberate — IgnoreRemoveFailure would recreate the ghost problem).
+- ✅ Gates: core 79/79 (3108); bat_verify 7/7; e-smoke (`bld=0.1.16e`,
+  learn rows 0→10); ship `heddle-0.1.16-20261209-06f5206-setup-x64.msi`
+  (27,066,368 B, sha256 `813f16fb2521…`, ROUNDTRIP_OK); preserve 30/30 on
+  the fixed-wxs variant; A/B upgrade PASS. Emailed (supersedes d) —
+  send it to Ableton testing.
+- 🧰 **Scaffolding versioned (user request — "don't kill the scaffolding",
+  "part of dev config in pyproject"):** test harness now lives in
+  `scripts/dev/` (make_test_peruser_wxs, test_preserve, ab_upgrade_test,
+  osc_spam + README) with `pyproject.toml` dev deps (py7zr, minidump).
+  Commit `44bdd9e`. Nothing else deleted; the two symbolication worktrees
+  (heddle-b-wt/heddle-r-wt) were removed just before this request and are
+  regenerable in minutes via the skill's recipe.
+- 📋 Task: `tasks/00013_ownership_and_upgrade_hardening.md`.
+
 ## 0.1.16d: DRAG-CRASH ROOT CAUSE FIXED (2026-12-09)
 
 - 🎯 **Root cause found via field-dump symbolication** (pid 44232, three

@@ -5,11 +5,10 @@ Verifies: single registration afterwards, ProductCode replaced, files present.
 """
 import os, re, subprocess, sys, time, winreg
 
-# Repo root = two levels up from scripts/dev/ (self-relative; no hardcoding).
-REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-STAGE = os.path.join(REPO, 'dist', 'ship-0.1.16')
-WIX = r'D:\Hermes\MV\tools\wix314'   # machine-local WiX 3.14 portable
-OBJ = os.path.join(REPO, 'installer', 'obj')
+REPO = r'D:\Hermes\MV\projects\heddle'
+STAGE = REPO + r'\dist\ship-0.1.16'
+WIX = r'D:\Hermes\MV\tools\wix314'
+OBJ = REPO + r'\installer\obj'
 NAME = 'Heddle (preserve-test)'
 UC_OLD = '7A1B6E52-9C3F-4D2A-B4E1-6F0D5C8A3E91'
 UC_T = '7A1B6E52-9C3F-4D2A-B4E1-6F0D5C8A3E92'
@@ -128,9 +127,44 @@ print('after NEW install: %d reg(s): %s' % (len(regs), [(c[:8], l) for c, n, l i
 assert len(regs) == 1, 'expected EXACTLY ONE registration (old auto-removed), got %d' % len(regs)
 new_code, _, new_loc = regs[0]
 assert new_code != old_code, 'ProductCode unchanged - old was NOT replaced'
-assert new_loc and os.path.isdir(new_loc), 'InstallLocation missing: %r' % new_loc
-# files present?
-loader = os.path.join(new_loc, 'loader', 'heddle_loader.exe')
+
+# diagnostics: dump the new registration key's values (InstallLocation is
+# not always populated; the remembered-paths registry is the source of truth)
+for hive_name, hive in (('HKLM', winreg.HKEY_LOCAL_MACHINE), ('HKCU', winreg.HKEY_CURRENT_USER)):
+    for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY, 0):
+        try:
+            k = winreg.OpenKeyEx(hive, r'Software\Microsoft\Windows\CurrentVersion\Uninstall\%s' % new_code,
+                                 0, winreg.KEY_READ | view)
+        except OSError:
+            continue
+        i = 0
+        while True:
+            try:
+                vn, vv, vt = winreg.EnumValue(k, i)
+            except OSError:
+                break
+            i += 1
+            if vn in ('InstallLocation', 'InstallSource', 'UninstallString', 'DisplayVersion'):
+                print('  reg %s %s: %r' % (hive_name, vn, str(vv)[:90]))
+        winreg.CloseKey(k)
+        break
+
+# files present? Prefer InstallLocation, else the remembered-paths registry
+# (HKCU\Software\Heddle\Remembered\InstallDir - written by the remember CA).
+cand = []
+if new_loc and os.path.isdir(new_loc):
+    cand.append(new_loc)
+else:
+    try:
+        rk = winreg.OpenKeyEx(winreg.HKEY_CURRENT_USER, r'Software\Heddle\Remembered')
+        rid, _ = winreg.QueryValueEx(rk, 'InstallDir')
+        winreg.CloseKey(rk)
+        if rid and os.path.isdir(rid):
+            cand.append(rid)
+    except OSError as e:
+        print('  remembered InstallDir unreadable:', e)
+assert cand, 'cannot locate install dir (InstallLocation empty and Remembered missing)'
+loader = os.path.join(cand[0], 'loader', 'heddle_loader.exe')
 print('loader exe present:', os.path.exists(loader), loader)
 assert os.path.exists(loader), 'loader exe missing after upgrade'
 
