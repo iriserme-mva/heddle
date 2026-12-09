@@ -8,7 +8,9 @@ current after every session** — last section first.
 - ✅ **0.1.18 (`84cbb2c`) shipped** — MSI 27,107,328 B sha `3cfdb4a5538c…`,
   7z 20,256,592 B sha `9d0766117b7a…`, emailed (probe→IMAP→Sent verified).
   Supersedes 0.1.16f; 0.1.17 (`1b35ac5`) was never delivered — 0.1.18
-  carries the rename too.
+  carries the rename too. Provenance note: the push was rebased onto CI
+  perf commit `dfdbe08`, so the feature commit is `63ebb87` on GitHub
+  (content-identical to the shipped `84cbb2c` named in the MSI/email).
 - **Multi-rack**: the host publishes `<port>,<pid>` in
   `HKCU\Software\Heddle\Hosts\<ringPrefix>` on OSC bind (`--osc-port 0` =
   ephemeral via `oscPortExplicit`) and removes the entry on clean exit.
