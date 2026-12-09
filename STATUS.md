@@ -3,6 +3,54 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.16d: DRAG-CRASH ROOT CAUSE FIXED (2026-12-09)
+
+- 🎯 **Root cause found via field-dump symbolication** (pid 44232, three
+  identical dumps): AV in `VCRUNTIME140!__RTDynamicCast+0x32` (rtti.cpp:223,
+  read of a freed Complete-Object-Locator at `0xA10367F8`). Chain proven at
+  instruction level (`u HeddleRack+0xCA700` in the rename rebuild shows
+  `call _RTDynamicCast` at 0xCA704 → return address = the dump's recorded
+  frame): `HWNDComponentPeer::doMouseMove → internalMouseDrag →
+  DragImageComponent::mouseDrag → updateLocation →
+  RouteTable::isInterestedInDragSource → isDragDescription →
+  var::getProperty → var::getDynamicObject → dynamic_cast on FREED payload`.
+- 🐛 **The bug:** `dragVarDiscovered`/`dragVarReceived` wrapped
+  `std::make_shared<juce::DynamicObject>` in `var(obj.get())`. JUCE's
+  `var(ReferenceCountedObject*)` only `incReferenceCount()`s the raw pointer;
+  the shared_ptr dtor `delete`s the object when the builder returns
+  (bypassing JUCE's refcount) → **every drag payload was dangling from
+  birth**. Intermittency = heap churn: quiet heap → freed block intact →
+  works by luck; TouchOSC-class traffic → block recycled in ~1 s → crash.
+  Explains the whole crash history since 0.1.13, why the 0.1.12/0.1.14b
+  refresh guards never helped, and the clean Nov 26 discovered-drag.
+- 🔧 **Fix** (commit `3124fce`): raw `new` + `var(obj)` — the ownership-
+  correct pattern (var holds exactly one ref, released by the last copy).
+  Repo audit: the two builders were the only occurrences. kBuildRevision
+  `0.1.16d`.
+- 🔬 **Symbolication method (new, reusable):** rebuild the crashed commit in
+  a scratch worktree → **live-cdb naming** (`cdbX64 -c "sxe ld:HeddleRack; g;
+  .reload /f; ln HeddleRack+0x<RVA>…" <rebuilt loader> <rebuilt vst3>`) —
+  live-process PDBs always match, no GUID games; verify names via `u`
+  disassembly at the recorded RVA. MiniDumpNormal DOES carry thread stacks
+  (read via the thread's Stack descriptor; `memory_segments` can lie).
+  Full recipe: skill `heddle-project-ops` →
+  `references/field-crash-symbolication.md`.
+- ⚠️ **Provenance:** the crashed binaries were a MIX — rename-era rack
+  (PE ts Dec 8 20:59 UTC) + b-era loader (Dec 9 08:05 UTC); b/c MSIs were
+  never installed (c superseded b before install). Symbolication rebuilt
+  both commits (worktrees `scratch/heddle-b-wt` @ edb2403,
+  `scratch/heddle-r-wt` @ 22133b3). PE TimeDateStamp lives at pe_offset+8
+  (+4 is Machine).
+- ✅ **Verified:** core 79/79 (3108 assertions); bat_verify 7/7; d-loader
+  smoke (`bld=0.1.16d` banner, learn rows 0→10, no crash); ship
+  `heddle-0.1.16-20261209-3124fce-setup-x64.msi` ROUNDTRIP_OK sha256
+  `f560d1e84604…`; dark check green (CA BinaryKey/After=InstallFiles/
+  NOT REMOVE/HeddlePrev* ×4, Rack+Link components ×4 each, Version 0.1.16.0);
+  per-user silent cycle **30/30 PASS**. Emailed (supersedes b and c).
+- 📋 Task doc: `tasks/done/00012_drag_crash_root_cause.md`. Next: user
+  field test — multiple held drags under TouchOSC traffic, expect DRAG-OP-END
+  + DROP lines, no crash; dumps+logs now both land in C:\HeddleTest\logs.
+
 ## 0.1.16c: crash-dump writer fix + FIRST controlled drag-crash repro (2026-12-09)
 
 - 🐛 **Dumps were written to the CWD, not the log dir:** both SEH handlers
