@@ -64,7 +64,7 @@ inline juce::String jstr(const std::string& x) { return juce::String::fromUTF8(x
 // banner version, the PE version resource and the MSI product version all
 // carry the same number (0.1.14/.b/.c used to share one product version,
 // so the banner was the only way to tell builds apart - kept as history).
-static const char* kBuildRevision = "0.1.16b";
+static const char* kBuildRevision = "0.1.16c";
 
 // ---------------------------------------------------------------------------
 // Field-forensics log (0.1.12): the 0.1.11 drag guard was falsified in the
@@ -159,8 +159,11 @@ static LONG __stdcall crashDumpSehHandler(PEXCEPTION_POINTERS info) {
     try {
         const juce::File d = crashDumpFile();
         if (d.getParentDirectory().exists() || d.getParentDirectory().createDirectory()) {
+            // FIX 2026-12-09: getFileName() is the BASENAME - a relative
+            // CreateFileW landed the dump in the process CWD while the log
+            // printed the intended full path. Use the full path.
             HANDLE h = CreateFileW(
-                d.getFileName().toWideCharPointer(), FILE_WRITE_DATA,
+                d.getFullPathName().toWideCharPointer(), FILE_WRITE_DATA,
                 FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
                 FILE_ATTRIBUTE_NORMAL, nullptr);
             if (h != INVALID_HANDLE_VALUE) {

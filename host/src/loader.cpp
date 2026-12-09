@@ -150,7 +150,11 @@ static LONG __stdcall crashDumpSehHandler(PEXCEPTION_POINTERS info) {
     try {
         const juce::File d = crashDumpFile();
         if (d.getParentDirectory().exists() || d.getParentDirectory().createDirectory()) {
-            HANDLE h = CreateFileW(d.getFileName().toWideCharPointer(),
+            // FIX 2026-12-09: getFileName() is the BASENAME - a relative
+            // CreateFileW landed the dump in the process CWD (the bat's
+            // folder) while the log printed the intended full path. Use the
+            // full path so dumps really sit next to the field log.
+            HANDLE h = CreateFileW(d.getFullPathName().toWideCharPointer(),
                                    FILE_WRITE_DATA, FILE_SHARE_READ, nullptr,
                                    CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
             if (h != INVALID_HANDLE_VALUE) {
