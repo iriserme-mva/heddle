@@ -208,6 +208,7 @@ TEST_CASE("launcher-generated config round-trips") {
     cfg.blockSize = 1024;
     cfg.osc.port = 9001;
     cfg.osc.bindHost = "127.0.0.1";
+    cfg.name = "Guitar Chain";   // 0.1.19: named chain round-trips too
     {
         SlotConfig s;
         s.id = "gain";
@@ -234,6 +235,15 @@ TEST_CASE("launcher-generated config round-trips") {
     CHECK(rt.blockSize == 1024);
     CHECK(rt.osc.port == 9001);
     CHECK(rt.osc.bindHost == "127.0.0.1");
+    CHECK(rt.name == "Guitar Chain");
+    {
+        // Unnamed configs keep round-tripping byte-identically: the name key
+        // is omitted when empty (0.1.19).
+        ChainConfig bare;
+        bare.sampleRate = 44100;
+        const std::string bt = config::dump(bare);
+        CHECK(bt.find("\"name\"") == std::string::npos);
+    }
     REQUIRE(rt.slots.size() == 2);
     CHECK(rt.slots[0].id == "gain");
     CHECK(rt.slots[1].id == "probe");

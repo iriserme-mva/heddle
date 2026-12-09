@@ -77,6 +77,12 @@ struct ChainConfig {
     //       NOT interpolate between queue points (they latch per call).
     // The host CLI --substep N overrides this value when given.
     int curveResolution = 0;
+    // 0.1.19: optional human-readable chain name. The rack editor sets it;
+    // the host publishes it in the registry host table
+    // (HKCU\Software\Heddle\Hosts\<prefix> = "<port>,<pid>,<name>") so
+    // HeddleControl can discover and append the chain's host by name.
+    // Empty = unnamed (dump omits the key; old configs round-trip unchanged).
+    std::string name;
     std::vector<SlotConfig> slots;
     OscConfig osc;
 };

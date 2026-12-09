@@ -162,14 +162,15 @@ static const char* kHostExeName = "heddle-host";
 // 0.1.17: read one entry of the registry host table (the host publishes
 // "<port>,<pid>" under its ring prefix at startup, removes it on clean
 // exit). Returns false when there is no entry.
-static bool registryHostEntry(const std::string& prefix, int& port, long& pid) {
+static bool registryHostEntry(const std::string& prefix, int& port, long& pid,
+                              std::string* name = nullptr) {
 #if JUCE_WINDOWS
     HKEY k = nullptr;
     if (::RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Heddle\\Hosts", 0,
                         KEY_READ, &k) != ERROR_SUCCESS)
         return false;
     const std::wstring vname(prefix.begin(), prefix.end());
-    wchar_t buf[64] = {};
+    wchar_t buf[256] = {};   // 0.1.19: values carry "<port>,<pid>,<name>"
     DWORD cb = sizeof(buf) - 2, type = 0;
     const bool have = ::RegQueryValueExW(k, vname.c_str(), nullptr, &type,
                                          reinterpret_cast<BYTE*>(buf), &cb) == ERROR_SUCCESS;
@@ -177,18 +178,33 @@ static bool registryHostEntry(const std::string& prefix, int& port, long& pid) {
     if (!have) return false;
     const std::wstring data(buf);
     const size_t comma = data.find(L',');
+    const size_t comma2 = (comma == std::wstring::npos)
+                              ? std::wstring::npos
+                              : data.find(L',', comma + 1);
     port = 0; pid = 0;
+    if (name) name->clear();
     for (size_t i = 0; comma != std::wstring::npos && i < comma; ++i)
         if (data[i] >= L'0' && data[i] <= L'9')
             port = port * 10 + (int)(data[i] - L'0');
     if (comma != std::wstring::npos) {
-        for (size_t i = comma + 1; i < data.size(); ++i)
+        // 0.1.19: the pid lives BETWEEN the first two commas -- a trailing
+        // name field may contain digits and must not corrupt it.
+        const size_t pEnd = (comma2 == std::wstring::npos) ? data.size() : comma2;
+        for (size_t i = comma + 1; i < pEnd; ++i)
             if (data[i] >= L'0' && data[i] <= L'9')
                 pid = pid * 10 + (long)(data[i] - L'0');
     }
+    if (name && comma2 != std::wstring::npos) {
+        const std::wstring rest = data.substr(comma2 + 1);
+        char mb[256] = {};
+        const int nw = ::WideCharToMultiByte(CP_UTF8, 0, rest.c_str(),
+                                             (int)rest.size(), mb, 254,
+                                             nullptr, nullptr);
+        if (nw > 0) { mb[nw] = 0; *name = mb; }
+    }
     return true;
 #else
-    (void)prefix; (void)port; (void)pid;
+    (void)prefix; (void)port; (void)pid; (void)name;
     return false;   // POSIX: no registry table
 #endif
 }
@@ -613,12 +629,14 @@ public:
         // falls back to a fresh launch if a re-attached host dies.
         if (hsActive_) {
             // Non-blocking handshake completion (AUTO-START launches).
-            int port = 0; long pid = 0;
-            if (registryHostEntry(hsPrefix_, port, pid) && port > 0) {
+            int port = 0; long pid = 0; std::string hname;
+            if (registryHostEntry(hsPrefix_, port, pid, &hname) && port > 0) {
                 hsActive_ = false;
                 statePort_ = port;
                 setChain(hsPrefix_, port, autoCloseHost_);
-                bridgeLog("auto-start handshake: port=" + std::to_string(port));
+                bridgeLog("auto-start handshake: port="
+                          + juce::String(std::to_string(port).c_str())
+                          + " name=" + juce::String(hname.c_str()));
             } else if (juce::Time::getMillisecondCounter() > hsDeadlineMs_) {
                 hsActive_ = false;
                 bridgeLog("auto-start: port unpublished after 15 s "
@@ -790,6 +808,9 @@ struct BridgeSettings {
     bool autoCloseHost = false;
     bool autoStartHost = false;     // 0.1.17: launch this instance's OWN host
                                     // on DAW activation (AUTO-START checkbox)
+    juce::String chainName;         // 0.1.19: human-readable chain name --
+                                    // published by the host in the registry
+                                    // host table for HeddleControl discovery
     juce::String lastRingPrefix;
 
     // 0.1.12 "VST list disappears" fix: set true only when the user actually
@@ -831,6 +852,7 @@ struct BridgeSettings {
             else if (k == "chainJson")  chainJson = v;
             else if (k == "autoCloseHost")   autoCloseHost = (v == "1" || v.equalsIgnoreCase("true"));
             else if (k == "autoStartHost")    autoStartHost = (v == "1" || v.equalsIgnoreCase("true"));
+            else if (k == "chainName")      chainName = v;
             else if (k == "lastRingPrefix")  lastRingPrefix = v;
         }
         // Field-forensics (0.1.12): record that an instance loaded the file and
@@ -853,6 +875,7 @@ struct BridgeSettings {
         out << "chainJson="  << chainJson << juce::newLine;
         out << "autoCloseHost=" << (autoCloseHost ? "1" : "0") << juce::newLine;
         out << "autoStartHost=" << (autoStartHost ? "1" : "0") << juce::newLine;
+        out << "chainName="      << chainName << juce::newLine;
         if (lastRingPrefix.isNotEmpty())
             out << "lastRingPrefix=" << lastRingPrefix << juce::newLine;
         const juce::File f = file();
@@ -876,9 +899,10 @@ inline void BridgeProcessor::resolveIdentity() {
     autoStartWanted_ = s.autoStartHost;
     int livePort = 0;
     long livePid = 0;
+    std::string liveName;
     bool alive = false;
     if (!statePrefix_.empty()
-        && registryHostEntry(statePrefix_, livePort, livePid)) {
+        && registryHostEntry(statePrefix_, livePort, livePid, &liveName)) {
         alive = (livePid <= 0) || hostPrefixAlive(statePrefix_);
         if (!alive && livePid > 0)
             removeRegistryEntry(statePrefix_);   // crashed host: stale entry
@@ -893,7 +917,8 @@ inline void BridgeProcessor::resolveIdentity() {
         reattachTicks_ = 0;
         bridgeLog("reattached to surviving host prefix="
                   + juce::String(statePrefix_.c_str())
-                  + " oscPort=" + std::to_string(livePort));
+                  + " oscPort=" + std::to_string(livePort)
+                  + " name=" + juce::String(liveName.c_str()));
         return;
     }
     if (autoStartWanted_)
@@ -911,6 +936,17 @@ inline void BridgeProcessor::launchNewHost() {
     std::string cfgText;
     if (juce::Base64::convertFromBase64(mb, s.chainJson))
         cfgText.assign(static_cast<const char*>(mb.getData()), mb.getDataSize());
+    if (!cfgText.empty() && !s.chainName.isEmpty()) {
+        // 0.1.19: stamp the CURRENT chain name into the persisted chain --
+        // settings saved before names existed carry no "name" key, and
+        // AUTO-START must still publish the name in the registry.
+        heddle::ChainConfig cc;
+        std::string perr;
+        if (heddle::config::parse(cfgText, cc, &perr)) {
+            cc.name = s.chainName.toStdString();
+            cfgText = heddle::config::dump(cc);
+        }
+    }
     juce::String exe = s.hostExe;
     if (exe.isEmpty() || !juce::File(exe).existsAsFile())
         exe = locateHostExe().getFullPathName();
@@ -942,8 +978,10 @@ inline void BridgeProcessor::launchNewHost() {
 // error the host would -- see core/src/config.cpp).
 static juce::String buildConfigJson(const juce::Array<SlotEntry>& slots,
                                     int sampleRate, int oscPort,
+                                    const juce::String& name,
                                     juce::String* err) {
     heddle::ChainConfig cfg;
+    cfg.name = name.toStdString();   // 0.1.19: registry-discovery name
     cfg.sampleRate = sampleRate > 0 ? sampleRate : kDefaultSampleRate;
     cfg.blockSize  = 1024;
     cfg.osc.port   = oscPort;
@@ -969,6 +1007,7 @@ static juce::String buildConfigJson(const juce::Array<SlotEntry>& slots,
 static bool parseConfigText(const juce::String& text,
                             juce::Array<SlotEntry>& slots,
                             int& rate, int& port,
+                            juce::String* name,
                             juce::String& err) {
     heddle::ChainConfig cfg;
     std::string perr;
@@ -976,6 +1015,7 @@ static bool parseConfigText(const juce::String& text,
         err = perr;
         return false;
     }
+    if (name) *name = juce::String(cfg.name.c_str());   // 0.1.19
     slots.clear();
     for (const auto& s : cfg.slots) {
         SlotEntry e;
@@ -1139,6 +1179,30 @@ public:
         styleValue(oscValue_);
         addAndMakeVisible(oscValue_);
 
+        // 0.1.19: chain name -- the host publishes it in the registry host
+        // table so HeddleControl can discover and append this chain's host.
+        nameLabel_.setText("Chain name", juce::dontSendNotification);
+        styleDim(nameLabel_);
+        addAndMakeVisible(nameLabel_);
+        nameEd_.setText(settings_.chainName, juce::dontSendNotification);
+        // The build-tree JUCE fork's TextEditor lacks setJustificationType /
+        // setOutline / onTextStateChange -- style with what it has (same
+        // applyFontToAllText lesson as the control's styleInput) and commit
+        // on focus loss (idempotent: re-storing the same text is harmless).
+        nameEd_.setFont(juce::FontOptions(12.5f));
+        nameEd_.applyFontToAllText(juce::FontOptions(12.5f));
+        nameEd_.setColour(juce::TextEditor::textColourId, juce::Colours::white);
+        nameEd_.setColour(juce::TextEditor::backgroundColourId,
+                          juce::Colours::transparentBlack);
+        nameEd_.setColour(juce::TextEditor::outlineColourId,
+                          juce::Colours::transparentBlack);
+        nameEd_.onFocusLost = [this] {
+            settings_.chainName = nameEd_.getText().trim();
+            settings_.setDirty(true);
+            persistSlots();   // re-encode chainJson so AUTO-START picks it up
+        };
+        addAndMakeVisible(nameEd_);
+
         exeLabel_.setText("heddle-host exe", juce::dontSendNotification);
         styleDim(exeLabel_);
         addAndMakeVisible(exeLabel_);
@@ -1217,7 +1281,7 @@ public:
         updateAutoStartColour();
 
         setResizable(false, false);
-        setSize(620, 510);   // 0.1.16f: +40 for the AUTO-CLOSE HOST row
+        setSize(620, 546);   // 0.1.19: +36 for the CHAIN NAME row (0.1.16f: +40 AUTO-CLOSE row)
         startTimerHz(2);
         // 0.1.14: run banner (pairs with the processor's; the editor banner
         // marks when the user actually opened the window).
@@ -1280,6 +1344,10 @@ public:
         srValue_.setBounds(margin + 120, y, 90, 24);
         oscLabel_.setBounds(margin + 230, y, 80, 24);
         oscValue_.setBounds(margin + 310, y, 70, 24);
+        y += 24 + 12;
+
+        nameLabel_.setBounds(margin, y, 120, 24);
+        nameEd_.setBounds(margin + 120, y, W - 2 * margin - 120, 24);
         y += 24 + 12;
 
         exeLabel_.setBounds(margin, y, 120, 24);
@@ -1441,8 +1509,8 @@ private:
             return;
         }
         int rate = settings_.sampleRate, port = settings_.oscPort;
-        juce::String err;
-        if (parseConfigText(text, slots_, rate, port, err)) {
+        juce::String name, err;
+        if (parseConfigText(text, slots_, rate, port, &name, err)) {
             // Keep every saved slot — even ones whose plugin file is missing
             // right now (the launcher is a VST3 whose install dir is versioned,
             // so an in-place upgrade makes the old paths stale; the user should
@@ -1453,6 +1521,10 @@ private:
                 if (!juce::File(s.path).exists()) ++stale;
             if (rate > 0) { settings_.sampleRate = rate; srValue_.setText(juce::String(rate), juce::dontSendNotification); }
             if (port > 0) { settings_.oscPort = port; oscValue_.setText(juce::String(port), juce::dontSendNotification); }
+            if (!name.isEmpty()) {
+                settings_.chainName = name;
+                nameEd_.setText(name, juce::dontSendNotification);
+            }
             list_.updateContent();
             status_.setText("restored " + juce::String(slots_.size()) + " saved module(s)"
                                + (stale > 0 ? "  (" + juce::String(stale)
@@ -1473,7 +1545,8 @@ private:
     void persistSlots() {
         juce::String err;
         const juce::String json = buildConfigJson(slots_, settings_.sampleRate,
-                                                  settings_.oscPort, &err);
+                                                  settings_.oscPort,
+                                                  settings_.chainName, &err);
         settings_.chainJson = json.isEmpty()
             ? juce::String()
             : juce::Base64::toBase64(json.toRawUTF8(), json.getNumBytesAsUTF8());
@@ -1546,7 +1619,7 @@ private:
     // ---- config save / load ----------------------------------------------
     juce::String generateConfig(juce::String* err) {
         return buildConfigJson(slots_, settings_.sampleRate,
-                               settings_.oscPort, err);
+                               settings_.oscPort, settings_.chainName, err);
     }
     void onSave() {
         if (slots_.isEmpty()) {
@@ -1589,9 +1662,9 @@ private:
     }
     void loadConfigFromFile(const juce::File& file) {
         if (!file.existsAsFile()) return;
-        juce::String err;
+        juce::String name, err;
         int rate = settings_.sampleRate, port = settings_.oscPort;
-        if (!parseConfigText(file.loadFileAsString(), slots_, rate, port, err)) {
+        if (!parseConfigText(file.loadFileAsString(), slots_, rate, port, &name, err)) {
             showWarn("Could not parse config:\n" + err);
             return;
         }
@@ -1599,6 +1672,8 @@ private:
         srValue_.setText(juce::String(rate), juce::dontSendNotification);
         settings_.oscPort = port;
         oscValue_.setText(juce::String(port), juce::dontSendNotification);
+        settings_.chainName = name;   // 0.1.19: file is authoritative
+        nameEd_.setText(name, juce::dontSendNotification);
         settings_.lastConfig = file.getFullPathName();
         list_.updateContent();
         persistSlots();
@@ -1781,6 +1856,8 @@ private:
     juce::Label srValue_;
     juce::Label oscLabel_;
     juce::Label oscValue_;
+    juce::Label nameLabel_;        // 0.1.19: chain name (registry discovery)
+    juce::TextEditor nameEd_;      // 0.1.19: chain name field
     juce::Label exeLabel_;
     juce::Label exePath_;
     juce::TextButton *addBtn_ = nullptr, *removeBtn_ = nullptr, *upBtn_ = nullptr,

@@ -209,7 +209,7 @@ bool stdinIsConsole() {
 // 0.1.17 build token (product version 0.1.17 -- the rename round: HeddleRack
 // -> HeddleControl, HeddleLink -> HeddleRack; letters tracked fix rounds
 // before the version bump -- same convention as the plugin's kBuildRevision).
-static const char kBuildTag[] = "0.1.18";
+static const char kBuildTag[] = "0.1.19";
 
 // 0.1.17: host registry table -- HKCU\Software\Heddle\Hosts, value name =
 // this host's --ring prefix, data = "<boundPort>,<pid>". The bridge launcher
@@ -218,21 +218,36 @@ static const char kBuildTag[] = "0.1.18";
 // unique host port (no SO_REUSEADDR scan races). Clean exit deletes the
 // value; a crashed host leaves a stale entry (harmless -- prefixes are
 // random per launch and never reused).
-static void writeHostRegistry(const std::string& valueName, int port) {
+static void writeHostRegistry(const std::string& valueName, int port,
+                              const std::string& name = "") {
 #if JUCE_WINDOWS
     HKEY k = nullptr;
     if (::RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Heddle\\Hosts", 0,
                           nullptr, 0, KEY_SET_VALUE, nullptr, &k, nullptr) != ERROR_SUCCESS)
         return;
+    // 0.1.19: data = "<port>,<pid>,<name>" -- the optional third field is the
+    // chain name from the rack config (HeddleControl discovers hosts by it).
+    // Names may contain commas; readers parse the first two fields only.
+    std::wstring wname;
+    if (!name.empty()) {
+        const int nw = ::MultiByteToWideChar(CP_UTF8, 0, name.c_str(),
+                                             (int)name.size(), nullptr, 0);
+        if (nw > 0) {
+            wname.resize((size_t)nw);
+            ::MultiByteToWideChar(CP_UTF8, 0, name.c_str(), (int)name.size(),
+                                  &wname[0], nw);
+        }
+    }
     const std::wstring data = std::to_wstring(port) + L"," +
-                              std::to_wstring(::GetCurrentProcessId());
-    const std::wstring wname(valueName.begin(), valueName.end());
-    ::RegSetValueExW(k, wname.c_str(), 0, REG_SZ,
+                              std::to_wstring(::GetCurrentProcessId()) +
+                              (wname.empty() ? std::wstring() : L"," + wname);
+    const std::wstring wvname(valueName.begin(), valueName.end());
+    ::RegSetValueExW(k, wvname.c_str(), 0, REG_SZ,
                      reinterpret_cast<const BYTE*>(data.c_str()),
                      static_cast<DWORD>((data.size() + 1) * sizeof(wchar_t)));
     ::RegCloseKey(k);
 #else
-    (void)valueName; (void)port;
+    (void)valueName; (void)port; (void)name;
 #endif
 }
 
@@ -887,7 +902,7 @@ private:
         bindHost_ = cfg_.osc.bindHost.empty() ? std::string("127.0.0.1") : cfg_.osc.bindHost;
         if (!osc_.bind(bindHost_, port, &oscErr_))
             return false;
-        writeHostRegistry(args_.ringPrefix, osc_.localPort());   // 0.1.17 handshake
+        writeHostRegistry(args_.ringPrefix, osc_.localPort(), cfg_.name);   // 0.1.17 handshake (+0.1.19 name)
         return true;
     }
 

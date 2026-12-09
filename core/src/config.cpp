@@ -103,6 +103,8 @@ bool parse(const std::string& jsonText, ChainConfig& out, std::string* err) {
         if (r < 0) return fail("curve_resolution must be >= 0");
         cfg.curveResolution = r;
     }
+    if (j.contains("name") && j["name"].is_string())
+        cfg.name = j["name"].get<std::string>();
     if (j.contains("osc") && j["osc"].is_object()) {
         const json& o = j["osc"];
         if (o.contains("port")) {
@@ -173,6 +175,8 @@ std::string dump(const ChainConfig& cfg) {
             o["bind_host"] = cfg.osc.bindHost;
         j["osc"] = o;
     }
+    if (!cfg.name.empty())
+        j["name"] = cfg.name;   // omitted when empty (old configs round-trip)
     j["chain"] = json::array();
     for (const auto& s : cfg.slots) {
         json slot;
@@ -196,6 +200,8 @@ ChainConfig merge(const ChainConfig& base, const ChainConfig& overrideCfg) {
     // "not specified" — the base's resolution is kept.
     if (overrideCfg.curveResolution > 0)
         out.curveResolution = overrideCfg.curveResolution;
+    // name: a non-empty override wins; empty keeps the base (same convention).
+    if (!overrideCfg.name.empty()) out.name = overrideCfg.name;
     // OSC: same convention as sampleRate/blockSize — 0 / default value in the
     // override means "not specified", so the base keeps its server settings.
     if (overrideCfg.osc.port > 0) out.osc.port = overrideCfg.osc.port;

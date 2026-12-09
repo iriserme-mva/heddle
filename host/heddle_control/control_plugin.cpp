@@ -64,7 +64,7 @@ inline juce::String jstr(const std::string& x) { return juce::String::fromUTF8(x
 // banner version, the PE version resource and the MSI product version all
 // carry the same number (0.1.14/.b/.c used to share one product version,
 // so the banner was the only way to tell builds apart - kept as history).
-static const char* kBuildRevision = "0.1.18";
+static const char* kBuildRevision = "0.1.19";
 
 // ---------------------------------------------------------------------------
 // Field-forensics log (0.1.12): the 0.1.11 drag guard was falsified in the
@@ -108,6 +108,70 @@ static unsigned int fieldPid() { return static_cast<unsigned int>(GetCurrentProc
 #else
 static unsigned int fieldPid() { return 0; }
 #endif
+
+// ---- 0.1.19: registry host discovery (named rack configs) ------------------
+// The rack's host publishes "<port>,<pid>,<name>" under HKCU\Software\
+// Heddle\Hosts\<ringPrefix> (name optional, may contain commas -- readers
+// parse the first two fields only). Enumerate the table, keep live hosts
+// (pid check). POSIX has no registry -> empty list.
+struct RegHost { int port = 0; std::string name; };
+
+static bool regPidAlive(long pid) {
+#if JUCE_WINDOWS
+    if (pid <= 0) return true;   // no pid recorded: trust the entry
+    const HANDLE h = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE,
+                                   (DWORD)pid);
+    if (h == nullptr) return false;
+    ::CloseHandle(h);
+    return true;
+#else
+    (void)pid;
+    return false;
+#endif
+}
+
+static std::vector<RegHost> enumerateLiveHosts() {
+    std::vector<RegHost> out;
+#if JUCE_WINDOWS
+    HKEY k = nullptr;
+    if (::RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Heddle\\Hosts", 0,
+                        KEY_READ, &k) != ERROR_SUCCESS)
+        return out;
+    for (DWORD i = 0;; ++i) {
+        DWORD nlen = 255, vlen = 511;
+        wchar_t vname[256] = {};
+        wchar_t vbuf[512] = {};
+        if (::RegEnumValueW(k, i, vname, &nlen, nullptr, nullptr,
+                            reinterpret_cast<BYTE*>(vbuf), &vlen) != ERROR_SUCCESS)
+            break;
+        const std::wstring data(vbuf);
+        const size_t c1 = data.find(L',');
+        if (c1 == std::wstring::npos) continue;
+        const size_t c2 = data.find(L',', c1 + 1);
+        RegHost h;
+        for (size_t j = 0; j < c1; ++j)
+            if (data[j] >= L'0' && data[j] <= L'9')
+                h.port = h.port * 10 + (int)(data[j] - L'0');
+        long pid = 0;
+        if (c2 != std::wstring::npos)
+            for (size_t j = c1 + 1; j < c2; ++j)
+                if (data[j] >= L'0' && data[j] <= L'9')
+                    pid = pid * 10 + (long)(data[j] - L'0');
+        if (!regPidAlive(pid)) continue;
+        if (c2 != std::wstring::npos) {
+            const std::wstring rest = data.substr(c2 + 1);
+            char mb[256] = {};
+            const int nw = ::WideCharToMultiByte(CP_UTF8, 0, rest.c_str(),
+                                                 (int)rest.size(), mb, 254,
+                                                 nullptr, nullptr);
+            if (nw > 0) { mb[nw] = 0; h.name = mb; }
+        }
+        if (h.port > 0) out.push_back(std::move(h));
+    }
+    ::RegCloseKey(k);
+#endif
+    return out;
+}
 
 static void fieldLog(const juce::String& what) {
     try {
@@ -1180,6 +1244,9 @@ public:
         fieldLog("RUN-START plugin=HeddleControl ver=" JucePlugin_VersionString " bld="
                  + juce::String(kBuildRevision) + " pid=" + juce::String(fieldPid())
                  + " editor open (DAW instance start)");
+        // 0.1.19: auto-discover live named hosts once on open (dedup by
+        // ip+port makes it idempotent; rows are appended, APPLY commits).
+        discoverFromRegistry();
     }
 
     // ---- DragAndDropContainer lifecycle (0.1.14 drag-crash fix) -----------
@@ -1417,6 +1484,9 @@ public:
             targetClr_[i]->setBounds(364, y + 2, 44, 26);
         }
         addTargetBtn_->setBounds(16, tvTop + HeddleLayout::targetsVisibleH(numTargets_) + 8, 110, 28);
+        if (regBtn_ != nullptr)
+            regBtn_->setBounds(134, tvTop + HeddleLayout::targetsVisibleH(numTargets_) + 8,
+                               190, 28);
 
         // Routes table: one component at r0, height = header + rows (+ pad).
         // The table lays out its own columns/rows (layout() in RouteTable).
@@ -1601,6 +1671,7 @@ private:
         };
         targetClr_.push_back(txBtn);
         targetsHost_->addAndMakeVisible(txBtn);
+        targetNames_.push_back(juce::String());   // 0.1.19: registry name slot
         ++numTargets_;
         refreshLayout();
         status_->setText("target row added - press APPLY", juce::dontSendNotification);
@@ -1610,6 +1681,8 @@ private:
     // are clamped on APPLY.
     void removeTargetRow(int row) {
         if (row < 0 || row >= (int) targetEn_.size()) return;
+        if (targetNames_.size() < targetEn_.size())
+            targetNames_.resize(targetEn_.size(), juce::String());
         for (int i = row; i + 1 < (int) targetEn_.size(); ++i) {
             const bool en = targetEn_[i + 1]->getToggleState();
             const juce::String ip = targetIp_[i + 1]->getText();
@@ -1617,6 +1690,7 @@ private:
             targetEn_[i]->setToggleState(en, juce::dontSendNotification);
             targetIp_[i]->setText(ip);
             targetPort_[i]->setText(pt);
+            targetNames_[i] = targetNames_[i + 1];   // 0.1.19
         }
         delete targetId_.back();
         delete targetEn_.back();
@@ -1628,10 +1702,14 @@ private:
         targetIp_.pop_back();
         targetPort_.pop_back();
         targetClr_.pop_back();
+        targetNames_.pop_back();
         if (numTargets_ > 0) --numTargets_;
-        // Renumber the ID labels: rows below the removed one shifted up.
+        // Renumber the ID labels (0.1.19: a registry name replaces "t<N>").
         for (size_t i = 0; i < targetId_.size(); ++i)
-            targetId_[i]->setText("t" + juce::String(i), juce::dontSendNotification);
+            targetId_[i]->setText(targetNames_[i].isEmpty()
+                                      ? "t" + juce::String(i)
+                                      : targetNames_[i],
+                                  juce::dontSendNotification);
         refreshLayout();
         status_->setText("target row removed - press APPLY", juce::dontSendNotification);
     }
@@ -1804,6 +1882,66 @@ private:
         return r;
     }
 
+    // 0.1.19: discover heddle-hosts from the registry host table and append
+    // every live host that is not yet a target (dedup by ip+port; the registry
+    // only knows local hosts, so they append as 127.0.0.1). The rack config's
+    // name labels the row; APPLY (the usual commit) routes with them.
+    void discoverFromRegistry() {
+        if (locked_) return;
+        // Keep the name vector in lockstep with the rows (every creation path
+        // pushes; a mismatch would index out of bounds).
+        if (targetNames_.size() < targetPort_.size())
+            targetNames_.resize(targetPort_.size(), juce::String());
+        const std::vector<RegHost> hosts = enumerateLiveHosts();
+        if (hosts.empty()) {
+            status_->setText("no live hosts in the registry host table",
+                             juce::dontSendNotification);
+            fieldLog("reg-discover: no live hosts");
+            return;
+        }
+        int added = 0;
+        juce::String names;
+        for (const auto& h : hosts) {
+            if (h.port <= 0) continue;
+            bool known = false;
+            for (size_t i = 0; i < targetPort_.size(); ++i) {
+                const juce::String ip = targetIp_[i]->getText().trim();
+                if ((ip.isEmpty() || ip == "127.0.0.1")
+                    && targetPort_[i]->getText().getIntValue() == h.port) {
+                    known = true;
+                    break;
+                }
+            }
+            if (known) continue;
+            addTargetRow();
+            const size_t r = targetPort_.size() - 1;
+            targetIp_[r]->setText("127.0.0.1", juce::dontSendNotification);
+            targetPort_[r]->setText(juce::String(h.port), juce::dontSendNotification);
+            targetNames_[r] = juce::String(h.name.c_str());
+            targetId_[r]->setText(targetNames_[r].isEmpty()
+                                      ? "t" + juce::String((int)r)
+                                      : targetNames_[r],
+                                  juce::dontSendNotification);
+            if (!names.isEmpty()) names << ", ";
+            names << (targetNames_[r].isEmpty()
+                          ? "t" + juce::String((int)r)
+                          : targetNames_[r]);
+            ++added;
+        }
+        if (added > 0) {
+            readInputs();
+            refreshLayout();
+            status_->setText(juce::String(added)
+                                 + " host(s) added from registry - press APPLY",
+                             juce::dontSendNotification);
+        } else {
+            status_->setText("all live hosts already listed",
+                             juce::dontSendNotification);
+        }
+        fieldLog("reg-discover: " + juce::String((int)hosts.size()) + " live, "
+                 + juce::String(added) + " appended [" + names + "]");
+    }
+
     // Copy editor field values into owner_.cfg_ (targets + routes + listen).
     void readInputs() {
         std::string err;
@@ -1927,6 +2065,7 @@ private:
             };
             targetClr_.push_back(txBtn);
             targetsHost_->addAndMakeVisible(txBtn);
+            targetNames_.push_back(juce::String());   // 0.1.19: registry name
         }
         addTargetBtn_ = new HeddleButton("atd", "+ ADD TARGET", HeddleButton::Kind::Neutral);
         addTargetBtn_->onClick = [this] {
@@ -1934,6 +2073,12 @@ private:
             addTargetRow();
         };
         content_->addAndMakeVisible(addTargetBtn_);
+        // 0.1.19: append every live host from the registry host table that
+        // is not yet a target (names come from the rack configs).
+        regBtn_ = new HeddleButton("rgd", "+ ADD FROM REGISTRY",
+                                   HeddleButton::Kind::Neutral);
+        regBtn_->onClick = [this] { discoverFromRegistry(); };
+        content_->addAndMakeVisible(regBtn_);
     }
 
     void buildRoutes() {
@@ -2167,6 +2312,8 @@ private:
     std::vector<juce::TextEditor*> targetPort_;
     std::vector<juce::Button*> targetClr_;
     juce::Button* addTargetBtn_ = nullptr;
+    std::vector<juce::String> targetNames_;  // 0.1.19: registry names (row labels)
+    juce::Button* regBtn_ = nullptr;         // 0.1.19: "+ ADD FROM REGISTRY"
     int numTargets_ = 0;  // ACTIVE target rows
 
     juce::Label* routesHdr_ = nullptr;
