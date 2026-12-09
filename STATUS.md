@@ -3,6 +3,54 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.18 shipped: multi-rack unique hosts + AUTO-START + restart-surviving identity + name alignment (2026-12-09)
+
+- ✅ **0.1.18 (`84cbb2c`) shipped** — MSI 27,107,328 B sha `3cfdb4a5538c…`,
+  7z 20,256,592 B sha `9d0766117b7a…`, emailed (probe→IMAP→Sent verified).
+  Supersedes 0.1.16f; 0.1.17 (`1b35ac5`) was never delivered — 0.1.18
+  carries the rename too.
+- **Multi-rack**: the host publishes `<port>,<pid>` in
+  `HKCU\Software\Heddle\Hosts\<ringPrefix>` on OSC bind (`--osc-port 0` =
+  ephemeral via `oscPortExplicit`) and removes the entry on clean exit.
+  Rack side: shared `launchChainHost` (fresh random prefix + per-instance
+  `Documents\Heddle\chain-<prefix>.json` + hidden spawn); AUTO-START uses a
+  NON-BLOCKING registry handshake (1 Hz timer tick, 15 s cap) so the shared
+  JUCE message thread never freezes; manual Start host keeps the short
+  blocking variant (user-initiated).
+- **AUTO-START HOST** checkbox (beside AUTO-CLOSE): the first PREPARED tick
+  resolves identity — re-attach to a surviving host (registry entry + live
+  pid check) or launch fresh when the flag is on. DAW scans / loader type
+  probes never prepare, so they never launch. Identity `{prefix,port}` is
+  persisted in VST3 state (saved with the project) → a DAW restart
+  re-attaches to the same rings instead of duplicating the host; stale
+  entries from crashed hosts are dropped by pid; `sendVstDownOsc` guards
+  `port<=0`. Re-attach uses the registry's LIVE port, not the stale state one.
+- **Name alignment** (user: "Adjust names so bundle and target aligns"):
+  `host/heddle_bridge`→`host/heddle_rack` (`bridge.cpp`→`rack_plugin.cpp`),
+  `host/proxy_plugin`→`host/heddle_control` (`plugin.cpp`→`control_plugin.cpp`);
+  CMake targets `heddle_rack_plugin`/`heddle_control_plugin` now match the
+  bundles they produce (`HeddleRack.vst3`/`HeddleControl.vst3`); ci.yml,
+  make_ship_pkg.py, make_loader_pkg.py, test_config.cpp comment, PROXY.md
+  aligned; loader window title "(Control + Rack)"; `winclose.py --title-sub`
+  AttributeError fixed. Old-name artifact dirs deleted; stale refs grep-clean.
+- **Gates**: build RC=0 on the new target names, ctest 100%, dark 0 errors,
+  remember-paths 30/30 (per-user variant), live multi-rack matrix PASS:
+  two loaders each hosting Control+Rack → two isolated hosts (unique
+  prefixes + ports, handshake <1 s warm); graceful quit of rack #1 closed
+  ONLY its host (auto=1) while rack #2's stayed up; full teardown left the
+  registry table clean. Tooling gotchas re-confirmed: candle 3.14 `-out`
+  takes the LITERAL filename (pass `*.wixobj` explicitly) and light needs
+  `-ext WixUIExtension -ext WixUtilExtension`.
+- **Field quirk (environmental, not code)**: the first host spawn after
+  relinking the exe can stall `CreateProcessW` ~26 s while Defender scans
+  the fresh PE (process visible, suspended, ~1.5 MB); warm launches are
+  single-spawn with <1 s handshake. A twin-spawn appeared only on the
+  cold-scan runs; the survivor always won and the registry stayed correct.
+- **Not simulated locally**: the restart re-attach path needs real project
+  save/load (VST3 state), so it is code-verified only — the ship email asks
+  Miha to exercise it in Ableton (`reattached to surviving host` in
+  `%USERPROFILE%\HeddleBridge\debug.log`, no second host spawned).
+
 ## CI auto-fix: host_main.cpp unguarded windows.h on Linux/macOS (2026-12-09)
 
 - 🔨 **CI run `48281125582` (sha `003b1f4`, 0.1.16f) RED on 2/6 jobs — auto-fix
