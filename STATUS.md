@@ -3,6 +3,45 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.16b: loader OSC receive-chain fixes (2026-12-09)
+
+- 🐛🐛 **Two root causes, found by instrumentation** (field report: editor
+  opens but RECEIVED/DISCOVERED empty, TouchOSC "won't connect", loader exe
+  vanishes between bat runs):
+  1. **Fake surface sent malformed OSC:** `bareOscFloat` inserted only the
+     pad zeros (`n4 - n`), never the NUL terminator → every datagram one
+     byte short → `oscDecode` failed → engine silently dropped all of them.
+     The learn list NEVER filled in any loader build (Dec 3 field log shows
+     the same `learnRows=0`). Fix: prefix = addr + NUL + pad (`n4 -
+     addr.size()` zeros).
+  2. **Preconfig swallowed:** JUCE's VST3 host wrapper does NOT forward
+     `setStateInformation` to the processor (DBG-STATE entry never fired);
+     the engine always stayed on the constructor default `0.0.0.0:9100`
+     while the fake surface targeted the CLI port. Fix: loader injects the
+     same JSON via `HEDDLE_RACK_PRECONFIG` env var; ProxyProcessor reads it
+     in its constructor (DAWs never set it → state restore untouched).
+     `setStateInformation` call kept as belt-and-braces.
+- 🛡 **Defender quarantined `heddle_loader.exe` in the field** ("Trojan",
+  severe, tied to the healthy run's pid) → later bat runs saw "Loader not
+  installed" (bat was honest; the file was gone). User-side remedy: restore
+  from Protection history + exclude `D:\Program Files\samples`. (Same
+  heuristic aggression seen on the build host: a benign P/Invoke .ps1 was
+  eaten minutes after write.)
+- 🎨 Editor label "Heddle Proxy - OSC fan-out" → "HeddleRack - OSC fan-out"
+  (rename residue). Loader control window parked bottom-right (was centred
+  over the editor; editor window title is EMPTY → invisible in Task
+  Manager/alt-tab — user could not spot it even though it was open).
+- 🔬 DBG instrumentation kept: DBG-PRECONFIG / DBG-START (fieldLog),
+  DBG-PUMP (stderr, first 3 recv + every 200th), DBG-DECODE-FAIL (stderr,
+  capped 20). kBuildRevision `0.1.16b`.
+- ✅ Verified: engine binds CLI port (`DBG-START ... 127.0.0.1:9110`);
+  fake surface decodes (`DBG-PUMP recv#0 addr='/fader1'`); learn rows
+  0→13 (= 10 surface addrs + 3 manual, exact); core 79/79; bat 7/7; ship
+  silent cycle 30/30; dark check (CA + Rack/Link + 0.1.16.0) OK.
+- 📦 Ship: commit `edb2403` →
+  `heddle-0.1.16-20261209-edb2403-setup-x64.msi` (27,062,272 B, sha
+  1c58726cb6da…) + plain 7z round-trip OK. Emailed (supersedes 0.1.16).
+
 ## 0.1.16: Rack+Link rename + launcher bat fix (2026-12-08)
 
 - 🏷️ **Task 00010 (user-picked pair: Rack + Link):** `HeddleProxy.vst3` →
