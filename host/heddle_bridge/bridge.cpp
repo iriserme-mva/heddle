@@ -68,6 +68,8 @@
 
 #include "heddle/config.hpp"
 #include "heddle/ring.hpp"
+#include "heddle/osc.hpp"
+#include "heddle/osc_io.hpp"
 #include "JuceHeader.h"
 
 #if JUCE_WINDOWS
@@ -94,6 +96,71 @@ namespace heddle_bridge {
 // time constants; a runtime override (plugin param or state) is future work.
 static const char* kInName  = "heddle.bridge.in";
 static const char* kOutName = "heddle.bridge.out";
+
+// ---- 0.1.16f: vst-down lifecycle (host auto-close) ------------------------
+// When this VST goes away (editor closed, DAW unloaded us) we tell the
+// heddle-host of THIS chain: "/heddle/vst-down" [who, chainPrefix] auto.
+// The host closes straight away when auto=1 (editor "AUTO-CLOSE HOST"
+// checkbox) or asks its user on the console (30 s, timeout = stay open).
+// chainPrefix scopes the message: the host ignores byes for another
+// chain's prefix, so several chains (each with its own host) never close
+// each other. Best-effort fire-and-forget UDP; never blocks meaningfully.
+static void sendVstDownOsc(const char* who, const std::string& chainPrefix,
+                           int oscPort, bool autoClose) {
+    heddle::OscMsg m = heddle::OscMsg::make("/heddle/vst-down");
+    m.typeTags = {'s', 's', 'i'};   // oscEncode iterates typeTags -- set them!
+    m.strs.push_back(who);
+    m.strs.push_back(chainPrefix);
+    m.ints.push_back(autoClose ? 1 : 0);
+    heddle::OscUdp u;
+    std::string err;
+    if (!u.bind("127.0.0.1", 0, &err)) return;          // ephemeral source port
+    if (u.openOut("127.0.0.1", oscPort, &err))
+        u.sendRaw(heddle::oscEncode(m));
+    u.close();
+}
+
+// First free UDP port at/above `preferred` (test-bind; note OscUdp sets
+// SO_REUSEADDR, whose Windows semantics are permissive -- this is a
+// best-effort scan, the chain-prefix guard is what makes collisions safe).
+static int pickFreeOscPort(int preferred) {
+    for (int p = preferred; p < preferred + 100; ++p) {
+        heddle::OscUdp t;
+        std::string e;
+        if (t.bind("127.0.0.1", p, &e)) { t.close(); return p; }
+    }
+    return preferred;
+}
+
+// Handoff so HeddleRack (a SEPARATE plugin instance) knows which host this
+// chain started: Rack's editor-close / unload sends the vst-down bye to that
+// host when Link is not around to do it. Cleared by "Stop host".
+#if JUCE_WINDOWS
+static void writeHostHandoff(int port, const std::string& prefix, bool autoClose) {
+    HKEY k = nullptr;
+    if (::RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Heddle\\HostLink", 0,
+                          nullptr, 0, KEY_SET_VALUE, nullptr, &k, nullptr) != ERROR_SUCCESS)
+        return;
+    std::wstring wPrefix(prefix.begin(), prefix.end());
+    const std::wstring wPort = std::to_wstring(port);
+    const std::wstring wAuto = autoClose ? L"1" : L"0";
+    const auto setSz = [&](const wchar_t* name, const std::wstring& v) {
+        ::RegSetValueExW(k, name, 0, REG_SZ,
+                         reinterpret_cast<const BYTE*>(v.c_str()),
+                         static_cast<DWORD>((v.size() + 1) * sizeof(wchar_t)));
+    };
+    setSz(L"Port", wPort);
+    setSz(L"Prefix", wPrefix);
+    setSz(L"Auto", wAuto);
+    ::RegCloseKey(k);
+}
+static void clearHostHandoff() {
+    ::RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\Heddle\\HostLink");
+}
+#else
+static void writeHostHandoff(int, const std::string&, bool) {}
+static void clearHostHandoff() {}
+#endif
 
 static const int kHostChannels = 2;  // ring + host-chain channel count
 
@@ -196,6 +263,7 @@ public:
         stopTimer();
         ringIn_.close();   // safe on an invalid ring (no-op)
         ringOut_.close();
+        sendVstDown("HeddleLink-dtor");   // 0.1.16f: covers hard teardowns
         bridgeLog("RUN-END plugin=HeddleLink ver=" JucePlugin_VersionString
                   " pid=" + juce::String(bridgePid()) + " instance destroyed");
     }
@@ -244,7 +312,28 @@ public:
         if (outInter_.size() < need) outInter_.resize(need);
     }
 
-    void releaseResources() override {}
+    // 0.1.16f: adopt a chain identity (editor: settings load / Start host).
+    // A changed prefix drops the current ring attachments so the next timer
+    // tick re-attaches to the new chain's rings.
+    void setChain(const std::string& prefix, int port, bool autoClose) {
+        hostOscPort_   = port;
+        autoCloseHost_ = autoClose;
+        if (prefix.empty() || prefix == ringPrefix_) return;
+        ringIn_.close();
+        ringOut_.close();
+        ringPrefix_  = prefix;
+        ringInName_  = prefix + ".in";
+        ringOutName_ = prefix + ".out";
+    }
+    const std::string& chainPrefix() const { return ringPrefix_; }
+
+    // 0.1.16f: "I'm going away" bye to this chain's host (public: the editor
+    // sends its own bye from its destructor).
+    void sendVstDown(const char* who) {
+        sendVstDownOsc(who, ringPrefix_, hostOscPort_, autoCloseHost_);
+    }
+
+    void releaseResources() override { sendVstDown("HeddleLink-release"); }
 
     void processBlock(juce::AudioBuffer<float>& buffer,
                       juce::MidiBuffer&) override {
@@ -326,11 +415,11 @@ public:
         // responsive: it returns as soon as the ring is ready or after 100 ms.
         if (!ringIn_.valid()) {
             std::string err;
-            ringIn_ = heddle::AudioRing::open(kInName, &err, 100);
+            ringIn_ = heddle::AudioRing::open(ringInName_.c_str(), &err, 100);
         }
         if (!ringOut_.valid()) {
             std::string err;
-            ringOut_ = heddle::AudioRing::open(kOutName, &err, 100);
+            ringOut_ = heddle::AudioRing::open(ringOutName_.c_str(), &err, 100);
         }
         status_ = (ringIn_.valid() && ringOut_.valid())
                       ? "connected"
@@ -354,6 +443,15 @@ private:
     // observes valid()==true and then uses the lock-free read/write path).
     heddle::AudioRing ringIn_;
     heddle::AudioRing ringOut_;
+
+    // 0.1.16f per-chain identity (setChain from the editor): ring names derive
+    // from the prefix so each chain's host gets its OWN rings; the port +
+    // auto-close flag route the vst-down bye.
+    std::string ringPrefix_  = "heddle.bridge";
+    std::string ringInName_  = "heddle.bridge.in";
+    std::string ringOutName_ = "heddle.bridge.out";
+    int  hostOscPort_   = kDefaultOscPort;
+    bool autoCloseHost_ = false;
 
     // Audio-thread scratch (sized in prepareToPlay).
     std::vector<float> inInter_;
@@ -456,6 +554,13 @@ struct BridgeSettings {
     // — one line, so the key=value file parser needs no change. Empty = none.
     juce::String chainJson;
 
+    // 0.1.16f: "AUTO-CLOSE HOST" editor checkbox -- the vst-down bye carries
+    // auto=1 and the host closes without asking. lastRingPrefix = ring prefix
+    // of the host started by the last "Start host" (per-chain isolation:
+    // rings + OSC port are unique per launch so chains never cross).
+    bool autoCloseHost = false;
+    juce::String lastRingPrefix;
+
     // 0.1.12 "VST list disappears" fix: set true only when the user actually
     // changed something (added/removed/moved/renamed a slot, saved/loaded a
     // config, browsed the host exe, or started the host). The editor's
@@ -493,6 +598,8 @@ struct BridgeSettings {
             else if (k == "sampleRate") { int x = v.getIntValue(); if (x > 0) sampleRate = x; }
             else if (k == "oscPort")    { int x = v.getIntValue(); if (x > 0) oscPort = x; }
             else if (k == "chainJson")  chainJson = v;
+            else if (k == "autoCloseHost")   autoCloseHost = (v == "1" || v.equalsIgnoreCase("true"));
+            else if (k == "lastRingPrefix")  lastRingPrefix = v;
         }
         // Field-forensics (0.1.12): record that an instance loaded the file and
         // what it read, so we can see if two instances are loading different
@@ -512,6 +619,9 @@ struct BridgeSettings {
         out << "sampleRate=" << sampleRate << juce::newLine;
         out << "oscPort="    << oscPort << juce::newLine;
         out << "chainJson="  << chainJson << juce::newLine;
+        out << "autoCloseHost=" << (autoCloseHost ? "1" : "0") << juce::newLine;
+        if (lastRingPrefix.isNotEmpty())
+            out << "lastRingPrefix=" << lastRingPrefix << juce::newLine;
         const juce::File f = file();
         if (!f.getParentDirectory().exists()) f.getParentDirectory().createDirectory();
         const bool ok = f.replaceWithText(out);
@@ -685,6 +795,12 @@ public:
           list_() {
         settings_.load();
 
+        // 0.1.16f: adopt the persisted chain identity + auto-close flag.
+        proc_.setChain(settings_.lastRingPrefix.isEmpty()
+                           ? std::string("heddle.bridge")
+                           : settings_.lastRingPrefix.toStdString(),
+                       settings_.oscPort, settings_.autoCloseHost);
+
         title_.setText("HeddleLink", juce::dontSendNotification);
         title_.setFont(juce::FontOptions(18.0f, juce::Font::bold));
         title_.setJustificationType(juce::Justification::centredLeft);
@@ -757,6 +873,7 @@ public:
         saveBtn_    = makeButton("Save config...");
         startBtn_   = makeButton("Start host");
         stopBtn_    = makeButton("Stop host");
+        autoCloseBtn_ = makeButton(autoCloseLabel());
         addBtn_->onClick     = [this] { onAdd(); };
         removeBtn_->onClick  = [this] { onRemove(); };
         upBtn_->onClick      = [this] { onMove(-1); };
@@ -765,16 +882,28 @@ public:
         saveBtn_->onClick    = [this] { onSave(); };
         startBtn_->onClick   = [this] { onStart(); };
         stopBtn_->onClick    = [this] { onStop(); };
+        autoCloseBtn_->onClick = [this] {
+            // 0.1.16f: "AUTO-CLOSE HOST" -- the vst-down bye then carries
+            // auto=1 and the host closes without asking its user.
+            settings_.autoCloseHost = !settings_.autoCloseHost;
+            settings_.setDirty(true);
+            proc_.setChain(proc_.chainPrefix(), settings_.oscPort,
+                           settings_.autoCloseHost);
+            autoCloseBtn_->setButtonText(autoCloseLabel());
+            updateAutoCloseColour();
+        };
         for (juce::TextButton* b : { addBtn_, removeBtn_, upBtn_, downBtn_,
-                                     renameBtn_, saveBtn_, startBtn_, stopBtn_ })
+                                     renameBtn_, saveBtn_, startBtn_, stopBtn_,
+                                     autoCloseBtn_ })
             addAndMakeVisible(b);
         startBtn_->setColour(juce::TextButton::buttonColourId,
                              juce::Colour(0xff1f6b3a));
         stopBtn_->setColour(juce::TextButton::buttonColourId,
                             juce::Colour(0xff7a2222));
+        updateAutoCloseColour();
 
         setResizable(false, false);
-        setSize(620, 470);
+        setSize(620, 510);   // 0.1.16f: +40 for the AUTO-CLOSE HOST row
         startTimerHz(2);
         // 0.1.14: run banner (pairs with the processor's; the editor banner
         // marks when the user actually opened the window).
@@ -784,6 +913,10 @@ public:
     }
 
     ~BridgeEditor() override {
+        // 0.1.16f: this chain's editor is going away -> tell the host (auto=1
+        // closes it straight away, otherwise it asks its user for 30 s).
+        proc_.sendVstDown("HeddleLink-editor");
+
         // 0.1.12: persist ONLY if this instance actually wrote something.
         // An unconditional store() here is what let a stale second instance
         // (empty slots_, loaded when the file was empty or before the chain
@@ -839,6 +972,9 @@ public:
         exePath_.setBounds(margin + 120, y, W - 2 * margin - 120 - 90, 24);
         browseExe_->setBounds(W - margin - 80, y, 80, 24);
         y += 24 + 12;
+
+        autoCloseBtn_->setBounds(margin, y, 240, bh);
+        y += bh + 12;
 
         saveBtn_->setBounds(margin, y, 180, bh);
         stopBtn_->setBounds(W - margin - 250, y, 120, bh);
@@ -1196,6 +1332,18 @@ private:
             showWarn("Add at least one plugin first (drag .vst3 files onto this window).");
             return;
         }
+        // 0) 0.1.16f per-chain identity: a FRESH ring prefix per launch (each
+        //    chain gets its OWN host whose rings never cross another chain's)
+        //    and a free OSC port (the configured one if available, else the
+        //    next free one -- recorded in the chain JSON + passed on the CLI).
+        const std::string prefix = "heddle."
+            + juce::String::formatted("%08x",
+                  juce::Random::getSystemRandom().nextInt(0x7fffffff)).toStdString();
+        const int port = pickFreeOscPort(settings_.oscPort);
+        if (port != settings_.oscPort) {
+            settings_.oscPort = port;
+            oscValue_.setText(juce::String(port), juce::dontSendNotification);
+        }
         // 1) Persist the current chain: last config path, else
         //    ~/Documents/Heddle/chain.json.
         juce::File cfgFile;
@@ -1231,10 +1379,14 @@ private:
             return;
         }
 
-        // 3) Spawn: heddle-host <config> --audio ring   (hidden, no console).
+        // 3) Spawn: heddle-host <config> --audio ring --ring P --osc-port N
+        //    (hidden, no console). 0.1.16f: the ring prefix + port make this
+        //    chain's host fully independent of any other chain's host.
         const juce::String full = "\""
             + juce::File(hostExe_).getFullPathName() + "\" \""
-            + cfgFile.getFullPathName() + "\" --audio ring";
+            + cfgFile.getFullPathName() + "\" --audio ring --ring "
+            + juce::String(prefix.c_str()) + " --osc-port "
+            + juce::String(port);
         bool launched = false;
 #if JUCE_WINDOWS
         {
@@ -1272,6 +1424,15 @@ private:
         }
 #endif
         if (!launched) return;
+        // 0.1.16f: adopt the chain identity + publish the handoff so Rack's
+        // editor-close / unload can bye THIS host (and only this host).
+        settings_.lastRingPrefix = juce::String(prefix.c_str());
+        settings_.store();
+        writeHostHandoff(port, prefix, settings_.autoCloseHost);
+        proc_.setChain(prefix, port, settings_.autoCloseHost);
+        bridgeLog("start host prefix=" + juce::String(prefix.c_str())
+                  + " oscPort=" + juce::String(port)
+                  + " autoClose=" + (settings_.autoCloseHost ? "1" : "0"));
         startBtn_->setEnabled(false);
         startBtn_->setButtonText("Started");
         juce::Timer::callAfterDelay(1800, [this] {
@@ -1320,6 +1481,21 @@ private:
                      + " process" + (killed == 1 ? "" : "es") + ").");
         else
             showWarn("No running heddle-host found.");
+        clearHostHandoff();   // 0.1.16f: the host is gone -- Rack must not
+                              // bye a stale port (the chain-prefix guard on
+                              // the host side would catch it anyway).
+    }
+
+    // 0.1.16f: AUTO-CLOSE HOST checkbox helpers.
+    juce::String autoCloseLabel() const {
+        return juce::String("AUTO-CLOSE HOST: ")
+             + (settings_.autoCloseHost ? "ON" : "OFF");
+    }
+    void updateAutoCloseColour() {
+        if (autoCloseBtn_ == nullptr) return;
+        autoCloseBtn_->setColour(juce::TextButton::buttonColourId,
+            settings_.autoCloseHost ? juce::Colour(0xff1f6b3a)
+                                    : juce::Colour(0xff3a3a3a));
     }
 
     // ---- members ----------------------------------------------------------
@@ -1342,7 +1518,8 @@ private:
     juce::Label exePath_;
     juce::TextButton *addBtn_ = nullptr, *removeBtn_ = nullptr, *upBtn_ = nullptr,
         *downBtn_ = nullptr, *renameBtn_ = nullptr, *saveBtn_ = nullptr,
-        *startBtn_ = nullptr, *stopBtn_ = nullptr, *browseExe_ = nullptr;
+        *startBtn_ = nullptr, *stopBtn_ = nullptr, *browseExe_ = nullptr,
+        *autoCloseBtn_ = nullptr;
 };
 
 juce::AudioProcessorEditor* BridgeProcessor::createEditor() {

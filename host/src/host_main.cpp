@@ -42,6 +42,16 @@
 //   /chain/config   (string json)          hot-(re)load config from JSON text
 //   /chain/status                          -> /reply/status (host status line)
 //   /chain/quit                            -> /reply/status "quitting" + exit 0
+//   /heddle/vst-down  [who, chainPrefix] auto
+//                         -> a VST of this chain (Link unload, Rack editor
+//                            close) reported it is gone. chainPrefix must
+//                            equal this host's --ring prefix, else ignored
+//                            (another chain's host). auto=1 -> close now, no
+//                            confirmation; auto=0 -> console Y/N prompt with
+//                            a 30 s timeout (timeout = stay open).
+//   closehost.txt next to the host exe -> unconditional close (polled every
+//                            500 ms, file deleted on detection; works with
+//                            no console at all).
 //
 //   /change/<slot>/<param>                 push: the plugin changed a param itself
 //
@@ -117,6 +127,15 @@
 #include <utility>
 #include <vector>
 
+// 0.1.16f: Win32 console API for the vst-down Y/N prompt (GetStdHandle /
+// WaitForSingleObject / ReadConsoleA). Included BEFORE the JUCE headers so
+// JUCE's own guarded <windows.h> (WIN32_LEAN_AND_MEAN) cannot shadow it;
+// NOMINMAX keeps the min/max macros away from std::min/std::max users.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -161,6 +180,10 @@ void logErr(const std::string& msg) {
     std::fprintf(stderr, "[heddle-host] ERROR: %s\n", msg.c_str());
     std::fflush(stderr);
 }
+
+// 0.1.16f build token (the product version stays 0.1.16; the letter tracks
+// the fix/feature round -- same convention as the plugin's kBuildRevision).
+static const char kBuildTag[] = "0.1.16f";
 
 std::string fmtF(float v) {
     char buf[32];
@@ -334,6 +357,9 @@ public:
             logErr("config has no slots");
             return 1;
         }
+        // 0.1.16f: closehost.txt watcher (unconditional close, no console
+        // needed) -- own thread, 500 ms poll, file deleted on detection.
+        startCloseMarkerWatch();
         // In-block curve scheduling mode (message-thread-only writes, before
         // the audio thread starts, so no synchronisation is needed).
         // Resolution: an explicit --substep N wins; otherwise the config's
@@ -454,7 +480,8 @@ public:
             return 1;
         }
 
-        logInfo("ready, v" HEDDLE_VERSION_STRING ", " + std::to_string(chain.numSlots()) +
+        logInfo(std::string("ready, v") + HEDDLE_VERSION_STRING + " bld=" + kBuildTag
+                + ", " + std::to_string(chain.numSlots()) +
                 " slot(s), OSC UDP " + bindHost_ + ":" + std::to_string(osc_.localPort()) +
                 (args_.durationSec > 0.0 ? ", stopping in " + fmtF(args_.durationSec) + " s"
                                          : ""));
@@ -1385,7 +1412,129 @@ private:
         } else if (msg.addr == "/chain/quit") {
             reply("/reply/status", "quitting", src);
             quit_.store(true);
+        } else if (msg.addr == "/heddle/vst-down") {
+            onVstDown(msg);   // 0.1.16f: a VST of this chain went away
         }
+    }
+
+    // ---- 0.1.16f: vst-down lifecycle -------------------------------------
+    // A VST of this chain (Link unloaded from the DAW, or Rack's editor
+    // closed) told us it is gone. chainPrefix scopes the message to this
+    // host's --ring prefix (another chain's bye is ignored). auto=1 closes
+    // straight away (user's AUTO-CLOSE HOST checkbox, no confirmation);
+    // auto=0 asks on the console -- 30 s, timeout = stay open.
+    // closehost.txt next to the exe closes unconditionally (marker watch).
+    void onVstDown(const OscMsg& msg) {
+        const std::string who = msg.strs.size() > 0 ? msg.strs[0] : "a VST";
+        const std::string chain = msg.strs.size() > 1 ? msg.strs[1] : std::string();
+        const bool autoClose = !msg.ints.empty() && msg.ints[0] != 0;
+        if (!chain.empty() && chain != args_.ringPrefix) {
+            logInfo(who + " vst-down for chain '" + chain + "' (this host: '"
+                    + args_.ringPrefix + "') - ignored");
+            return;
+        }
+        if (vstDownAsked_.exchange(true)) {
+            logInfo(who + " vst-down (repeat while the prompt is pending)");
+            return;
+        }
+        vstDownWho_ = who;
+        if (autoClose) {
+            logInfo(who + " shut down - AUTO-CLOSE: closing host");
+            quit_.store(true);
+            vstDownAsked_.store(false);
+            return;
+        }
+        logInfo(who + " shut down - asking whether to close the host");
+        // Console ask when one exists; Link-spawned hosts run CREATE_NO_WINDOW
+        // (no console at all) -> desktop dialog instead.
+        const HANDLE hin = GetStdHandle(STD_INPUT_HANDLE);
+        if (hin != nullptr && hin != INVALID_HANDLE_VALUE)
+            std::thread([this] { consoleAskClose(); }).detach();
+        else
+            guiAskClose();
+    }
+
+    // GUI ask (0.1.16f): non-modal desktop dialog via AlertWindow::showAsync.
+    // Button 0 = "Close host", 1 = "Keep running". A 30 s monitor logs the
+    // timeout and re-arms the debounce; the dialog itself stays for a late
+    // answer (a late "Close host" click still closes -- deliberate intent).
+    // Runs on the message thread (the OSC pump timer owns this call path).
+    void guiAskClose() {
+        const std::string who = vstDownWho_;
+        juce::AlertWindow::showAsync(
+            juce::MessageBoxOptions()
+                .withIconType(juce::MessageBoxIconType::QuestionIcon)
+                .withTitle("Heddle host")
+                .withMessage(who + " shut down.\nClose the host?")
+                .withButton("Close host")
+                .withButton("Keep running"),
+            [this](int buttonIndex) {
+                if (buttonIndex == 0) {
+                    logInfo("user confirmed (dialog) - closing host");
+                    quit_.store(true);
+                } else {
+                    logInfo("user declined (dialog) - staying open");
+                }
+                vstDownAsked_.store(false);
+            });
+        std::thread([this] {
+            std::this_thread::sleep_for(std::chrono::seconds(30));
+            if (!quit_.load())
+                logInfo("30 s timeout (dialog) - staying open; "
+                        "closehost.txt still closes");
+        }).detach();
+    }
+
+    // Console Y/N with a 30 s wait (CLI runs and GUI-launched-from-console
+    // both have one; a double-clicked GUI with no console keeps running --
+    // closehost.txt is the no-console escape hatch). Own thread: the OSC
+    // pump and the main loop keep working while we wait.
+    void consoleAskClose() {
+        HANDLE hin = GetStdHandle(STD_INPUT_HANDLE);
+        if (hin == nullptr || hin == INVALID_HANDLE_VALUE) {
+            logInfo("no console - staying open "
+                    "(drop closehost.txt next to the exe to close)");
+            vstDownAsked_.store(false);
+            return;
+        }
+        std::fprintf(stderr, "[heddle-host] %s shut down - close the host? "
+                             "[y/N, 30 s] ", vstDownWho_.c_str());
+        std::fflush(stderr);
+        const DWORD wr = WaitForSingleObject(hin, 30000);
+        char ch = 0;
+        DWORD got = 0;
+        if (wr == WAIT_OBJECT_0
+            && ReadConsoleA(hin, &ch, 1, &got, nullptr) && got == 1
+            && (ch == 'y' || ch == 'Y')) {
+            logInfo("user confirmed - closing host");
+            quit_.store(true);
+            vstDownAsked_.store(false);
+            return;
+        }
+        logInfo(wr == WAIT_OBJECT_0
+                    ? "user declined - staying open"
+                    : "30 s timeout - staying open (closehost.txt still closes)");
+        vstDownAsked_.store(false);
+    }
+
+    // closehost.txt next to the host exe = unconditional close (deleted on
+    // detection). Polled every 500 ms on its own thread; works headless.
+    void startCloseMarkerWatch() {
+        std::thread([this] {
+            const juce::File marker =
+                juce::File::getSpecialLocation(juce::File::currentExecutableFile)
+                    .getParentDirectory()
+                    .getChildFile("closehost.txt");
+            while (!quit_.load()) {
+                if (marker.existsAsFile()) {
+                    marker.deleteFile();
+                    logInfo("closehost.txt present next to the exe - closing host");
+                    quit_.store(true);
+                    return;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            }
+        }).detach();
     }
 
     void handleQueryChain(const OscUdp::SourceAddr& src) {
@@ -1697,6 +1846,11 @@ private:
     std::atomic<bool> quit_{false};
     bool running_ = false;
     bool stopped_ = false;
+
+    // 0.1.16f vst-down state (debounce: one prompt per burst; reset when the
+    // prompt resolves so a later vst-down can ask again).
+    std::atomic<bool> vstDownAsked_{false};
+    std::string vstDownWho_;
 };
 
 // ----------------------------------------------------------------------------
