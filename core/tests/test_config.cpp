@@ -197,7 +197,7 @@ TEST_CASE("parseFile reads from disk") {
 }
 
 // ---------------------------------------------------------------------------
-// Launcher round-trip: the HeddleLink editor (host/heddle_bridge/bridge.cpp)
+// Launcher round-trip: the HeddleRack editor (host/heddle_bridge/bridge.cpp)
 // builds a ChainConfig exactly this way — sample rate + block + osc + slots —
 // and serialises it with dump(). This case pins the contract that such a
 // config parses back cleanly, so the editor can't silently generate config

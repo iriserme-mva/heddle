@@ -1,4 +1,4 @@
-// HeddleLink VST3 (0.1.16 rename: was HeddleBridge) -- routes DAW audio to/from a running heddle-host over a
+// HeddleRack VST3 (0.1.16 rename: was HeddleBridge) -- routes DAW audio to/from a running heddle-host over a
 // pair of named shared-memory rings (heddle::AudioRing) AND acts as the
 // self-contained GUI launcher for a chain.
 //
@@ -11,7 +11,7 @@
 //                                        v
 //                              heddle-host pump thread (runBlockLocked)
 //                                        |
-//     DAW <-- HeddleLink <--read-- [ring heddle.bridge.out]
+//     DAW <-- HeddleRack <--read-- [ring heddle.bridge.out]
 //
 // The editor is a LAUNCHER, not just a status box:
 //   * Drag .vst3 bundles (or .vst/.dll/.so plugins) from Explorer anywhere onto
@@ -149,7 +149,7 @@ static const int kHostChannels = 2;  // ring + host-chain channel count
 // rate, so a mismatch is a real audio-rate disagreement the user should see.
 static const int    kDefaultSampleRate = 48000;
 static const int    kDefaultOscPort    = 9001;
-// 0.1.16 rename: the PLUGIN is HeddleLink now, but this name doubles as the
+// 0.1.16 rename: the PLUGIN is HeddleRack now, but this name doubles as the
 // log/settings DIRECTORY (~\HeddleBridge\debug.log, settings.json) and the
 // warning-dialog title. Kept on the legacy value so field logs stay where
 // every past instruction pointed (rename map: docs/README.txt).
@@ -232,7 +232,7 @@ public:
         // 0.1.14: instance-level run banner (the DAW may create processors
         // without opening the editor — enumeration scan included — so the
         // processor, not the editor, is the true "app start" marker).
-        bridgeLog("RUN-START plugin=HeddleLink ver=" JucePlugin_VersionString
+        bridgeLog("RUN-START plugin=HeddleRack ver=" JucePlugin_VersionString
                   " pid=" + juce::String(bridgePid()) + " instance created");
     }
 
@@ -240,8 +240,8 @@ public:
         stopTimer();
         ringIn_.close();   // safe on an invalid ring (no-op)
         ringOut_.close();
-        if (prepared_) sendVstDown("HeddleLink-dtor");   // 0.1.16f: hard teardowns
-        bridgeLog("RUN-END plugin=HeddleLink ver=" JucePlugin_VersionString
+        if (prepared_) sendVstDown("HeddleRack-dtor");   // 0.1.16f: hard teardowns
+        bridgeLog("RUN-END plugin=HeddleRack ver=" JucePlugin_VersionString
                   " pid=" + juce::String(bridgePid()) + " instance destroyed");
     }
 
@@ -249,7 +249,7 @@ public:
         return new BridgeProcessor();
     }
 
-    const juce::String getName() const override { return "HeddleLink"; }
+    const juce::String getName() const override { return "HeddleRack"; }
     bool hasEditor() const override { return true; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
@@ -257,7 +257,7 @@ public:
     double getTailLengthSeconds() const override { return 0.0; }
 
     // JUCE 8.0.4: these are pure-virtual on AudioProcessor (no defaults) --
-    // must all be overridden. HeddleLink has no programs / no state.
+    // must all be overridden. HeddleRack has no programs / no state.
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
     void setCurrentProgram(int) override {}
@@ -313,7 +313,7 @@ public:
 
     void releaseResources() override {
         // 0.1.16f: bye only from a REAL instance (scans/probes never prepare).
-        if (prepared_) sendVstDown("HeddleLink-release");
+        if (prepared_) sendVstDown("HeddleRack-release");
     }
 
     void processBlock(juce::AudioBuffer<float>& buffer,
@@ -784,7 +784,7 @@ public:
                            : settings_.lastRingPrefix.toStdString(),
                        settings_.oscPort, settings_.autoCloseHost);
 
-        title_.setText("HeddleLink", juce::dontSendNotification);
+        title_.setText("HeddleRack", juce::dontSendNotification);
         title_.setFont(juce::FontOptions(18.0f, juce::Font::bold));
         title_.setJustificationType(juce::Justification::centredLeft);
         addAndMakeVisible(title_);
@@ -890,7 +890,7 @@ public:
         startTimerHz(2);
         // 0.1.14: run banner (pairs with the processor's; the editor banner
         // marks when the user actually opened the window).
-        bridgeLog("RUN-START plugin=HeddleLink ver=" JucePlugin_VersionString
+        bridgeLog("RUN-START plugin=HeddleRack ver=" JucePlugin_VersionString
                   " pid=" + juce::String(bridgePid())
                   + " editor open (DAW instance start)");
     }
@@ -898,7 +898,7 @@ public:
     ~BridgeEditor() override {
         // 0.1.16f: this chain's editor is going away -> tell the host (auto=1
         // closes it straight away, otherwise it asks its user for 30 s).
-        proc_.sendVstDown("HeddleLink-editor");
+        proc_.sendVstDown("HeddleRack-editor");
 
         // 0.1.12: persist ONLY if this instance actually wrote something.
         // An unconditional store() here is what let a stale second instance
@@ -913,7 +913,7 @@ public:
                      + juce::String(slots_.size()) + ")");
         }
         // 0.1.14: closing run banner (pairs with the RUN-START in the ctor).
-        bridgeLog("RUN-END plugin=HeddleLink ver=" JucePlugin_VersionString
+        bridgeLog("RUN-END plugin=HeddleRack ver=" JucePlugin_VersionString
                   " pid=" + juce::String(bridgePid())
                   + " editor closed (clean)");
     }

@@ -2,14 +2,39 @@ Heddle v0.1.15 - full Windows build (repo: iriserme-mva/heddle)
 Commit: (injected by scripts/make_ship_pkg.py)  Build date: (injected)
 MSVC x64 RelWithDebInfo build; single-MSI ship format since 0.1.15.
 
+New in 0.1.17 (2026-12-09)
+  - PLUGIN RENAME (2nd pass, user-driven -- names now match the roles):
+    HeddleRack -> HeddleControl (the control plane), HeddleLink ->
+    HeddleRack (the chain rack + bridge). Bundles: HeddleControl.vst3 /
+    HeddleRack.vst3. Fresh bundle IDs (com.heddle.control / com.heddle.rack)
+    and plugin codes (HdCt / HdRk) so every DAW sees brand-new identities.
+    AMBIGUOUS legacy name "HeddleRack.vst3": the loader resolves its role
+    by PE file version -- <0.1.17 = old CONTROL, >=0.1.17 = new BRIDGE.
+  - Roles (the clean mental model):
+      HeddleControl = BRAINS. OSC surfaces -> learn/discover -> route
+        table (control routing + scaling). Passthrough DSP in the DAW.
+        RESTARTABLE AT WILL -- it never talks to heddle-host.
+      HeddleRack   = THE CHAIN RACK + PIPE. Slot list -> host chain
+        config ("Save config"), ring audio to/from heddle-host, "Start
+        host"/"Stop host", AUTO-CLOSE HOST checkbox.
+      heddle-host.exe = runs the chain; spawned by HeddleRack (hidden).
+  - vst-down lifecycle: when HeddleRack goes away (its editor closed or
+    the DAW unloaded it) it tells the host of its chain: auto=1
+    (AUTO-CLOSE HOST on) closes immediately, no confirmation; auto=0
+    asks -- console Y/N [30 s] when a console exists, desktop dialog when
+    hidden; timeout = stay open. closehost.txt next to heddle-host.exe =
+    unconditional close (polled every 500 ms, deleted on detection).
+    Per-chain isolation: every "Start host" gets a FRESH ring prefix +
+    free OSC port; byes carry the chain id and a host ignores other
+    chains' byes.
+  - Kept legacy on purpose: field-log dirs (~\HeddleProxy\, ~\HeddleBridge\),
+    ring prefix (heddle.bridge.*), heddle-proxy.exe tool, settings files.
+
 New in 0.1.16 (2026-12-08)
-  - PLUGIN RENAME: HeddleProxy -> HeddleRack (main chain plugin),
-    HeddleBridge -> HeddleLink (DAW-facing bridge). Bundle files, DAW
-    display names, MSI and loader discovery all renamed; the loader still
-    discovers the LEGACY bundle names as a fallback. Kept legacy on
-    purpose: field-log dirs (~\HeddleProxy\, ~\HeddleBridge\), ring names
-    (heddle.bridge.in/out), the heddle-proxy.exe tool. Field-log banners
-    now say plugin=HeddleRack / plugin=HeddleLink.
+  - PLUGIN RENAME (1st pass, superseded by 0.1.17 above): HeddleProxy ->
+    HeddleRack, HeddleBridge -> HeddleLink. Bundle files, DAW display
+    names, MSI and loader discovery renamed; loader kept legacy-name
+    fallbacks. Field-log banners now say plugin=<product name>.
 
 New in 0.1.15 (2026-12-08)
   - SINGLE MSI: the VST3 test loader (drag-and-drop harness; auto-loads
@@ -37,9 +62,9 @@ Contents
   bin/heddle-host.exe         standalone live host: loads a chain, live audio I/O, OSC control protocol
   bin/heddle-render.exe       offline audio renderer: heddle-render input.wav chain.json output.wav
   bin/heddle-proxy.exe        OSC fan-out router (no audio, no DAW needed)
-  plugins/HeddleRack.vst3      passthrough VST3 (audio stays dry; routes OSC; mapping + learn-list editor) [was HeddleProxy]
+  plugins/HeddleControl.vst3      passthrough VST3 (audio stays dry; routes OSC; mapping + learn-list editor) [was HeddleProxy]
   plugins/HeddleSmokePlugin.vst3  test VST3 (good DAW smoke-test target)
-  plugins/HeddleLink.vst3      DAW-facing shared-memory ring bridge [was HeddleBridge]
+  plugins/HeddleRack.vst3      DAW-facing shared-memory ring bridge [was HeddleBridge]
   plugins/HeddleProbeAudio.vst3 audio probe VST3
   (the MSI additionally installs) loader\ - VST3 test loader (drag-and-drop
     harness): heddle_loader.exe, run-loader-test.bat, README-loader.txt and

@@ -148,7 +148,7 @@ jobs:
           #   win (VS gen): build/PlugIns/*_artefacts/Release/VST3/<Product>.vst3 (dir)
           #   lin:          build/PlugIns/*_artefacts/VST3/<Product>.vst3 (dir)
           #   mac:          build/PlugIns/*_artefacts/VST3/<Product>.vst3/Contents/Resources/moduleinfo.json
-          # Two VST3s are now built (smoke + HeddleBridge). This step targets
+          # Two VST3s are now built (smoke + HeddleRack bridge). This step targets
           # the SMOKE plugin by path prefix — it is the one the smoke/render/
           # bridge steps chain into. find prints the bundle dir before
           # descending into it, so head -n1 is the bundle on every platform.
@@ -344,7 +344,7 @@ jobs:
       - name: Bridge round-trip (audio + OSC over shared-memory rings, headless)
         shell: bash
         run: |
-          # The t5 bridge end-to-end, WITHOUT loading the HeddleBridge VST3
+          # The t5 bridge end-to-end, WITHOUT loading the HeddleRack VST3
           # (that is a CI compile check; the real audio path is the ring
           # pair). heddle-bridge-test spawns heddle-host headless with
           #   --audio ring --osc-port <auto>

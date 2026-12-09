@@ -41,12 +41,12 @@ ARTIFACTS = {
         os.path.join(BUILD, "RelWithDebInfo", "heddle-proxy.exe"),
     os.path.join("loader", "heddle_loader.exe"):
         os.path.join(BUILD, "host", "RelWithDebInfo", "heddle_loader.exe"),
-    os.path.join("plugins", "HeddleRack.vst3"):
+    os.path.join("plugins", "HeddleControl.vst3"):
         os.path.join(BUILD, "host", "proxy_plugin", "heddle_proxy_plugin_artefacts",
-                    "RelWithDebInfo", "VST3", "HeddleRack.vst3"),
-    os.path.join("plugins", "HeddleLink.vst3"):
+                    "RelWithDebInfo", "VST3", "HeddleControl.vst3"),
+    os.path.join("plugins", "HeddleRack.vst3"):
         os.path.join(BUILD, "host", "heddle_bridge", "heddle_bridge_plugin_artefacts",
-                    "RelWithDebInfo", "VST3", "HeddleLink.vst3"),
+                    "RelWithDebInfo", "VST3", "HeddleRack.vst3"),
     os.path.join("plugins", "HeddleSmokePlugin.vst3"):
         os.path.join(BUILD, "host", "test_plugin", "heddle_smoke_plugin_artefacts",
                     "RelWithDebInfo", "VST3", "HeddleSmokePlugin.vst3"),
@@ -127,7 +127,7 @@ def main():
         else:
             shutil.copy2(src, dst)
     # loader fallback bundles = same builds as plugins/
-    for name in ("HeddleRack.vst3", "HeddleLink.vst3"):
+    for name in ("HeddleControl.vst3", "HeddleRack.vst3"):
         copy_bundle(os.path.join(stage, "plugins", name),
                     os.path.join(stage, "loader", "vst3", name))
     # README.txt with fresh header (version/commit/date), rest of docs/README kept

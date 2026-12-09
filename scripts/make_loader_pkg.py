@@ -33,14 +33,14 @@ README_SRC = os.path.join(REPO, r"installer\loader_readme.txt")
 LICENSE_SRC = os.path.join(REPO, "LICENSE")
 VST3_BUNDLE_SRC = os.path.join(
     REPO, r"build-msvc-perf2\host\proxy_plugin\heddle_proxy_plugin_artefacts"
-    r"\RelWithDebInfo\VST3\HeddleRack.vst3")
+    r"\RelWithDebInfo\VST3\HeddleControl.vst3")
 # Bridge fallback: prefer RelWithDebInfo (matches the proxy's build), fall back
 # to Release. It's only used if the user's remembered Vst3Dir has no bridge.
 BRIDGE_CANDIDATES = [
     os.path.join(REPO, r"build-msvc-perf2\host\heddle_bridge\heddle_bridge_plugin_artefacts"
-                  r"\RelWithDebInfo\VST3\HeddleLink.vst3"),
+                  r"\RelWithDebInfo\VST3\HeddleRack.vst3"),
     os.path.join(REPO, r"build-msvc-perf2\host\heddle_bridge\heddle_bridge_plugin_artefacts"
-                  r"\Release\VST3\HeddleLink.vst3"),
+                  r"\Release\VST3\HeddleRack.vst3"),
 ]
 BRIDGE_BUNDLE_SRC = next((p for p in BRIDGE_CANDIDATES
                           if os.path.isdir(p)), None)
@@ -76,12 +76,12 @@ for p in (WXS, BAT_SRC, README_SRC, INSTALL_README_SRC, LICENSE_SRC,
     if not os.path.exists(p):
         print("[loader-pkg] MISSING", p); sys.exit(1)
 if BRIDGE_BUNDLE_SRC is None:
-    print("[loader-pkg] MISSING HeddleLink.vst3 bundle (RelWithDebInfo or Release)"); sys.exit(1)
+    print("[loader-pkg] MISSING HeddleRack.vst3 bundle (RelWithDebInfo or Release)"); sys.exit(1)
 print("[loader-pkg] bridge fallback source:", BRIDGE_BUNDLE_SRC)
-inner_vst3 = os.path.join(VST3_BUNDLE_SRC, r"Contents\x86_64-win\HeddleRack.vst3")
+inner_vst3 = os.path.join(VST3_BUNDLE_SRC, r"Contents\x86_64-win\HeddleControl.vst3")
 if not os.path.exists(inner_vst3):
     print("[loader-pkg] MISSING inner VST3 PE", inner_vst3); sys.exit(1)
-inner_bridge = os.path.join(BRIDGE_BUNDLE_SRC, r"Contents\x86_64-win\HeddleLink.vst3")
+inner_bridge = os.path.join(BRIDGE_BUNDLE_SRC, r"Contents\x86_64-win\HeddleRack.vst3")
 if not os.path.exists(inner_bridge):
     print("[loader-pkg] MISSING inner bridge PE", inner_bridge); sys.exit(1)
 
@@ -97,9 +97,9 @@ open(os.path.join(STAGE, "bin", "run-loader-test.bat"), "wb").write(data)
 shutil.copyfile(README_SRC, os.path.join(STAGE, "README.txt"))
 shutil.copyfile(LICENSE_SRC, os.path.join(STAGE, "LICENSE"))
 # full VST3 bundle (candle only pulls the inner PE per the wxs; keep the tree)
-shutil.copytree(VST3_BUNDLE_SRC, os.path.join(STAGE, "vst3", "HeddleRack.vst3"))
+shutil.copytree(VST3_BUNDLE_SRC, os.path.join(STAGE, "vst3", "HeddleControl.vst3"))
 # bridge fallback bundle (same shape)
-shutil.copytree(BRIDGE_BUNDLE_SRC, os.path.join(STAGE, "vst3", "HeddleLink.vst3"))
+shutil.copytree(BRIDGE_BUNDLE_SRC, os.path.join(STAGE, "vst3", "HeddleRack.vst3"))
 print("[loader-pkg] staged:",
       sorted(os.path.relpath(os.path.join(r, f), STAGE)
              for r, _d, fs in os.walk(STAGE) for f in fs))

@@ -97,7 +97,7 @@ def find_product_code():
 
 def files_at(install_dir, vst3_dir):
     host = os.path.join(install_dir, 'bin', 'heddle-host.exe')
-    proxy = os.path.join(vst3_dir, 'HeddleRack.vst3', 'Contents', 'x86_64-win', 'HeddleRack.vst3')
+    proxy = os.path.join(vst3_dir, 'HeddleControl.vst3', 'Contents', 'x86_64-win', 'HeddleControl.vst3')
     return os.path.isfile(host), os.path.isfile(proxy)
 
 def remember_log_tail():
@@ -143,8 +143,8 @@ def main():
     check('T1 loader bat installed',
           os.path.isfile(os.path.join(idir, 'loader', 'run-loader-test.bat')))
     check('T1 loader fallback vst3 bundles',
-          os.path.isdir(os.path.join(idir, 'loader', 'vst3', 'HeddleRack.vst3'))
-          and os.path.isdir(os.path.join(idir, 'loader', 'vst3', 'HeddleLink.vst3')))
+          os.path.isdir(os.path.join(idir, 'loader', 'vst3', 'HeddleControl.vst3'))
+          and os.path.isdir(os.path.join(idir, 'loader', 'vst3', 'HeddleRack.vst3')))
     pc = find_product_code()
     check('T1 product code found for uninstall', bool(pc), pc)
     if not pc:
@@ -200,7 +200,7 @@ def main():
     rc, _ = msi(['/i', MSI], 't4')
     check('T4 first install rc=0', rc == 0, rc)
     d_host = os.path.join(la, 'Heddle', 'bin', 'heddle-host.exe')
-    d_proxy = os.path.join(la, 'Common Files', 'VST3', 'HeddleRack.vst3', 'Contents', 'x86_64-win', 'HeddleRack.vst3')
+    d_proxy = os.path.join(la, 'Common Files', 'VST3', 'HeddleControl.vst3', 'Contents', 'x86_64-win', 'HeddleControl.vst3')
     check('T4 defaulted to LocalAppData install dir', os.path.isfile(d_host), d_host)
     check('T4 defaulted VST3 dir populated', os.path.isfile(d_proxy), d_proxy)
     check('T4 CA wrote InstallDir default', reg_get('InstallDir') == os.path.join(la, 'Heddle'), reg_get('InstallDir'))

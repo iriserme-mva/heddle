@@ -10,15 +10,15 @@
 
 juce_add_plugin(heddle_proxy_plugin
     FORMATS VST3
-    PRODUCT_NAME "HeddleRack"
-    NAME "HeddleRack"
+    PRODUCT_NAME "HeddleControl"
+    NAME "HeddleControl"
     MANUFACTURER "Heddle"
     COMPANY_NAME "Heddle"
     COMPANY_WEBSITE "https://github.com/iriserme-mva/heddle"
     COMPANY_COPYRIGHT "Copyright (c) 2026 Heddle"
-    BUNDLE_ID "com.heddle.rack"
-    PLUGIN_CODE "HdPr"
-    VERSION "0.1.16"
+    BUNDLE_ID "com.heddle.control"
+    PLUGIN_CODE "HdCt"
+    VERSION "0.1.17"
     # VST3_AUTO_MANIFEST FALSE: juce_vst3_helper crashes on the CI images
     # (JUCE 8.0.4); the smoke host discovers VST3s via direct factory
     # enumeration when moduleinfo.json is absent. Matches test_plugin.

@@ -39,6 +39,6 @@ for token in ('BinaryKey="HeddleRememberPathsVbsBin"',
               'After="InstallFiles"',
               'NOT REMOVE',
               'HeddlePrevInstallDir', 'HeddlePrevVst3Dir',
-              'Name="HeddleRack.vst3"', 'Name="HeddleLink.vst3"'):
+              'Name="HeddleControl.vst3"', 'Name="HeddleRack.vst3"'):
     assert token in src, 'MISSING FIX: ' + token
 print('all remember-paths + rename tokens present')

@@ -1,17 +1,17 @@
-// heddle_loader — standalone VST3 loader: hosts the REAL HeddleRack.vst3
+// heddle_loader — standalone VST3 loader: hosts the REAL HeddleControl.vst3
 // OUTSIDE Ableton, pre-configured through the same setStateInformation path a
 // DAW save uses, with a fake OSC surface that populates the RECEIVED/learn
 // list so you can perform real drags, and an in-process crash-dump handler.
 //
 //   usage: heddle_loader [listenPort=9100] [extra-VST3-bundle ...]
 //
-//   With no explicit bundle arguments the HeddleRack.vst3 location is
+//   With no explicit bundle arguments the HeddleControl.vst3 location is
 //   discovered in the same order the MSI installer uses: the
 //   HKCU\Software\Heddle\Remembered\Vst3Dir registry value (written by the
 //   installer's remember-paths custom action), the last Vst3Dir= entry of
 //   %USERPROFILE%\Heddle\remember.log (the same CA's forensic trace — a
 //   single line, trailing slashes included), then the Common Files\VST3
-//   defaults. Any extra bundle argument (e.g. HeddleLink.vst3) is loaded
+//   defaults. Any extra bundle argument (e.g. HeddleRack.vst3) is loaded
 //   in the same process for a fuller Ableton-like setup.
 //
 // WHY THIS EXISTS
@@ -28,7 +28,7 @@
 // DECISION RULE
 //   crash reproduces in-process  =>  minidump captured (crash-host-<pid>-<t>.dmp
 //       and/or the plugin's own crash-<pid>-<t>.dmp) — symbolicate with
-//       HeddleRack.pdb (plugin frames) + heddle_loader.pdb (host frames).
+//       HeddleControl.pdb (plugin frames) + heddle_loader.pdb (host frames).
 //   no repro over many drags      =>  fault localizes to Ableton's DnD glue.
 //
 // FAITHFULNESS
@@ -384,7 +384,7 @@ static void onSignal(int) { g_stop = true; }
 // ---------------------------------------------------------------------------
 // Load one VST3 bundle and return an instantiated + prepared processor.
 // Returns nullptr (with the failing step on the console) on any error.
-// Shared by the primary HeddleRack and any extra bundles (HeddleLink).
+// Shared by the primary HeddleControl and any extra bundles (HeddleRack).
 // ---------------------------------------------------------------------------
 static std::unique_ptr<juce::AudioProcessor> loadBundle(
     juce::AudioPluginFormatManager& mgr, const juce::File& file,
@@ -442,13 +442,19 @@ static std::wstring rememberedVst3Dir() {
     return {};
 }
 
-// 0.1.16 RENAME: HeddleProxy -> HeddleRack, HeddleBridge -> HeddleLink.
-// Discovery tries the CURRENT bundle name first, then the LEGACY name, so
-// bundles from pre-0.1.16 installs (or hand copies) keep working. Log and
-// settings dirs (~\HeddleProxy, ~\HeddleBridge) deliberately keep their
-// legacy names for field-log continuity - rename map in docs/README.txt.
-static const char* const kRackBundles[] = {"HeddleRack.vst3", "HeddleProxy.vst3"};
-static const char* const kLinkBundles[] = {"HeddleLink.vst3", "HeddleBridge.vst3"};
+// 0.1.17 RENAME: HeddleRack (control) -> HeddleControl, HeddleLink (bridge)
+// -> HeddleRack. Discovery tries the CURRENT bundle name first, then the
+// LEGACY names, so bundles from older installs (or hand copies) keep
+// working. Log and settings dirs (~\HeddleProxy, ~\HeddleBridge) deliberately
+// keep their legacy names for field-log continuity - rename map in
+// docs/README.txt.
+// AMBIGUITY: "HeddleRack.vst3" means CONTROL on <=0.1.16 installs and BRIDGE
+// from 0.1.17 on. The role is resolved from the bundle's PE file version
+// (findControlIn/findBridgeIn below) so a mixed install can never load the
+// wrong plugin under the wrong role.
+static const char* const kControlBundles[] = {"HeddleControl.vst3", "HeddleProxy.vst3"};
+static const char* const kBridgeBundles[]  = {"HeddleLink.vst3", "HeddleBridge.vst3"};
+static const char* const kAmbiguousBundle  = "HeddleRack.vst3";
 
 static juce::File findBundleIn(const juce::File& dir,
                                const char* const* names, int n) {
@@ -459,25 +465,79 @@ static juce::File findBundleIn(const juce::File& dir,
     return {};
 }
 
+#if defined(WIN32) || defined(_WIN32)
+// PE file version of a JUCE VST3 bundle directory
+// (<name>.vst3/Contents/x86_64-win/<name>.vst3). False when the PE or its
+// version resource cannot be read (callers then treat it as legacy).
+static bool bundleVersionAtLeast(const juce::File& bundleDir, int major, int minor) {
+    const juce::File pe = bundleDir.getChildFile("Contents/x86_64-win")
+                              .getChildFile(bundleDir.getFileName());
+    if (!pe.existsAsFile()) return false;
+    const std::wstring path = pe.getFullPathName().toWideCharPointer();
+    const DWORD sz = ::GetFileVersionInfoSizeW(path.c_str(), nullptr);
+    if (sz == 0) return false;
+    std::vector<char> buf(sz);
+    if (::GetFileVersionInfoW(path.c_str(), 0, sz, buf.data()) == 0) return false;
+    VS_FIXEDFILEINFO* ffi = nullptr;
+    UINT cb = 0;
+    if (::VerQueryValueW(buf.data(), L"\\", reinterpret_cast<LPVOID*>(&ffi), &cb) == 0
+        || ffi == nullptr)
+        return false;
+    const int fMajor = static_cast<int>(HIWORD(ffi->dwFileVersionMS));
+    const int fMinor = static_cast<int>(HIWORD(ffi->dwFileVersionLS));
+    return fMajor > major || (fMajor == major && fMinor >= minor);
+}
+#endif
+
+// CONTROL role: current names first; the ambiguous HeddleRack.vst3 counts as
+// control only when its PE version is BELOW 0.1.17 (the old control build).
+static juce::File findControlIn(const juce::File& dir) {
+    const juce::File c = findBundleIn(dir, kControlBundles, 2);
+    if (c.isDirectory()) return c;
+    const juce::File amb(dir.getChildFile(kAmbiguousBundle));
+    if (amb.isDirectory()
+#if defined(WIN32) || defined(_WIN32)
+        && !bundleVersionAtLeast(amb, 0, 17)
+#endif
+        )
+        return amb;
+    return {};
+}
+
+// BRIDGE role: unambiguous legacy bridge names first, then the ambiguous
+// HeddleRack.vst3 -- accepted only at PE version >= 0.1.17 (the new bridge).
+static juce::File findBridgeIn(const juce::File& dir) {
+    const juce::File c = findBundleIn(dir, kBridgeBundles, 2);
+    if (c.isDirectory()) return c;
+    const juce::File amb(dir.getChildFile(kAmbiguousBundle));
+    if (amb.isDirectory()
+#if defined(WIN32) || defined(_WIN32)
+        && bundleVersionAtLeast(amb, 0, 17)
+#endif
+        )
+        return amb;
+    return {};
+}
+
 static juce::File rememberedBridgePath() {
     const std::wstring dir = rememberedVst3Dir();
     if (!dir.empty()) {
         juce::File d(juce::String(dir.c_str()));
-        const juce::File c = findBundleIn(d, kLinkBundles, 2);
+        const juce::File c = findBridgeIn(d);
         if (c.isDirectory()) return c;
     }
-    // Fallback bundle shipped with the installer (same dir as the rack
-    // fallback): used only if the remembered dir has no link.
-    const juce::File bundled = findBundleIn(
+    // Fallback bundle shipped with the installer (same dir as the control
+    // fallback): used only if the remembered dir has no bridge.
+    const juce::File bundled = findBridgeIn(
         juce::File::getSpecialLocation(juce::File::currentExecutableFile)
-            .getParentDirectory().getChildFile("vst3"),
-        kLinkBundles, 2);
+            .getParentDirectory().getChildFile("vst3"));
     if (bundled.isDirectory()) return bundled;
     return {};
 }
 
 // ---------------------------------------------------------------------------
-// HeddleRack.vst3 (legacy: HeddleProxy.vst3) discovery. Resolution order (first hit wins):
+// HeddleControl.vst3 discovery (legacy: HeddleRack.vst3 <0.1.17 = old control,
+// HeddleProxy.vst3). Resolution order (first hit wins):
 //   1. HKCU\Software\Heddle\Remembered\Vst3Dir — the value the MSI installer's
 //      remember-paths custom action writes on every install/upgrade. This is
 //      the authoritative record of where the user's 0.1.14c VST3 lives; the
@@ -487,7 +547,7 @@ static juce::File rememberedBridgePath() {
 //      take the last one; trailing backslash is part of the stored value).
 //      Covers a machine where the registry write failed but the log went.
 //   3. The standard VST3 scan folders.
-static juce::File discoverProxyVst3() {
+static juce::File discoverControlVst3() {
 #if defined(WIN32) || defined(_WIN32)
     // HKCU\Software\Heddle\Remembered\Vst3Dir — raw Win32 (juce::Registry is
     // not exposed by this JUCE target set).
@@ -502,8 +562,7 @@ static juce::File discoverProxyVst3() {
                                                  (LPBYTE)buf, &sz);
             ::RegCloseKey(k);
             if (r == ERROR_SUCCESS) {
-                const juce::File c =
-                    findBundleIn(juce::File(juce::String(buf)), kRackBundles, 2);
+                const juce::File c = findControlIn(juce::File(juce::String(buf)));
                 if (c.isDirectory()) return c;
             }
         }
@@ -525,7 +584,7 @@ static juce::File discoverProxyVst3() {
             if (p < 0) continue;
             const juce::String val = l.substring(p + marker.length()).trim();
             if (val.isEmpty()) continue;
-            const juce::File c = findBundleIn(juce::File(val), kRackBundles, 2);
+            const juce::File c = findControlIn(juce::File(val));
             if (c.isDirectory()) return c;
         }
     }
@@ -534,17 +593,16 @@ static juce::File discoverProxyVst3() {
              "C:/Program Files/Common Files/VST3",
              "C:/Program Files (x86)/Common Files/VST3",
          }) {
-        const juce::File c = findBundleIn(juce::File(d), kRackBundles, 2);
+        const juce::File c = findControlIn(juce::File(d));
         if (c.isDirectory()) return c;
     }
     // Last resort: the fallback bundle the installer ships next to the exe
-    // (<install dir>\loader\vst3\HeddleRack.vst3\...). Makes the bat
+    // (<install dir>\loader\vst3\HeddleControl.vst3\...). Makes the bat
     // a plain `heddle_loader.exe 9100` — all path logic lives here.
     {
-        const juce::File bundled = findBundleIn(
+        const juce::File bundled = findControlIn(
             juce::File::getSpecialLocation(juce::File::currentExecutableFile)
-                .getParentDirectory().getChildFile("vst3"),
-            kRackBundles, 2);
+                .getParentDirectory().getChildFile("vst3"));
         if (bundled.isDirectory()) return bundled;
     }
     return {};
@@ -552,7 +610,7 @@ static juce::File discoverProxyVst3() {
 
 int main(int argc, char** argv) {
     // Arg handling: [listenPort=9100] [extra-VST3-bundle ...].
-    // The primary HeddleRack.vst3 (legacy: HeddleProxy.vst3) is auto-discovered (registry -> remember.log
+    // The primary HeddleControl.vst3 (legacy: HeddleProxy.vst3) is auto-discovered (registry -> remember.log
     // -> defaults); extra bundles are loaded after it for a fuller setup.
     std::vector<std::string> bundlePaths;
     int listenPort = 9100;
@@ -572,7 +630,7 @@ int main(int argc, char** argv) {
     if (!bundlePaths.empty()) {
         proxyFile = juce::File(bundlePaths[0].c_str());
     } else {
-        proxyFile = discoverProxyVst3();
+        proxyFile = discoverControlVst3();
         // OFF-BY-One FIX (2026-12-08, task 00007): the print/load loops below
         // start at index 1, assuming bundlePaths[0] == the primary proxy. In
         // the no-args case the primary was NEVER pushed (proxyFile is a
@@ -586,9 +644,10 @@ int main(int argc, char** argv) {
             bundlePaths.push_back(proxyFile.getFullPathName().toStdString());
     }
     // Full-test setup: when the caller passes no explicit bundles, also load
-    // HeddleLink.vst3 (same remembered Vst3Dir) — mirrors the Ableton
-    // session where proxy and bridge live in one DAW process. Explicit args
-    // always take precedence (power users can load exactly what they want).
+    // the bridge bundle (HeddleRack.vst3 >=0.1.17 or legacy HeddleLink.vst3 —
+    // same remembered Vst3Dir) — mirrors the Ableton session where control
+    // and bridge live in one DAW process. Explicit args always take
+    // precedence (power users can load exactly what they want).
     if (bundlePaths.size() <= 1) {
         const juce::File bridge = rememberedBridgePath();
         if (bridge.isDirectory()) {
@@ -601,9 +660,10 @@ int main(int argc, char** argv) {
     if (vst3Path.empty()) {
         std::fprintf(stderr,
             "usage: %s [listenPort=9100] [extra-VST3-bundle ...]\n"
-            "(no HeddleRack.vst3 found - legacy name HeddleProxy.vst3 also"
-            " tried; searched: HKCU remembered Vst3Dir, "
-            " %%USERPROFILE%%\\Heddle\\remember.log, Common Files\\VST3)\n",
+            "(no HeddleControl.vst3 found - legacy HeddleRack.vst3 (<0.1.17)"
+            " / HeddleProxy.vst3 also tried; searched: HKCU remembered"
+            " Vst3Dir, %%USERPROFILE%%\\Heddle\\remember.log, Common"
+            " Files\\VST3)\n",
             argv[0]);
         return 2;
     }
@@ -656,13 +716,13 @@ int main(int argc, char** argv) {
     // is allInstances[0]; extras follow.
     std::vector<std::unique_ptr<juce::AudioProcessor>> allInstances;
     {
-        auto p = loadBundle(mgr, file, "HeddleRack");
+        auto p = loadBundle(mgr, file, "HeddleControl");
         if (p == nullptr) return 3;
         allInstances.push_back(std::move(p));
     }
     juce::AudioProcessor* instance = allInstances[0].get();
 
-    // Extra bundles (e.g. HeddleLink.vst3) in the SAME process: mirrors the
+    // Extra bundles (e.g. HeddleRack.vst3) in the SAME process: mirrors the
     // Ableton setup where both live in one DAW process, so cross-instance
     // teardown effects are covered too. A failed extra is non-fatal — the
     // crash-repro target is the proxy.

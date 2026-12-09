@@ -7,7 +7,7 @@ C:\Program Files\Heddle\loader\, and moves with your chosen install path.)
 WHY THIS EXISTS
   The drag-and-drop crash in Ableton left no minidump: Ableton appears to
   kill the process without a catchable in-DLL exception, so the in-DLL dump
-  handler never fires. This loader hosts the REAL HeddleRack.vst3 in its
+  handler never fires. This loader hosts the REAL HeddleControl.vst3 in its
   own process. Any real fatal exception writes a minidump from OUTSIDE the
   plugin:
     - crash-host-<pid>-<t>.dmp   (the loader's own SEH handler)
@@ -16,7 +16,7 @@ WHY THIS EXISTS
   Both land next to debug.log.
 
 WHAT IT DOES
-  1. Loads the real HeddleRack.vst3 AND HeddleLink.vst3 in the same
+  1. Loads the real HeddleControl.vst3 AND HeddleRack.vst3 in the same
      process (the full Ableton setup). Each is found in this order
      (first hit wins):
        a. HKCU\Software\Heddle\Remembered\Vst3Dir - the path your Heddle
@@ -42,8 +42,8 @@ HOW TO TEST
       or: heddle_loader.exe [port=9100] [extra-VST3-bundle ...] -
       with no paths, discovery runs automatically)
   2. Wait for the editor window. The RECEIVED list should start filling.
-     The loader stdout must show BOTH "using VST3: ...HeddleRack.vst3"
-     and "extra VST3: ...HeddleLink.vst3" (0.1.15 fixed an off-by-one
+     The loader stdout must show BOTH "using VST3: ...HeddleControl.vst3"
+     and "extra VST3: ...HeddleRack.vst3" (0.1.15 fixed an off-by-one
      that silently skipped the bridge on no-args runs).
   3. Drag rows from RECEIVED onto the route table, exactly as in Ableton.
      Repeat many times. IMPORTANT: do a second trial after the first - the
@@ -74,11 +74,11 @@ NOTES
     binaries (one commit), so dump symbolication is exact.
 
 RENAME MAP (0.1.16)
-  HeddleProxy  -> HeddleRack   (the chain-hosting main plugin)
-  HeddleBridge -> HeddleLink   (the DAW-facing shared-memory bridge)
+  HeddleProxy  -> HeddleControl   (the chain-hosting main plugin)
+  HeddleBridge -> HeddleRack   (the DAW-facing shared-memory bridge)
   The loader discovers BOTH name pairs (current first, legacy fallback), so
   older bundles keep working. KEPT on legacy names on purpose: the field-log
   directories ~\HeddleProxy\ and ~\HeddleBridge\ (debug.log lives there),
   the ring names heddle.bridge.in/out, and the heddle-proxy.exe tool.
-  Field-log banners now read "plugin=HeddleRack"/"plugin=HeddleLink"
+  Field-log banners now read "plugin=HeddleControl"/"plugin=HeddleRack"
   (older logs say plugin=HeddleProxy/plugin=HeddleBridge).
