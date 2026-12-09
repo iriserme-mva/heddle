@@ -209,7 +209,46 @@ bool stdinIsConsole() {
 // 0.1.17 build token (product version 0.1.17 -- the rename round: HeddleRack
 // -> HeddleControl, HeddleLink -> HeddleRack; letters tracked fix rounds
 // before the version bump -- same convention as the plugin's kBuildRevision).
-static const char kBuildTag[] = "0.1.17";
+static const char kBuildTag[] = "0.1.18";
+
+// 0.1.17: host registry table -- HKCU\Software\Heddle\Hosts, value name =
+// this host's --ring prefix, data = "<boundPort>,<pid>". The bridge launcher
+// spawns hosts with --osc-port 0 (ephemeral) and polls this table for its
+// prefix to learn the real port: multiple racks then each get a guaranteed-
+// unique host port (no SO_REUSEADDR scan races). Clean exit deletes the
+// value; a crashed host leaves a stale entry (harmless -- prefixes are
+// random per launch and never reused).
+static void writeHostRegistry(const std::string& valueName, int port) {
+#if JUCE_WINDOWS
+    HKEY k = nullptr;
+    if (::RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Heddle\\Hosts", 0,
+                          nullptr, 0, KEY_SET_VALUE, nullptr, &k, nullptr) != ERROR_SUCCESS)
+        return;
+    const std::wstring data = std::to_wstring(port) + L"," +
+                              std::to_wstring(::GetCurrentProcessId());
+    const std::wstring wname(valueName.begin(), valueName.end());
+    ::RegSetValueExW(k, wname.c_str(), 0, REG_SZ,
+                     reinterpret_cast<const BYTE*>(data.c_str()),
+                     static_cast<DWORD>((data.size() + 1) * sizeof(wchar_t)));
+    ::RegCloseKey(k);
+#else
+    (void)valueName; (void)port;
+#endif
+}
+
+static void removeHostRegistry(const std::string& valueName) {
+#if JUCE_WINDOWS
+    HKEY k = nullptr;
+    if (::RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Heddle\\Hosts", 0,
+                        KEY_SET_VALUE, &k) != ERROR_SUCCESS)
+        return;
+    const std::wstring wname(valueName.begin(), valueName.end());
+    ::RegDeleteValueW(k, wname.c_str());
+    ::RegCloseKey(k);
+#else
+    (void)valueName;
+#endif
+}
 
 std::string fmtF(float v) {
     char buf[32];
@@ -697,6 +736,7 @@ private:
         std::string deviceName;
         std::string ringPrefix = "heddle.bridge";  // --ring: PREFIX.in / PREFIX.out
         int oscPort = 0;            // 0 = not given on the CLI
+        bool oscPortExplicit = false; // 0.1.17: --osc-port 0 = ephemeral (registry handshake)
         bool printVersion = false;
         double durationSec = 0.0;
         bool gui = false;           // --gui: open the param-control window
@@ -734,6 +774,7 @@ private:
                 const char* v = need("--osc-port");
                 if (v == nullptr) return false;
                 args_.oscPort = std::atoi(v);
+                args_.oscPortExplicit = true;   // 0.1.17: 0 = ephemeral
             } else if (a == "--duration") {
                 const char* v = need("--duration");
                 if (v == nullptr) return false;
@@ -794,7 +835,9 @@ private:
             "       [--ring PREFIX] [--osc-port N] [--duration SECONDS] [--gui]\n"
             "       [--no-inblock] [--substep N] [--version]\n"
             "  Live VST3 chain host (JUCE). OSC control over UDP; the config's\n"
-            "  osc.port/bind_host are the defaults, --osc-port overrides the port.\n"
+            "  osc.port/bind_host are the defaults, --osc-port overrides the port\n"
+            "  (0 = ephemeral, published under HKCU\\Software\\Heddle\\Hosts for the\n"
+            "  bridge launcher's handshake).\n"
             "  --audio ring serves the HeddleRack VST3 over the shared-memory rings\n"
             "  PREFIX.in / PREFIX.out (default heddle.bridge.in / heddle.bridge.out).\n"
             "  --gui opens a window with per-slot param sliders (default off,\n"
@@ -834,12 +877,17 @@ private:
     // OSC config is the source of truth for port/bind; --osc-port overrides
     // the port. A port of 0 after that falls back to 9001.
     bool setupOsc() {
-        const int port =
-            (args_.oscPort > 0) ? args_.oscPort
-                                : ((cfg_.osc.port > 0) ? cfg_.osc.port : 9001);
+        // 0.1.17: an explicit --osc-port 0 means EPHEMERAL (the OS picks).
+        // The bridge launcher uses it + the registry host table (below) so
+        // every rack's host gets a guaranteed-unique port.
+        const int port = args_.oscPortExplicit
+                             ? args_.oscPort
+                             : ((args_.oscPort > 0) ? args_.oscPort
+                                                    : ((cfg_.osc.port > 0) ? cfg_.osc.port : 9001));
         bindHost_ = cfg_.osc.bindHost.empty() ? std::string("127.0.0.1") : cfg_.osc.bindHost;
         if (!osc_.bind(bindHost_, port, &oscErr_))
             return false;
+        writeHostRegistry(args_.ringPrefix, osc_.localPort());   // 0.1.17 handshake
         return true;
     }
 
@@ -2206,6 +2254,7 @@ void HeddleHost::stopAll() {
     // attached bridges until they detach too.)
     ringIn_.close();
     ringOut_.close();
+    removeHostRegistry(args_.ringPrefix);   // 0.1.17: leave no stale entry
     osc_.close();
     running_ = false;
     logInfo("stopped");

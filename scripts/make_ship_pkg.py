@@ -42,10 +42,10 @@ ARTIFACTS = {
     os.path.join("loader", "heddle_loader.exe"):
         os.path.join(BUILD, "host", "RelWithDebInfo", "heddle_loader.exe"),
     os.path.join("plugins", "HeddleControl.vst3"):
-        os.path.join(BUILD, "host", "proxy_plugin", "heddle_proxy_plugin_artefacts",
+        os.path.join(BUILD, "host", "heddle_control", "heddle_control_plugin_artefacts",
                     "RelWithDebInfo", "VST3", "HeddleControl.vst3"),
     os.path.join("plugins", "HeddleRack.vst3"):
-        os.path.join(BUILD, "host", "heddle_bridge", "heddle_bridge_plugin_artefacts",
+        os.path.join(BUILD, "host", "heddle_rack", "heddle_rack_plugin_artefacts",
                     "RelWithDebInfo", "VST3", "HeddleRack.vst3"),
     os.path.join("plugins", "HeddleSmokePlugin.vst3"):
         os.path.join(BUILD, "host", "test_plugin", "heddle_smoke_plugin_artefacts",

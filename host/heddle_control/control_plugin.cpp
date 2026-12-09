@@ -64,7 +64,7 @@ inline juce::String jstr(const std::string& x) { return juce::String::fromUTF8(x
 // banner version, the PE version resource and the MSI product version all
 // carry the same number (0.1.14/.b/.c used to share one product version,
 // so the banner was the only way to tell builds apart - kept as history).
-static const char* kBuildRevision = "0.1.17";
+static const char* kBuildRevision = "0.1.18";
 
 // ---------------------------------------------------------------------------
 // Field-forensics log (0.1.12): the 0.1.11 drag guard was falsified in the

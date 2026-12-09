@@ -113,24 +113,13 @@ static void sendVstDownOsc(const char* who, const std::string& chainPrefix,
     m.strs.push_back(who);
     m.strs.push_back(chainPrefix);
     m.ints.push_back(autoClose ? 1 : 0);
+    if (oscPort <= 0) return;   // 0.1.17: host port unpublished -> no byes
     heddle::OscUdp u;
     std::string err;
     if (!u.bind("127.0.0.1", 0, &err)) return;          // ephemeral source port
     if (u.openOut("127.0.0.1", oscPort, &err))
         u.sendRaw(heddle::oscEncode(m));
     u.close();
-}
-
-// First free UDP port at/above `preferred` (test-bind; note OscUdp sets
-// SO_REUSEADDR, whose Windows semantics are permissive -- this is a
-// best-effort scan, the chain-prefix guard is what makes collisions safe).
-static int pickFreeOscPort(int preferred) {
-    for (int p = preferred; p < preferred + 100; ++p) {
-        heddle::OscUdp t;
-        std::string e;
-        if (t.bind("127.0.0.1", p, &e)) { t.close(); return p; }
-    }
-    return preferred;
 }
 
 // (0.1.16f had a registry handoff here -- HKCU\Software\Heddle\HostLink --
@@ -170,6 +159,197 @@ static const char* kHostExeName = "heddle-host";
 // the extension-less name would never fire and stop-host would report
 // "No running heddle-host found." while a zombie kept holding the rings).
 // POSIX: pgrep -x (exact name; best effort).
+// 0.1.17: read one entry of the registry host table (the host publishes
+// "<port>,<pid>" under its ring prefix at startup, removes it on clean
+// exit). Returns false when there is no entry.
+static bool registryHostEntry(const std::string& prefix, int& port, long& pid) {
+#if JUCE_WINDOWS
+    HKEY k = nullptr;
+    if (::RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Heddle\\Hosts", 0,
+                        KEY_READ, &k) != ERROR_SUCCESS)
+        return false;
+    const std::wstring vname(prefix.begin(), prefix.end());
+    wchar_t buf[64] = {};
+    DWORD cb = sizeof(buf) - 2, type = 0;
+    const bool have = ::RegQueryValueExW(k, vname.c_str(), nullptr, &type,
+                                         reinterpret_cast<BYTE*>(buf), &cb) == ERROR_SUCCESS;
+    ::RegCloseKey(k);
+    if (!have) return false;
+    const std::wstring data(buf);
+    const size_t comma = data.find(L',');
+    port = 0; pid = 0;
+    for (size_t i = 0; comma != std::wstring::npos && i < comma; ++i)
+        if (data[i] >= L'0' && data[i] <= L'9')
+            port = port * 10 + (int)(data[i] - L'0');
+    if (comma != std::wstring::npos) {
+        for (size_t i = comma + 1; i < data.size(); ++i)
+            if (data[i] >= L'0' && data[i] <= L'9')
+                pid = pid * 10 + (long)(data[i] - L'0');
+    }
+    return true;
+#else
+    (void)prefix; (void)port; (void)pid;
+    return false;   // POSIX: no registry table
+#endif
+}
+
+// 0.1.17: drop a stale table entry (a crashed host never removed it).
+static void removeRegistryEntry(const std::string& prefix) {
+#if JUCE_WINDOWS
+    HKEY k = nullptr;
+    if (::RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Heddle\\Hosts", 0,
+                        KEY_WRITE, &k) == ERROR_SUCCESS) {
+        const std::wstring vname(prefix.begin(), prefix.end());
+        ::RegDeleteValueW(k, vname.c_str());
+        ::RegCloseKey(k);
+    }
+#else
+    (void)prefix;
+#endif
+}
+
+// 0.1.17: is the host for this ring prefix still alive? Missing entry =
+// dead; present entry is validated by pid (a crashed host leaves a stale
+// entry -- the pid check catches it).
+static bool hostPrefixAlive(const std::string& prefix) {
+#if JUCE_WINDOWS
+    int port = 0; long pid = 0;
+    if (!registryHostEntry(prefix, port, pid)) return false;
+    if (pid <= 0) return true;   // no pid recorded: trust the entry
+    const HANDLE h = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE,
+                                   (DWORD)pid);
+    if (h == nullptr) return false;
+    ::CloseHandle(h);
+    return true;
+#else
+    (void)prefix;
+    return false;
+#endif
+}
+
+// ---- 0.1.17: chain-host launcher (shared by the editor's "Start host"
+// button and the processor's AUTO-START path) --------------------------------
+// Fresh per-launch ring prefix + per-instance config file + hidden spawn with
+// --osc-port 0; the host publishes its REAL bound port in the registry host
+// table (HKCU\Software\Heddle\Hosts, value = prefix, data = "<port>,<pid>")
+// and we handshake for it. Multiple racks therefore each get their OWN host
+// with a guaranteed-unique port (no SO_REUSEADDR scan races).
+struct LaunchResult {
+    bool ok = false;          // the host process was launched
+    std::string prefix;       // fresh ring prefix for this launch
+    int port = 0;             // host's real port (0 = unpublished in time)
+    std::string cfgPath;      // per-instance config file written
+    std::string err;          // reason when !ok
+};
+
+static LaunchResult launchChainHost(const std::string& configText,
+                                    const std::string& hostExePath,
+                                    const juce::String& lastConfigPath,
+                                    bool waitForPort = true) {
+    LaunchResult r;
+    if (configText.empty()) { r.err = "empty config text"; return r; }
+    if (hostExePath.empty() || !juce::File(hostExePath).existsAsFile()) {
+        r.err = "heddle-host exe not found"; return r;
+    }
+    r.prefix = "heddle." + juce::String::formatted(
+        "%08x", juce::Random::getSystemRandom().nextInt(0x7fffffff)).toStdString();
+
+    juce::File dir;
+    if (lastConfigPath.isNotEmpty()
+        && juce::File(lastConfigPath).getParentDirectory().exists())
+        dir = juce::File(lastConfigPath).getParentDirectory();
+    else {
+        dir = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+                  .getChildFile(kDefaultConfigDir);
+        if (!dir.exists()) dir.createDirectory();
+    }
+    const juce::File cfgFile = dir.getChildFile(juce::String("chain-")
+                                                + r.prefix.c_str() + ".json");
+    if (!cfgFile.replaceWithText(
+            juce::String(configText.data(), configText.size()))) {
+        r.err = "could not write " + cfgFile.getFullPathName().toStdString();
+        return r;
+    }
+    r.cfgPath = cfgFile.getFullPathName().toStdString();
+
+    const juce::String full = "\""
+        + juce::File(hostExePath).getFullPathName() + "\" \""
+        + cfgFile.getFullPathName() + "\" --audio ring --ring "
+        + juce::String(r.prefix.c_str()) + " --osc-port 0";
+    bool launched = false;
+#if JUCE_WINDOWS
+    {
+        // CreateProcessW's lpCommandLine is a MUTABLE wide buffer; copy out
+        // of the JUCE String (its wide form is valid while `full` lives) and
+        // null-terminate explicitly.
+        std::wstring wcmd(full.toWideCharPointer());
+        wcmd.push_back(L'\0');
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        const BOOL ok = ::CreateProcessW(nullptr, &wcmd[0], nullptr, nullptr,
+                                         FALSE, CREATE_NO_WINDOW, nullptr, nullptr,
+                                         &si, &pi);
+        launched = (ok != FALSE);
+        if (launched) {
+            ::CloseHandle(pi.hThread);
+            ::CloseHandle(pi.hProcess);
+        } else {
+            r.err = "CreateProcessW failed (Win32 error "
+                    + std::to_string((int)::GetLastError()) + ")";
+        }
+    }
+#else
+    {
+        // POSIX detached spawn (best effort -- primary target is Windows).
+        const std::string cmdS = full.toStdString();
+        const pid_t pid = ::fork();
+        if (pid == 0) {
+            ::execlp("/bin/sh", "sh", "-c", cmdS.c_str(), (char*)nullptr);
+            _exit(127);
+        }
+        launched = (pid > 0);
+        if (!launched) r.err = "fork failed";
+    }
+#endif
+    if (!launched) return r;
+    r.ok = true;
+
+#if JUCE_WINDOWS
+    // Registry handshake: the host writes "<port>,<pid>" under our prefix.
+    // waitForPort=false (AUTO-START path) returns immediately -- the caller
+    // polls non-blocking from its timer instead of freezing the shared JUCE
+    // message thread.
+    const std::wstring vname(r.prefix.begin(), r.prefix.end());
+    for (int i = 0; waitForPort && i < 60 && r.port <= 0; ++i) {   // ~15 s max
+        ::Sleep(250);
+        HKEY k = nullptr;
+        if (::RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Heddle\\Hosts", 0,
+                            KEY_READ, &k) == ERROR_SUCCESS) {
+            wchar_t buf[64] = {};
+            DWORD cb = sizeof(buf) - 2, type = 0;
+            if (::RegQueryValueExW(k, vname.c_str(), nullptr, &type,
+                                   reinterpret_cast<BYTE*>(buf), &cb) == ERROR_SUCCESS) {
+                const std::wstring data(buf);
+                const size_t comma = data.find(L',');
+                if (comma != std::wstring::npos) {
+                    int port = 0;
+                    for (size_t j = 0; j < comma; ++j)
+                        if (data[j] >= L'0' && data[j] <= L'9')
+                            port = port * 10 + (int)(data[j] - L'0');
+                    r.port = port;
+                }
+            }
+            ::RegCloseKey(k);
+        }
+    }
+    if (waitForPort && r.port <= 0)
+        r.err = "host launched but did not publish its port in time "
+                "(rings work; lifecycle off until relaunch)";
+#endif
+    return r;
+}
+
 static bool heddleHostRunning() {
 #if JUCE_WINDOWS
     const HANDLE snap = ::CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -263,8 +443,23 @@ public:
     void setCurrentProgram(int) override {}
     const juce::String getProgramName(int) override { return {}; }
     void changeProgramName(int, const juce::String&) override {}
-    void getStateInformation(juce::MemoryBlock&) override {}
-    void setStateInformation(const void*, int) override {}
+    // 0.1.17: per-instance IPC identity ("<ringPrefix>\n<port>\n"), saved
+    // with the project: on reopen this instance re-attaches to the host that
+    // SURVIVED the restart instead of spawning a second one.
+    void getStateInformation(juce::MemoryBlock& dest) override {
+        const std::string s = statePrefix_ + "\n" + std::to_string(statePort_) + "\n";
+        dest = juce::MemoryBlock(s.data(), s.size());
+    }
+    void setStateInformation(const void* data, int sizeInBytes) override {
+        if (data == nullptr || sizeInBytes <= 0) return;
+        const juce::String s = juce::String::fromUTF8(
+            static_cast<const char*>(data), static_cast<size_t>(sizeInBytes));
+        const juce::StringArray lines = juce::StringArray::fromLines(s);
+        if (lines.size() >= 2) {
+            statePrefix_ = lines[0].toStdString();
+            statePort_ = lines[1].getIntValue();
+        }
+    }
 
     // State / status ------------------------------------------------------
     // Read by the editor's own timer (message thread). Written here by
@@ -304,6 +499,16 @@ public:
         ringOutName_ = prefix + ".out";
     }
     const std::string& chainPrefix() const { return ringPrefix_; }
+    // 0.1.17 identity + lifecycle ownership (editor Start host / checkbox).
+    void setIdentity(const std::string& prefix, int port) {
+        statePrefix_ = prefix; statePort_ = port;
+    }
+    bool hostLaunched() const { return hostLaunched_; }
+    void setHostLaunched() { hostLaunched_ = true; }
+    void setAutoCloseFlag(bool v) { autoCloseHost_ = v; }
+    // 0.1.17 identity resolution (defined out-of-line below: needs BridgeSettings)
+    void resolveIdentity();
+    void launchNewHost();
 
     // 0.1.16f: "I'm going away" bye to this chain's host (public: the editor
     // sends its own bye from its destructor).
@@ -402,6 +607,34 @@ public:
             std::string err;
             ringOut_ = heddle::AudioRing::open(ringOutName_.c_str(), &err, 100);
         }
+        // 0.1.17 IDENTITY + AUTO-START (details in resolveIdentity below):
+        // the first prepared tick resolves this instance's host (re-attach
+        // to a survivor, fresh launch when AUTO-START is on); the grace watch
+        // falls back to a fresh launch if a re-attached host dies.
+        if (hsActive_) {
+            // Non-blocking handshake completion (AUTO-START launches).
+            int port = 0; long pid = 0;
+            if (registryHostEntry(hsPrefix_, port, pid) && port > 0) {
+                hsActive_ = false;
+                statePort_ = port;
+                setChain(hsPrefix_, port, autoCloseHost_);
+                bridgeLog("auto-start handshake: port=" + std::to_string(port));
+            } else if (juce::Time::getMillisecondCounter() > hsDeadlineMs_) {
+                hsActive_ = false;
+                bridgeLog("auto-start: port unpublished after 15 s "
+                          "(rings work; lifecycle off until relaunch)");
+            }
+        }
+        if (prepared_ && !identityDone_) {
+            resolveIdentity();
+        } else if (reattaching_) {
+            if (ringIn_.valid() && ringOut_.valid()) {
+                reattaching_ = false;
+            } else if (prepared_ && ++reattachTicks_ >= 10 && autoStartWanted_) {
+                reattaching_ = false;
+                resolveIdentity();   // host died: re-resolve (launches if on)
+            }
+        }
         status_ = (ringIn_.valid() && ringOut_.valid())
                       ? "connected"
                       : "waiting for heddle-host";
@@ -435,6 +668,19 @@ private:
     bool autoCloseHost_ = false;
     bool prepared_ = false;          // bye-gate: DAW scans / loader type
                                      // probes never prepare -> stay silent
+    // 0.1.17 per-instance IPC identity (VST3 state, saved with the project):
+    std::string statePrefix_;
+    int  statePort_ = 0;
+    bool identityDone_ = false;      // first prepared tick resolved identity
+    bool autoStartWanted_ = false;   // snapshot of the persisted AUTO-START flag
+    bool reattaching_ = false;       // re-attached to a surviving host
+    int  reattachTicks_ = 0;         // grace counter before relaunch fallback
+    bool hostLaunched_ = false;      // this instance owns a launched/surviving host
+    // 0.1.17 non-blocking handshake (AUTO-START launches): the host publishes
+    // "<port>,<pid>" under the prefix; each timer tick looks once (~15 s cap).
+    bool  hsActive_ = false;
+    std::string hsPrefix_;
+    juce::int64 hsDeadlineMs_ = 0;
 
     // Audio-thread scratch (sized in prepareToPlay).
     std::vector<float> inInter_;
@@ -542,6 +788,8 @@ struct BridgeSettings {
     // of the host started by the last "Start host" (per-chain isolation:
     // rings + OSC port are unique per launch so chains never cross).
     bool autoCloseHost = false;
+    bool autoStartHost = false;     // 0.1.17: launch this instance's OWN host
+                                    // on DAW activation (AUTO-START checkbox)
     juce::String lastRingPrefix;
 
     // 0.1.12 "VST list disappears" fix: set true only when the user actually
@@ -582,6 +830,7 @@ struct BridgeSettings {
             else if (k == "oscPort")    { int x = v.getIntValue(); if (x > 0) oscPort = x; }
             else if (k == "chainJson")  chainJson = v;
             else if (k == "autoCloseHost")   autoCloseHost = (v == "1" || v.equalsIgnoreCase("true"));
+            else if (k == "autoStartHost")    autoStartHost = (v == "1" || v.equalsIgnoreCase("true"));
             else if (k == "lastRingPrefix")  lastRingPrefix = v;
         }
         // Field-forensics (0.1.12): record that an instance loaded the file and
@@ -603,6 +852,7 @@ struct BridgeSettings {
         out << "oscPort="    << oscPort << juce::newLine;
         out << "chainJson="  << chainJson << juce::newLine;
         out << "autoCloseHost=" << (autoCloseHost ? "1" : "0") << juce::newLine;
+        out << "autoStartHost=" << (autoStartHost ? "1" : "0") << juce::newLine;
         if (lastRingPrefix.isNotEmpty())
             out << "lastRingPrefix=" << lastRingPrefix << juce::newLine;
         const juce::File f = file();
@@ -616,6 +866,75 @@ struct BridgeSettings {
     bool dirty() const { return dirty_; }
     void setDirty(bool d) { dirty_ = d; }
 };
+
+// 0.1.17: identity resolution + AUTO-START launch (out-of-line: the settings
+// struct is declared below the processor class).
+inline void BridgeProcessor::resolveIdentity() {
+    identityDone_ = true;
+    BridgeSettings s;
+    s.load();
+    autoStartWanted_ = s.autoStartHost;
+    int livePort = 0;
+    long livePid = 0;
+    bool alive = false;
+    if (!statePrefix_.empty()
+        && registryHostEntry(statePrefix_, livePort, livePid)) {
+        alive = (livePid <= 0) || hostPrefixAlive(statePrefix_);
+        if (!alive && livePid > 0)
+            removeRegistryEntry(statePrefix_);   // crashed host: stale entry
+    }
+    if (alive) {
+        // The host SURVIVED the restart (registry table + live pid): take it
+        // over -- same rings, its CURRENT port -- not a duplicate.
+        statePort_ = livePort;
+        setChain(statePrefix_, livePort, s.autoCloseHost);
+        hostLaunched_ = true;
+        reattaching_ = true;
+        reattachTicks_ = 0;
+        bridgeLog("reattached to surviving host prefix="
+                  + juce::String(statePrefix_.c_str())
+                  + " oscPort=" + std::to_string(livePort));
+        return;
+    }
+    if (autoStartWanted_)
+        launchNewHost();
+}
+
+inline void BridgeProcessor::launchNewHost() {
+    BridgeSettings s;
+    s.load();
+    if (s.chainJson.isEmpty()) {
+        bridgeLog("auto-start skipped: no saved chain (chainJson empty)");
+        return;
+    }
+    juce::MemoryOutputStream mb;
+    std::string cfgText;
+    if (juce::Base64::convertFromBase64(mb, s.chainJson))
+        cfgText.assign(static_cast<const char*>(mb.getData()), mb.getDataSize());
+    juce::String exe = s.hostExe;
+    if (exe.isEmpty() || !juce::File(exe).existsAsFile())
+        exe = locateHostExe().getFullPathName();
+    if (exe.isEmpty()) {
+        bridgeLog("auto-start skipped: heddle-host exe not found");
+        return;
+    }
+    const LaunchResult lr = launchChainHost(cfgText, exe.toStdString(),
+                                            s.lastConfig,
+                                            /*waitForPort=*/false);
+    if (!lr.ok) {
+        bridgeLog("auto-start FAILED: " + juce::String(lr.err.c_str()));
+        return;
+    }
+    hostLaunched_ = true;
+    statePrefix_ = lr.prefix;
+    statePort_ = 0;                     // filled by the handshake below
+    setChain(lr.prefix, 0, s.autoCloseHost);
+    hsActive_ = true;
+    hsPrefix_ = lr.prefix;
+    hsDeadlineMs_ = juce::Time::getMillisecondCounter() + 15000;
+    bridgeLog("auto-start host prefix=" + juce::String(lr.prefix.c_str())
+              + " (handshake pending)");
+}
 
 // Build the heddle ChainConfig from the launcher model and serialise it.
 // Returns the JSON text, or an empty string + *err on validation failure
@@ -778,11 +1097,10 @@ public:
           list_() {
         settings_.load();
 
-        // 0.1.16f: adopt the persisted chain identity + auto-close flag.
-        proc_.setChain(settings_.lastRingPrefix.isEmpty()
-                           ? std::string("heddle.bridge")
-                           : settings_.lastRingPrefix.toStdString(),
-                       settings_.oscPort, settings_.autoCloseHost);
+        // 0.1.17: identity belongs to the PROCESSOR now (per-instance VST3
+        // state + registry handshake, resolved on the first prepared tick).
+        // The editor no longer pushes the shared settings prefix here --
+        // that would cross-talk between multiple racks in one project.
 
         title_.setText("HeddleRack", juce::dontSendNotification);
         title_.setFont(juce::FontOptions(18.0f, juce::Font::bold));
@@ -857,6 +1175,7 @@ public:
         startBtn_   = makeButton("Start host");
         stopBtn_    = makeButton("Stop host");
         autoCloseBtn_ = makeButton(autoCloseLabel());
+        autoStartBtn_ = makeButton(autoStartLabel());
         addBtn_->onClick     = [this] { onAdd(); };
         removeBtn_->onClick  = [this] { onRemove(); };
         upBtn_->onClick      = [this] { onMove(-1); };
@@ -870,20 +1189,32 @@ public:
             // auto=1 and the host closes without asking its user.
             settings_.autoCloseHost = !settings_.autoCloseHost;
             settings_.setDirty(true);
-            proc_.setChain(proc_.chainPrefix(), settings_.oscPort,
-                           settings_.autoCloseHost);
+            proc_.setAutoCloseFlag(settings_.autoCloseHost);
             autoCloseBtn_->setButtonText(autoCloseLabel());
             updateAutoCloseColour();
         };
+        autoStartBtn_->onClick = [this] {
+            // 0.1.17: "AUTO-START HOST" -- each prepared instance launches
+            // its OWN host on DAW activation; the identity lives in the
+            // plugin state, so a restart re-attaches instead of duplicating.
+            // Enabling with no host owned yet starts one right away.
+            settings_.autoStartHost = !settings_.autoStartHost;
+            settings_.setDirty(true);
+            autoStartBtn_->setButtonText(autoStartLabel());
+            updateAutoStartColour();
+            if (settings_.autoStartHost && !proc_.hostLaunched())
+                onStart();
+        };
         for (juce::TextButton* b : { addBtn_, removeBtn_, upBtn_, downBtn_,
                                      renameBtn_, saveBtn_, startBtn_, stopBtn_,
-                                     autoCloseBtn_ })
+                                     autoCloseBtn_, autoStartBtn_ })
             addAndMakeVisible(b);
         startBtn_->setColour(juce::TextButton::buttonColourId,
                              juce::Colour(0xff1f6b3a));
         stopBtn_->setColour(juce::TextButton::buttonColourId,
                             juce::Colour(0xff7a2222));
         updateAutoCloseColour();
+        updateAutoStartColour();
 
         setResizable(false, false);
         setSize(620, 510);   // 0.1.16f: +40 for the AUTO-CLOSE HOST row
@@ -957,6 +1288,7 @@ public:
         y += 24 + 12;
 
         autoCloseBtn_->setBounds(margin, y, 240, bh);
+        autoStartBtn_->setBounds(margin + 250, y, 240, bh);
         y += bh + 12;
 
         saveBtn_->setBounds(margin, y, 180, bh);
@@ -1315,42 +1647,11 @@ private:
             showWarn("Add at least one plugin first (drag .vst3 files onto this window).");
             return;
         }
-        // 0) 0.1.16f per-chain identity: a FRESH ring prefix per launch (each
-        //    chain gets its OWN host whose rings never cross another chain's)
-        //    and a free OSC port (the configured one if available, else the
-        //    next free one -- recorded in the chain JSON + passed on the CLI).
-        const std::string prefix = "heddle."
-            + juce::String::formatted("%08x",
-                  juce::Random::getSystemRandom().nextInt(0x7fffffff)).toStdString();
-        const int port = pickFreeOscPort(settings_.oscPort);
-        if (port != settings_.oscPort) {
-            settings_.oscPort = port;
-            oscValue_.setText(juce::String(port), juce::dontSendNotification);
-        }
-        // 1) Persist the current chain: last config path, else
-        //    ~/Documents/Heddle/chain.json.
-        juce::File cfgFile;
-        if (settings_.lastConfig.isNotEmpty()
-            && juce::File(settings_.lastConfig).getParentDirectory().exists()) {
-            cfgFile = juce::File(settings_.lastConfig);
-        } else {
-            const juce::File docs =
-                juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
-                    .getChildFile(kDefaultConfigDir);
-            if (!docs.exists()) docs.createDirectory();
-            cfgFile = docs.getChildFile("chain.json");
-        }
         juce::String err;
         const juce::String text = generateConfig(&err);
         if (text.isEmpty()) { showWarn("Could not build config:\n" + err); return; }
-        if (!cfgFile.replaceWithText(text)) {
-            showWarn("Could not write config:\n" + cfgFile.getFullPathName());
-            return;
-        }
-        settings_.lastConfig = cfgFile.getFullPathName();
-        settings_.store();
 
-        // 2) Resolve the host exe.
+        // Resolve the host exe (Browse override wins; else auto-locate).
         if (hostExe_.isEmpty() || !juce::File(hostExe_).existsAsFile()) {
             settings_.hostExe.clear();
             refreshHostExe();
@@ -1362,59 +1663,34 @@ private:
             return;
         }
 
-        // 3) Spawn: heddle-host <config> --audio ring --ring P --osc-port N
-        //    (hidden, no console). 0.1.16f: the ring prefix + port make this
-        //    chain's host fully independent of any other chain's host.
-        const juce::String full = "\""
-            + juce::File(hostExe_).getFullPathName() + "\" \""
-            + cfgFile.getFullPathName() + "\" --audio ring --ring "
-            + juce::String(prefix.c_str()) + " --osc-port "
-            + juce::String(port);
-        bool launched = false;
-#if JUCE_WINDOWS
-        {
-            // CreateProcessW's lpCommandLine is a MUTABLE wide buffer; copy
-            // out of the JUCE String (its wide form is valid while `full`
-            // lives) and null-terminate it explicitly.
-            std::wstring wcmd(full.toWideCharPointer());
-            wcmd.push_back(L'\0');
-            STARTUPINFOW si{};
-            si.cb = sizeof(si);
-            PROCESS_INFORMATION pi{};
-            const BOOL ok = ::CreateProcessW(nullptr, &wcmd[0], nullptr, nullptr,
-                                             FALSE, CREATE_NO_WINDOW, nullptr, nullptr,
-                                             &si, &pi);
-            launched = (ok != FALSE);
-            if (launched) {
-                ::CloseHandle(pi.hThread);
-                ::CloseHandle(pi.hProcess);
-            } else {
-                showWarn("Failed to start heddle-host (Win32 error "
-                         + juce::String((int)::GetLastError()) + ").");
-            }
+        // 0.1.17: the shared launcher -- fresh ring prefix per launch, a
+        // per-instance config file, hidden spawn with --osc-port 0, and the
+        // registry handshake for the host's REAL port. Multiple racks each
+        // get their OWN host with a guaranteed-unique port; the identity
+        // goes into the plugin state so a restart re-attaches instead of
+        // duplicating.
+        const LaunchResult lr = launchChainHost(text.toStdString(),
+                                                hostExe_.toStdString(),
+                                                settings_.lastConfig);
+        if (!lr.ok) {
+            showWarn("Failed to start heddle-host:\n"
+                     + juce::String(lr.err.c_str()));
+            return;
         }
-#else
-        {
-            // POSIX detached spawn (best effort -- primary target is Windows).
-            const std::string cmdS = full.toStdString();
-            const pid_t pid = ::fork();
-            if (pid == 0) {
-                ::execlp("/bin/sh", "sh", "-c", cmdS.c_str(), (char*)nullptr);
-                _exit(127);
-            }
-            launched = (pid > 0);
-            if (!launched) showWarn("Failed to start heddle-host (fork).");
+        proc_.setHostLaunched();
+        proc_.setIdentity(lr.prefix, lr.port);
+        settings_.lastRingPrefix = juce::String(lr.prefix.c_str());
+        settings_.lastConfig     = juce::String(lr.cfgPath.c_str());
+        if (lr.port > 0) {
+            settings_.oscPort = lr.port;
+            oscValue_.setText(juce::String(lr.port), juce::dontSendNotification);
         }
-#endif
-        if (!launched) return;
-        // 0.1.16f: adopt the chain identity (fresh ring prefix + free port
-        // per launch -- each chain gets its OWN host).
-        settings_.lastRingPrefix = juce::String(prefix.c_str());
         settings_.store();
-        proc_.setChain(prefix, port, settings_.autoCloseHost);
-        bridgeLog("start host prefix=" + juce::String(prefix.c_str())
-                  + " oscPort=" + juce::String(port)
-                  + " autoClose=" + (settings_.autoCloseHost ? "1" : "0"));
+        proc_.setChain(lr.prefix, lr.port, settings_.autoCloseHost);
+        bridgeLog("start host prefix=" + juce::String(lr.prefix.c_str())
+                  + " oscPort=" + std::to_string(lr.port)
+                  + " autoClose=" + (settings_.autoCloseHost ? "1" : "0")
+                  + (lr.port > 0 ? "" : " (port unpublished - lifecycle off)"));
         startBtn_->setEnabled(false);
         startBtn_->setButtonText("Started");
         juce::Timer::callAfterDelay(1800, [this] {
@@ -1477,6 +1753,18 @@ private:
                                     : juce::Colour(0xff3a3a3a));
     }
 
+    // 0.1.17: AUTO-START HOST checkbox helpers.
+    juce::String autoStartLabel() const {
+        return juce::String("AUTO-START HOST: ")
+             + (settings_.autoStartHost ? "ON" : "OFF");
+    }
+    void updateAutoStartColour() {
+        if (autoStartBtn_ == nullptr) return;
+        autoStartBtn_->setColour(juce::TextButton::buttonColourId,
+            settings_.autoStartHost ? juce::Colour(0xff1f6b3a)
+                                    : juce::Colour(0xff3a3a3a));
+    }
+
     // ---- members ----------------------------------------------------------
     BridgeProcessor& proc_;
     juce::Array<SlotEntry> slots_;
@@ -1498,7 +1786,7 @@ private:
     juce::TextButton *addBtn_ = nullptr, *removeBtn_ = nullptr, *upBtn_ = nullptr,
         *downBtn_ = nullptr, *renameBtn_ = nullptr, *saveBtn_ = nullptr,
         *startBtn_ = nullptr, *stopBtn_ = nullptr, *browseExe_ = nullptr,
-        *autoCloseBtn_ = nullptr;
+        *autoCloseBtn_ = nullptr, *autoStartBtn_ = nullptr;
 };
 
 juce::AudioProcessorEditor* BridgeProcessor::createEditor() {

@@ -32,14 +32,14 @@ BAT_SRC = os.path.join(REPO, r"installer\run-loader-test.bat")
 README_SRC = os.path.join(REPO, r"installer\loader_readme.txt")
 LICENSE_SRC = os.path.join(REPO, "LICENSE")
 VST3_BUNDLE_SRC = os.path.join(
-    REPO, r"build-msvc-perf2\host\proxy_plugin\heddle_proxy_plugin_artefacts"
+    REPO, r"build-msvc-perf2\host\heddle_control\heddle_control_plugin_artefacts"
     r"\RelWithDebInfo\VST3\HeddleControl.vst3")
 # Bridge fallback: prefer RelWithDebInfo (matches the proxy's build), fall back
 # to Release. It's only used if the user's remembered Vst3Dir has no bridge.
 BRIDGE_CANDIDATES = [
-    os.path.join(REPO, r"build-msvc-perf2\host\heddle_bridge\heddle_bridge_plugin_artefacts"
+    os.path.join(REPO, r"build-msvc-perf2\host\heddle_rack\heddle_rack_plugin_artefacts"
                   r"\RelWithDebInfo\VST3\HeddleRack.vst3"),
-    os.path.join(REPO, r"build-msvc-perf2\host\heddle_bridge\heddle_bridge_plugin_artefacts"
+    os.path.join(REPO, r"build-msvc-perf2\host\heddle_rack\heddle_rack_plugin_artefacts"
                   r"\Release\VST3\HeddleRack.vst3"),
 ]
 BRIDGE_BUNDLE_SRC = next((p for p in BRIDGE_CANDIDATES

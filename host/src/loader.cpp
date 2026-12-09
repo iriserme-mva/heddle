@@ -364,7 +364,7 @@ private:
 class LoaderWindow : public juce::ResizableWindow {
 public:
     LoaderWindow(std::function<void()> onClose)
-        : juce::ResizableWindow("Heddle VST3 loader (Rack + Link)", true),
+        : juce::ResizableWindow("Heddle VST3 loader (Control + Rack)", true),
           onClose_(std::move(onClose)) {
         setUsingNativeTitleBar(true);
         setResizable(true, false);

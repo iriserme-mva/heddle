@@ -226,4 +226,4 @@ arrive as strings with no tab / a non-numeric id and are filtered out.
   discovery parse) against a fake target that answers in the exact Heddle
   reply formats.
 - `core/tools/proxy_main.cpp` — the standalone `heddle-proxy` exe.
-- `host/proxy_plugin/plugin.cpp` — the passthrough VST3 (`HeddleProxy`).
+- `host/heddle_control/control_plugin.cpp` — the passthrough VST3 (`HeddleControl`).

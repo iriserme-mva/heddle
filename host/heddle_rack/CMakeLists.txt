@@ -8,7 +8,7 @@
 # NOTE: juce_add_modules() is called by JUCE's top-level CMakeLists (via
 # FetchContent at the host level) -- do NOT call it again here.
 
-juce_add_plugin(heddle_bridge_plugin
+juce_add_plugin(heddle_rack_plugin
     FORMATS VST3
     PRODUCT_NAME "HeddleRack"
     NAME "HeddleRack"
@@ -18,14 +18,14 @@ juce_add_plugin(heddle_bridge_plugin
     COMPANY_COPYRIGHT "Copyright (c) 2026 Heddle"
     BUNDLE_ID "com.heddle.rack"
     PLUGIN_CODE "HdRk"
-    VERSION "0.1.17"
+    VERSION "0.1.18"
     # Same crash as the smoke plugin (juce_vst3_helper 0xC0000005/SIGSEGV on
     # CI with JUCE 8.0.4). HeddleRack is a manual/DAW plugin, so moduleinfo
     # scanning is not required.
     VST3_AUTO_MANIFEST FALSE)
 
-target_sources(heddle_bridge_plugin PRIVATE bridge.cpp)
-target_link_libraries(heddle_bridge_plugin
+target_sources(heddle_rack_plugin PRIVATE rack_plugin.cpp)
+target_link_libraries(heddle_rack_plugin
     PRIVATE
         heddle_core
         juce::juce_audio_processors
@@ -41,17 +41,17 @@ target_link_libraries(heddle_bridge_plugin
 # loops (the launcher runs on the host message thread, so a nested dispatch
 # loop is the right model there -- JUCE only compiles those APIs under this
 # define to force DAW-embedded plugins to think about it explicitly).
-target_compile_definitions(heddle_bridge_plugin PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1)
+target_compile_definitions(heddle_rack_plugin PRIVATE JUCE_MODAL_LOOPS_PERMITTED=1)
 
 # Headless CI: disable the web browser so the juce_gui_extra sources
 # (compiled into this target via the gui modules) don't drag in GTK (Linux)
 # or WebKit (macOS).
-target_compile_definitions(heddle_bridge_plugin PRIVATE JUCE_WEB_BROWSER=0)
+target_compile_definitions(heddle_rack_plugin PRIVATE JUCE_WEB_BROWSER=0)
 
 # No networking: JUCE_USE_CURL defaults to 1 and #includes <curl/curl.h> on
 # Linux/BSD, where CI runners lack libcurl dev headers.
-target_compile_definitions(heddle_bridge_plugin PRIVATE JUCE_USE_CURL=0)
+target_compile_definitions(heddle_rack_plugin PRIVATE JUCE_USE_CURL=0)
 
 # Must come AFTER juce_add_plugin: it writes into the target's generated
 # sources dir. Produces JuceHeader.h (module includes + JucePlugin_CreateInstance).
-juce_generate_juce_header(heddle_bridge_plugin)
+juce_generate_juce_header(heddle_rack_plugin)

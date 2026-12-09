@@ -53,7 +53,7 @@ def main() -> None:
     wins = windows_of(a.pid)
     for hwnd, title in wins:
         print(f"hwnd={hwnd} title={title!r}")
-        if a.close and a.title-sub.lower() in title.lower():
+        if a.close and a.title_sub.lower() in title.lower():
             user32.PostMessageW(hwnd, WM_CLOSE, 0, 0)
             print(f"  -> PostMessage WM_CLOSE")
 

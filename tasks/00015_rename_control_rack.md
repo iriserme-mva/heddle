@@ -24,11 +24,13 @@ User: "only rack will send exit message, control can be restarted as much as you
 ## Rename mechanics (procedure from 2026-10-16)
 Sequential replaces, collision-free by order: `HeddleRack→HeddleControl` FIRST, then `HeddleLink→HeddleRack` (script: scratch/rename_0117.py; 30 files, history/scratch/build skipped; logs/build.log noted-not-rewritten; installer/obj regenerated). Backslash lesson: patch/execute_code transports escape `\` — one usage-string got a raw CR mid-literal; fixed via byte surgery + hex verification. Rule: never put Windows paths in patch strings; verify byte-level edits with hex dumps, not repr.
 
-## Verification (fill in after build/tests)
-- [ ] full build green; artefacts HeddleControl.vst3 + HeddleRack.vst3
-- [ ] loader smoke: discovery + "types ok: HeddleControl", bld=0.1.17
-- [ ] control silent: loader graceful quit → host receives NOTHING
-- [ ] bridge bye: loader with bridge → graceful quit → host asks
-- [ ] ambiguous-name gate: old-versioned HeddleRack.vst3 → control role; new → bridge role
-- [ ] core tests, ship + preserve/A-B (wxs changed: bundle paths + Version + InstalledVersion)
-- [ ] email + STATUS + skill + push
+## Verification
+- [x] full build green (after forced reconfigure + stale-rc deletion — see gotcha); artefacts HeddleControl.vst3 + HeddleRack.vst3, both PEs verified 0.1.17
+- [x] ctest 100% (heddle_core_tests)
+- [x] loader smoke, new bundles: "types ok: HeddleControl (HeddleControl)" + "types ok: HeddleRack (extra)"
+- [x] control SILENT on graceful quit (loader w/ Control+Rack -> host logged ZERO control lines; spec fix 9b28e6a verified live)
+- [x] bridge bye -> host ask (bld=0.1.17 banner; burst debounced: one ask + "repeat" lines)
+- [x] version gate both directions: old (<0.1.17) ambiguous bundle -> CONTROL role + bridge reject; new (>=0.1.17) -> control + bridge-extra accepted
+- [x] ship: MSI 27,099,136 B, 7z ROUNDTRIP_OK sha f53ec7166b42…; dark CA 0 errors; preserve 30/30 (new wxs)
+- [ ] A/B upgrade f->0.1.17: file-swap checks ALL PASS on run 1 (same-path HeddleRack.vst3 control->bridge PE-verified, HeddleLink removed, HeddleControl added, loader+host present); run 1's 3 FAILs were the test script's HKCU-only registry scan (registrations land in HKLM) — script fixed, rerun pending
+- [ ] email + STATUS + push

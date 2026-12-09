@@ -8,7 +8,7 @@
 # NOTE: juce_add_modules() is called by JUCE's top-level CMakeLists (via
 # FetchContent at the host level) — do NOT call it again here.
 
-juce_add_plugin(heddle_proxy_plugin
+juce_add_plugin(heddle_control_plugin
     FORMATS VST3
     PRODUCT_NAME "HeddleControl"
     NAME "HeddleControl"
@@ -18,24 +18,24 @@ juce_add_plugin(heddle_proxy_plugin
     COMPANY_COPYRIGHT "Copyright (c) 2026 Heddle"
     BUNDLE_ID "com.heddle.control"
     PLUGIN_CODE "HdCt"
-    VERSION "0.1.17"
+    VERSION "0.1.18"
     # VST3_AUTO_MANIFEST FALSE: juce_vst3_helper crashes on the CI images
     # (JUCE 8.0.4); the smoke host discovers VST3s via direct factory
     # enumeration when moduleinfo.json is absent. Matches test_plugin.
     VST3_AUTO_MANIFEST FALSE)
 
-target_sources(heddle_proxy_plugin PRIVATE plugin.cpp)
-target_link_libraries(heddle_proxy_plugin PRIVATE
+target_sources(heddle_control_plugin PRIVATE control_plugin.cpp)
+target_link_libraries(heddle_control_plugin PRIVATE
     juce::juce_audio_processors
     juce::juce_gui_basics
     heddle_core)
 # Editor uses juce_gui_basics components (Button/Label/TextEditor/ListBox).
-target_compile_definitions(heddle_proxy_plugin PRIVATE JUCE_WEB_BROWSER=0)
-target_compile_definitions(heddle_proxy_plugin PRIVATE JUCE_USE_CURL=0)
+target_compile_definitions(heddle_control_plugin PRIVATE JUCE_WEB_BROWSER=0)
+target_compile_definitions(heddle_control_plugin PRIVATE JUCE_USE_CURL=0)
 if(MSVC)
     # plugin.cpp contains UTF-8 literals (em dashes) — compile as UTF-8 so
     # wide-string conversion does not mangle them.
-    target_compile_options(heddle_proxy_plugin PRIVATE /utf-8)
+    target_compile_options(heddle_control_plugin PRIVATE /utf-8)
 endif()
 
-juce_generate_juce_header(heddle_proxy_plugin)
+juce_generate_juce_header(heddle_control_plugin)
