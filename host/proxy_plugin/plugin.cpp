@@ -48,9 +48,6 @@
 #include "JuceHeader.h"
 #include "heddle/proxy.hpp"
 #include "heddle/proxy_engine.hpp"
-#include "heddle/osc.hpp"        // 0.1.16f: vst-down bye to heddle-host
-#include "heddle/osc_io.hpp"
-#include <cwchar>                // std::wcstol (registry handoff port parse)
 
 namespace heddle_proxy {
 
@@ -68,54 +65,6 @@ inline juce::String jstr(const std::string& x) { return juce::String::fromUTF8(x
 // carry the same number (0.1.14/.b/.c used to share one product version,
 // so the banner was the only way to tell builds apart - kept as history).
 static const char* kBuildRevision = "0.1.16f";
-
-// 0.1.16f: tell heddle-host this Rack instance is going away (editor closed
-// or processor released), so the host can close on its own terms. The host
-// Link started for THIS chain is recorded in HKCU\Software\Heddle\HostLink
-// (Port/Prefix/Auto) by Link's "Start host"; we bye that exact host -- the
-// prefix guard on the host side means a stale handoff can never close
-// another chain's host. No handoff (host never started / "Stop host"
-// cleared it) = no-op. Best-effort UDP; never blocks meaningfully.
-static void sendHostBye(const char* who) {
-#if JUCE_WINDOWS
-    HKEY k = nullptr;
-    if (::RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Heddle\\HostLink", 0,
-                        KEY_READ, &k) != ERROR_SUCCESS)
-        return;
-    std::wstring portW, prefixW, autoW;
-    auto getSz = [&](const wchar_t* name, std::wstring& out) -> bool {
-        DWORD type = 0, cb = 0;
-        if (::RegQueryValueExW(k, name, nullptr, &type, nullptr, &cb) != ERROR_SUCCESS)
-            return false;
-        out.assign(static_cast<size_t>(cb / sizeof(wchar_t)), L'\0');
-        if (::RegQueryValueExW(k, name, nullptr, &type,
-                               reinterpret_cast<BYTE*>(out.data()), &cb) != ERROR_SUCCESS)
-            return false;
-        while (!out.empty() && out.back() == L'\0') out.pop_back();  // REG_SZ NULs
-        return true;
-    };
-    const bool hasPort = getSz(L"Port", portW);
-    const bool hasPrefix = getSz(L"Prefix", prefixW);
-    getSz(L"Auto", autoW);
-    ::RegCloseKey(k);
-    if (!hasPort || !hasPrefix || prefixW.empty()) return;
-
-    heddle::OscMsg m = heddle::OscMsg::make("/heddle/vst-down");
-    m.typeTags = {'s', 's', 'i'};   // oscEncode iterates typeTags -- set them!
-    m.strs.push_back(who);
-    m.strs.push_back(std::string(prefixW.begin(), prefixW.end()));
-    m.ints.push_back((!autoW.empty() && autoW[0] == L'1') ? 1 : 0);
-    heddle::OscUdp u;
-    std::string err;
-    if (!u.bind("127.0.0.1", 0, &err)) return;
-    if (u.openOut("127.0.0.1",
-                  static_cast<int>(std::wcstol(portW.c_str(), nullptr, 10)), &err))
-        u.sendRaw(heddle::oscEncode(m));
-    u.close();
-#else
-    (void)who;
-#endif
-}
 
 // ---------------------------------------------------------------------------
 // Field-forensics log (0.1.12): the 0.1.11 drag guard was falsified in the
@@ -305,7 +254,6 @@ public:
     ~ProxyProcessor() override {
         stopTimer();
         engine_.stop();
-        if (prepared_) sendHostBye("HeddleRack-dtor");   // 0.1.16f: hard-teardown bye
         fieldLog("RUN-END plugin=HeddleRack ver=" JucePlugin_VersionString " bld="
                  + juce::String(kBuildRevision) + " pid=" + juce::String(fieldPid())
                  + " instance destroyed");
@@ -328,13 +276,8 @@ public:
     // Audio: pure passthrough. The router lives on the message thread; this
     // callback must stay free of any engine access.
     // ------------------------------------------------------------------
-    void prepareToPlay(double, int) override { prepared_ = true; }
-    void releaseResources() override {
-        // 0.1.16f: bye only from a REAL instance -- DAWs (and the loader's
-        // type probe) create throwaway instances that are never prepared;
-        // their teardown must not make the host ask to close.
-        if (prepared_) sendHostBye("HeddleRack-release");
-    }
+    void prepareToPlay(double, int) override {}
+    void releaseResources() override {}
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override {
         // Nothing: input == output, unchanged.
     }
@@ -401,7 +344,6 @@ public:
     ProxyConfig cfg_;
     juce::String statusMsg_ = "not started";
     ProxyEngine engine_;
-    bool prepared_ = false;        // 0.1.16f: bye-gate (probes never prepare)
 
     // ensureStarted() backoff state (see ensureStarted for the contract).
     bool startFailed_ = false;
@@ -1292,9 +1234,6 @@ public:
         fieldLog("RUN-END plugin=HeddleRack ver=" JucePlugin_VersionString " bld="
                  + juce::String(kBuildRevision) + " pid=" + juce::String(fieldPid())
                  + " editor closed (clean)");
-        // 0.1.16f: editor closed = this chain's UI is gone -> bye to the
-        // chain's host (auto=1 closes it straight away, else it asks 30 s).
-        sendHostBye("HeddleRack-editor");
         // #9: final sync of the on-screen fields into cfg_. The DAW may have
         // already taken its state snapshot, and the 4 Hz timer keeps cfg_
         // current regardless — this is belt-and-braces for a save taken

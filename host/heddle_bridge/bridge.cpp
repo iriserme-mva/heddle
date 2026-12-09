@@ -98,8 +98,9 @@ static const char* kInName  = "heddle.bridge.in";
 static const char* kOutName = "heddle.bridge.out";
 
 // ---- 0.1.16f: vst-down lifecycle (host auto-close) ------------------------
-// When this VST goes away (editor closed, DAW unloaded us) we tell the
-// heddle-host of THIS chain: "/heddle/vst-down" [who, chainPrefix] auto.
+// When THIS plugin (the bridge -- the control plugin stays silent by design,
+// user spec 2026-12-09) goes away (editor closed, DAW unloaded us) we tell
+// the heddle-host of THIS chain: "/heddle/vst-down" [who, chainPrefix] auto.
 // The host closes straight away when auto=1 (editor "AUTO-CLOSE HOST"
 // checkbox) or asks its user on the console (30 s, timeout = stay open).
 // chainPrefix scopes the message: the host ignores byes for another
@@ -132,35 +133,11 @@ static int pickFreeOscPort(int preferred) {
     return preferred;
 }
 
-// Handoff so HeddleRack (a SEPARATE plugin instance) knows which host this
-// chain started: Rack's editor-close / unload sends the vst-down bye to that
-// host when Link is not around to do it. Cleared by "Stop host".
-#if JUCE_WINDOWS
-static void writeHostHandoff(int port, const std::string& prefix, bool autoClose) {
-    HKEY k = nullptr;
-    if (::RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Heddle\\HostLink", 0,
-                          nullptr, 0, KEY_SET_VALUE, nullptr, &k, nullptr) != ERROR_SUCCESS)
-        return;
-    std::wstring wPrefix(prefix.begin(), prefix.end());
-    const std::wstring wPort = std::to_wstring(port);
-    const std::wstring wAuto = autoClose ? L"1" : L"0";
-    const auto setSz = [&](const wchar_t* name, const std::wstring& v) {
-        ::RegSetValueExW(k, name, 0, REG_SZ,
-                         reinterpret_cast<const BYTE*>(v.c_str()),
-                         static_cast<DWORD>((v.size() + 1) * sizeof(wchar_t)));
-    };
-    setSz(L"Port", wPort);
-    setSz(L"Prefix", wPrefix);
-    setSz(L"Auto", wAuto);
-    ::RegCloseKey(k);
-}
-static void clearHostHandoff() {
-    ::RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\Heddle\\HostLink");
-}
-#else
-static void writeHostHandoff(int, const std::string&, bool) {}
-static void clearHostHandoff() {}
-#endif
+// (0.1.16f had a registry handoff here -- HKCU\Software\Heddle\HostLink --
+// so the control plugin could bye the chain's host; removed per user spec
+// 2026-12-09: ONLY the bridge sends vst-down byes now, and it already knows
+// its own host's prefix/port/auto. The control plugin may be restarted
+// freely and stays silent.)
 
 static const int kHostChannels = 2;  // ring + host-chain channel count
 
@@ -263,7 +240,7 @@ public:
         stopTimer();
         ringIn_.close();   // safe on an invalid ring (no-op)
         ringOut_.close();
-        sendVstDown("HeddleLink-dtor");   // 0.1.16f: covers hard teardowns
+        if (prepared_) sendVstDown("HeddleLink-dtor");   // 0.1.16f: hard teardowns
         bridgeLog("RUN-END plugin=HeddleLink ver=" JucePlugin_VersionString
                   " pid=" + juce::String(bridgePid()) + " instance destroyed");
     }
@@ -299,6 +276,7 @@ public:
 
     // Audio ----------------------------------------------------------------
     void prepareToPlay(double sampleRate, int samplesPerBlock) override {
+        prepared_ = true;   // 0.1.16f: real-instance gate for the vst-down bye
         daWSampleRate_ = static_cast<int>(std::lround(sampleRate));
         // Force a fresh attach on (re)activation: if the host died since the
         // last session, close our (possibly stale) mappings so the timer
@@ -333,7 +311,10 @@ public:
         sendVstDownOsc(who, ringPrefix_, hostOscPort_, autoCloseHost_);
     }
 
-    void releaseResources() override { sendVstDown("HeddleLink-release"); }
+    void releaseResources() override {
+        // 0.1.16f: bye only from a REAL instance (scans/probes never prepare).
+        if (prepared_) sendVstDown("HeddleLink-release");
+    }
 
     void processBlock(juce::AudioBuffer<float>& buffer,
                       juce::MidiBuffer&) override {
@@ -452,6 +433,8 @@ private:
     std::string ringOutName_ = "heddle.bridge.out";
     int  hostOscPort_   = kDefaultOscPort;
     bool autoCloseHost_ = false;
+    bool prepared_ = false;          // bye-gate: DAW scans / loader type
+                                     // probes never prepare -> stay silent
 
     // Audio-thread scratch (sized in prepareToPlay).
     std::vector<float> inInter_;
@@ -1424,11 +1407,10 @@ private:
         }
 #endif
         if (!launched) return;
-        // 0.1.16f: adopt the chain identity + publish the handoff so Rack's
-        // editor-close / unload can bye THIS host (and only this host).
+        // 0.1.16f: adopt the chain identity (fresh ring prefix + free port
+        // per launch -- each chain gets its OWN host).
         settings_.lastRingPrefix = juce::String(prefix.c_str());
         settings_.store();
-        writeHostHandoff(port, prefix, settings_.autoCloseHost);
         proc_.setChain(prefix, port, settings_.autoCloseHost);
         bridgeLog("start host prefix=" + juce::String(prefix.c_str())
                   + " oscPort=" + juce::String(port)
@@ -1481,9 +1463,6 @@ private:
                      + " process" + (killed == 1 ? "" : "es") + ").");
         else
             showWarn("No running heddle-host found.");
-        clearHostHandoff();   // 0.1.16f: the host is gone -- Rack must not
-                              // bye a stale port (the chain-prefix guard on
-                              // the host side would catch it anyway).
     }
 
     // 0.1.16f: AUTO-CLOSE HOST checkbox helpers.

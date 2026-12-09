@@ -43,10 +43,13 @@
 //   /chain/status                          -> /reply/status (host status line)
 //   /chain/quit                            -> /reply/status "quitting" + exit 0
 //   /heddle/vst-down  [who, chainPrefix] auto
-//                         -> a VST of this chain (Link unload, Rack editor
-//                            close) reported it is gone. chainPrefix must
-//                            equal this host's --ring prefix, else ignored
-//                            (another chain's host). auto=1 -> close now, no
+//                         -> the bridge plugin of this chain reported it is
+//                            gone (unloaded from the DAW, or its editor
+//                            closed). The control plugin stays SILENT by
+//                            design (user spec 2026-12-09: it may be
+//                            restarted freely). chainPrefix must equal this
+//                            host's --ring prefix, else ignored (another
+//                            chain's host). auto=1 -> close now, no
 //                            confirmation; auto=0 -> console Y/N prompt with
 //                            a 30 s timeout (timeout = stay open).
 //   closehost.txt next to the host exe -> unconditional close (polled every
@@ -1440,11 +1443,12 @@ private:
     }
 
     // ---- 0.1.16f: vst-down lifecycle -------------------------------------
-    // A VST of this chain (Link unloaded from the DAW, or Rack's editor
-    // closed) told us it is gone. chainPrefix scopes the message to this
-    // host's --ring prefix (another chain's bye is ignored). auto=1 closes
-    // straight away (user's AUTO-CLOSE HOST checkbox, no confirmation);
-    // auto=0 asks on the console -- 30 s, timeout = stay open.
+    // The bridge plugin (the one that started this host) told us it is gone.
+    // chainPrefix scopes the message to this host's --ring prefix (another
+    // chain's bye is ignored). auto=1 closes straight away (user's AUTO-CLOSE
+    // HOST checkbox, no confirmation); auto=0 asks -- console Y/N with a 30 s
+    // wait when a console exists, desktop dialog when hidden (timeout = stay
+    // open). The control plugin never sends byes (restartable at will).
     // closehost.txt next to the exe closes unconditionally (marker watch).
     void onVstDown(const OscMsg& msg) {
         const std::string who = msg.strs.size() > 0 ? msg.strs[0] : "a VST";
