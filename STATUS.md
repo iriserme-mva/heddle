@@ -3,6 +3,28 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.25 shipped: per-project tables via CONFIG SLOT (2026-12-10)
+
+- ✅ **0.1.25 (`9ed469a`) shipped** — 7z 20,257,240 B sha
+  `92e41e1bfc747aeb…`, emailed (probe→IMAP→Sent). Supersedes 0.1.24.
+  Record: `tasks/00022_per_project_config_slots.md`.
+- **User requirement**: one table per Ableton project, not one
+  system-wide. VST3 can't know the project; Ableton may return no state;
+  but device PARAMETERS are always persisted by Live -> the project key
+  rides a parameter: **"Config Slot" (0-99)**, editor SLOT field +
+  host-visible; slot 0 = `settings.json` (legacy), slot N =
+  `slot-<N>.json`; 200 Hz poll switches tables (load + editor resync +
+  engine restart); edits save per commit so switching never clobbers.
+- **Two self-caught bugs**: `setValueNotifyingHost` is NORMALISED-input
+  (raw 3 → slot 99; fixed via `convertTo0to1` both sites); editor's
+  first 4 Hz tick re-saved cfg_ against an empty snapshot (clobbered the
+  seeded file under loader preconfig; `lastSnap_` pinned at ctor).
+- **Verified**: seeded slot-0/slot-3 files load correctly per env slot,
+  no phantom switches, files md5-identical after runs, core tests pass,
+  dark 0, preserve 30/30.
+- **Open**: rack settings still system-wide (slot approach extensible);
+  state-vs-file question settles via DBG-STATE pair in next field test.
+
 ## 0.1.24 shipped: cue round — Control table persistence, exclusive binds, host file logging (2026-12-10)
 
 - ✅ **0.1.24 (`e75e0b5`) shipped** — 7z 20,278,808 B sha `5a394740ad9af2a4…`,
