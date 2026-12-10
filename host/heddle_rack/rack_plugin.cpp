@@ -70,6 +70,7 @@
 #include "heddle/ring.hpp"
 #include "heddle/osc.hpp"
 #include "heddle/osc_io.hpp"
+#include "heddle/cpustats.hpp"
 #include "JuceHeader.h"
 
 #if JUCE_WINDOWS
@@ -406,6 +407,53 @@ class BridgeEditor;  // forward decls (editor ctor takes BridgeProcessor&)
 // ctor/dtor banners fire before that point in translation order).
 void bridgeLog(const juce::String& what);
 
+// 0.1.26: CPU work-interval stats (core/include/heddle/cpustats.hpp). Env:
+// HEDDLE_CPULOG=0 disables; HEDDLE_CPULOG_SEC sets the interval (default
+// 10 s). Flushed from the 1 Hz processor tick.
+namespace cprk {
+struct Slots {
+    heddle::CpSlot procTimer;  // 1 Hz processor tick (handshake + rings)
+    heddle::CpSlot uiTick;     // 2 Hz editor tick (status + live port)
+    heddle::CpSlot launch;     // launchNewHost (spawn + config write)
+};
+Slots S;
+std::int64_t lastMs = 0;
+int intervalSec = -1;
+}
+
+static void cpFlushRack() {
+    using namespace cprk;
+    if (intervalSec < 0) {
+        intervalSec = 10;
+        if (juce::SystemStats::getEnvironmentVariable("HEDDLE_CPULOG", "1") == "0")
+            intervalSec = 0;
+        const auto sec =
+            juce::SystemStats::getEnvironmentVariable("HEDDLE_CPULOG_SEC", "");
+        if (!sec.isEmpty()) intervalSec = juce::jlimit(1, 3600, sec.getIntValue());
+    }
+    if (intervalSec == 0) return;
+    const std::int64_t now = juce::Time::getMillisecondCounter();
+    if (lastMs == 0) { lastMs = now; return; }
+    const double wall = double(now - lastMs) / 1000.0;
+    if (wall < double(intervalSec)) return;
+    lastMs = now;
+    std::int64_t ns;
+    std::uint32_t n;
+    juce::String line = "CPU-STATS rack wall=" + juce::String(wall, 1) + "s";
+    const struct { const char* name; heddle::CpSlot* s; } rows[] = {
+        {"procTimer", &S.procTimer}, {"uiTick", &S.uiTick}, {"launch", &S.launch},
+    };
+    for (const auto& r : rows) {
+        r.s->take(ns, n);
+        const double msps = heddle::cpMsPerSec(ns, wall);
+        if (msps > 0.0 || n > 0)
+            line += " " + juce::String(r.name) + "=" + juce::String(msps, 2)
+                    + "ms/s(" + juce::String(msps / 10.0, 2) + "%,n="
+                    + juce::String(n) + ")";
+    }
+    bridgeLog(line);
+}
+
 // ---------------------------------------------------------------------------
 // Launcher model: the ordered list of chain slots the user is building.
 // Lives on the message thread only (the editor reads/writes it from UI
@@ -618,6 +666,8 @@ public:
 
     // Timer ----------------------------------------------------------------
     void timerCallback() override {
+        heddle::CpScope _cpProc(cprk::S.procTimer);
+        cpFlushRack();
         // Stale-handle release: if both rings were attached but the host
         // process is gone, our file-mapping handles keep the Windows named
         // sections alive (a section only dies when its LAST handle closes),
@@ -628,13 +678,20 @@ public:
             ringIn_.close();
             ringOut_.close();
         }
-        // Lazy attach. open() with a short timeout keeps the message thread
-        // responsive: it returns as soon as the ring is ready or after 100 ms.
-        if (!ringIn_.valid()) {
+        // Lazy attach. 0.1.26: GATED ON HOST LIVENESS. The old unconditional
+        // open() burned 2 x 100 ms of the SHARED DAW MESSAGE THREAD every
+        // tick while no host existed (measured with the new CPU-STATS:
+        // procTimer=217 ms/s = 21.75% of a core, in Ableton that is a
+        // 200 ms freeze every second while "waiting for heddle-host").
+        // The liveness check is a registry read (microseconds); the open
+        // attempt now only happens when a host actually exists -- or just
+        // launched and not yet published its rings (next tick retries).
+        const bool hostUp = heddleHostRunning();
+        if (hostUp && !ringIn_.valid()) {
             std::string err;
             ringIn_ = heddle::AudioRing::open(ringInName_.c_str(), &err, 100);
         }
-        if (!ringOut_.valid()) {
+        if (hostUp && !ringOut_.valid()) {
             std::string err;
             ringOut_ = heddle::AudioRing::open(ringOutName_.c_str(), &err, 100);
         }
@@ -941,6 +998,7 @@ inline void BridgeProcessor::resolveIdentity() {
 }
 
 inline void BridgeProcessor::launchNewHost() {
+    heddle::CpScope _cpLaunch(cprk::S.launch);
     BridgeSettings s;
     s.load();
     if (s.chainJson.isEmpty()) {
@@ -1335,6 +1393,7 @@ public:
     }
 
     void timerCallback() override {
+        heddle::CpScope _cpUi(cprk::S.uiTick);
         status_.setText(proc_.getBridgeStatus(), juce::dontSendNotification);
         // 0.1.22: show the host's LIVE port -- the handshake fills it even
         // on the AUTO-START path (the field used to lag behind and showed a

@@ -48,6 +48,7 @@
 #include "JuceHeader.h"
 #include "heddle/proxy.hpp"
 #include "heddle/proxy_engine.hpp"
+#include "heddle/cpustats.hpp"
 
 namespace heddle_proxy {
 
@@ -64,7 +65,7 @@ inline juce::String jstr(const std::string& x) { return juce::String::fromUTF8(x
 // banner version, the PE version resource and the MSI product version all
 // carry the same number (0.1.14/.b/.c used to share one product version,
 // so the banner was the only way to tell builds apart - kept as history).
-static const char* kBuildRevision = "0.1.25";
+static const char* kBuildRevision = "0.1.26";
 
 // ---------------------------------------------------------------------------
 // Field-forensics log (0.1.12): the 0.1.11 drag guard was falsified in the
@@ -217,6 +218,64 @@ static std::vector<RegHost> enumerateHostEntries() {
     ::RegCloseKey(k);
 #endif
     return out;
+}
+
+static void fieldLog(const juce::String& what);   // 0.1.26 fwd (defined below)
+
+// 0.1.26: CPU work-interval stats (core/include/heddle/cpustats.hpp).
+// Sections are named work units, not threads: the plugin shares the DAW's
+// message thread, so only per-section attribution is meaningful. Env:
+// HEDDLE_CPULOG=0 disables; HEDDLE_CPULOG_SEC sets the flush interval
+// (default 10 s). Flushed from the 200 Hz processor tick (runs even with
+// the editor closed).
+namespace cpctl {
+struct Slots {
+    heddle::CpSlot timer;     // 200 Hz processor tick (whole body)
+    heddle::CpSlot pump;      // engine_.pump -- OSC forwarding hot path
+    heddle::CpSlot start;     // engine_.start/stop re-bind
+    heddle::CpSlot readIn;    // readInputs (field -> cfg_ commit)
+    heddle::CpSlot save;      // settings-file write
+    heddle::CpSlot discover;  // engine_.discover probe (bounded 1.5 s)
+    heddle::CpSlot uiTick;    // 4 Hz editor tick
+};
+Slots S;
+std::int64_t lastMs = 0;
+int intervalSec = -1;
+}
+
+static void cpFlushCtl() {
+    using namespace cpctl;
+    if (intervalSec < 0) {
+        intervalSec = 10;
+        if (juce::SystemStats::getEnvironmentVariable("HEDDLE_CPULOG", "1") == "0")
+            intervalSec = 0;
+        const auto sec =
+            juce::SystemStats::getEnvironmentVariable("HEDDLE_CPULOG_SEC", "");
+        if (!sec.isEmpty()) intervalSec = juce::jlimit(1, 3600, sec.getIntValue());
+    }
+    if (intervalSec == 0) return;
+    const std::int64_t now = juce::Time::getMillisecondCounter();
+    if (lastMs == 0) { lastMs = now; return; }
+    const double wall = double(now - lastMs) / 1000.0;
+    if (wall < double(intervalSec)) return;
+    lastMs = now;
+    std::int64_t ns;
+    std::uint32_t n;
+    juce::String line = "CPU-STATS ctl wall=" + juce::String(wall, 1) + "s";
+    const struct { const char* name; heddle::CpSlot* s; } rows[] = {
+        {"timer", &S.timer}, {"pump", &S.pump}, {"start", &S.start},
+        {"readInputs", &S.readIn}, {"save", &S.save},
+        {"discover", &S.discover}, {"uiTick", &S.uiTick},
+    };
+    for (const auto& r : rows) {
+        r.s->take(ns, n);
+        const double msps = heddle::cpMsPerSec(ns, wall);
+        if (msps > 0.0 || n > 0)
+            line += " " + juce::String(r.name) + "=" + juce::String(msps, 2)
+                    + "ms/s(" + juce::String(msps / 10.0, 2) + "%,n="
+                    + juce::String(n) + ")";
+    }
+    fieldLog(line);
 }
 
 static void fieldLog(const juce::String& what) {
@@ -423,6 +482,7 @@ public:
     // MessageManager is up and state has been applied), then drains.
     // ------------------------------------------------------------------
     void timerCallback() override {
+        heddle::CpScope _cpTimer(cpctl::S.timer);
         // 0.1.25: poll the CONFIG SLOT parameter (host restore or editor
         // field) -- an int compare per 5 ms tick, switches tables on change.
         if (slotParam_ != nullptr) {
@@ -432,7 +492,11 @@ public:
         }
         if (!engine_.running())
             ensureStarted();
-        engine_.pump();
+        {
+            heddle::CpScope _cpPump(cpctl::S.pump);
+            engine_.pump();
+        }
+        cpFlushCtl();
     }
 
     void ensureStarted() {
@@ -509,6 +573,7 @@ public:
     }
 
     void storeSettingsFile() {
+        heddle::CpScope _cpSave(cpctl::S.save);
         const juce::File f = settingsFileForSlot(slotLoaded_);
         f.getParentDirectory().createDirectory();
         if (!f.replaceWithText(jstr(proxy::dump(cfg_))))
@@ -537,7 +602,12 @@ public:
         startBackoffMs_ = 1000;
         lastStartAttemptMs_ = juce::Time::getMillisecondCounter();
         std::string err;
-        if (!engine_.start(cfg_, &err)) {
+        bool startOk = false;
+        {
+            heddle::CpScope _cpStart(cpctl::S.start);
+            startOk = engine_.start(cfg_, &err);
+        }
+        if (!startOk) {
             startFailed_ = true;
             statusMsg_ = "start failed: " + err;
         } else {
@@ -1539,6 +1609,7 @@ public:
     }
 
     void timerCallback() override {
+        heddle::CpScope _cpUi(cpctl::S.uiTick);
         // Keep target dropdowns inside the live row count (a route row's TGT
         // or the DISCOVER combo may predate a removed target row).
         const int tN = std::max(1, (int) targetEn_.size());
@@ -2275,6 +2346,7 @@ private:
 
     // Copy editor field values into owner_.cfg_ (targets + routes + listen).
     void readInputs() {
+        heddle::CpScope _cpRI(cpctl::S.readIn);
         std::string err;
         int port = listenEd_->getText().getIntValue();
         if (port > 0 && port <= 65535) owner_.cfg_.listenPort = port;
@@ -2546,7 +2618,11 @@ private:
             fieldLog("discover: querying " + jstr(dt.ip) + ":"
                      + juce::String(dt.port)
                      + (dt.name.empty() ? juce::String() : " [" + dt.name + "]"));
-            ProxyDiscovered d = owner_.engine_.discover(dt, 1500);
+            ProxyDiscovered d;
+            {
+                heddle::CpScope _cpDisc(cpctl::S.discover);
+                d = owner_.engine_.discover(dt, 1500);
+            }
             if (!d.ok) {
                 fieldLog("discover: NO REPLY");
                 status_->setText("discover: no reply", juce::dontSendNotification);

@@ -168,6 +168,7 @@
 #include "heddle/osc.hpp"
 #include "heddle/osc_io.hpp"
 #include "heddle/ring.hpp"
+#include "heddle/cpustats.hpp"
 
 // Stamped by CMake (configure_file -> heddle_version.hpp on this target's
 // include path), same as heddle_smoke / heddle-render.
@@ -258,6 +259,101 @@ void logErr(const std::string& msg) {
     logTee("ERROR", msg);
 }
 
+// 0.1.26: CPU work-interval stats (core/include/heddle/cpustats.hpp).
+// The host is STANDALONE, so process totals (user+kernel ms via
+// GetProcessTimes) are meaningful here -- unlike the DAW-hosted plugins,
+// where only per-section attribution is. Env: HEDDLE_CPULOG=0 disables;
+// HEDDLE_CPULOG_SEC sets the flush interval (default 10 s). Flushed from
+// the 5 ms OSC timer.
+namespace cphost {
+struct Slots {
+    heddle::CpSlot oscTimer;   // 5 ms message-thread tick (whole body)
+    heddle::CpSlot oscHandle;  // handleOsc dispatch (inside the poll loop)
+    heddle::CpSlot pace;       // audioDeviceIOCallbackWithContext (whole
+                               // callback: ring de-interleave + runBlock)
+    heddle::CpSlot audio;      // runBlock -- audio-thread DSP
+    heddle::CpSlot automation; // curveAutomationTick
+    heddle::CpSlot model;      // refreshModel + guiPull (--gui)
+};
+Slots S;
+std::int64_t lastMs = 0;
+int intervalSec = -1;
+}
+
+#if JUCE_WINDOWS
+static bool procCpuMs(double& userMs, double& kernMs) {
+    static ULARGE_INTEGER prevU{0}, prevK{0};
+    static bool have = false;
+    FILETIME ftU{}, ftK{}, ftI1{}, ftI2{};
+    // NOTE the argument order: (creation, exit, KERNEL time, USER time).
+    if (!::GetProcessTimes(::GetCurrentProcess(), &ftI1, &ftI2, &ftK, &ftU))
+        return false;
+    ULARGE_INTEGER u, k;
+    u.LowPart = ftU.dwLowDateTime; u.HighPart = ftU.dwHighDateTime;
+    k.LowPart = ftK.dwLowDateTime; k.HighPart = ftK.dwHighDateTime;
+    if (!have) { prevU = u; prevK = k; have = true; return false; }
+    userMs = double(u.QuadPart - prevU.QuadPart) / 10000.0;   // 100 ns units
+    kernMs = double(k.QuadPart - prevK.QuadPart) / 10000.0;
+    prevU = u; prevK = k;
+    return true;
+}
+#else
+static bool procCpuMs(double& userMs, double& kernMs) {
+    (void)userMs; (void)kernMs;
+    return false;   // process totals: Windows for now (sections still log)
+}
+#endif
+
+static void cpFlushHost() {
+    using namespace cphost;
+    if (intervalSec < 0) {
+        intervalSec = 10;
+        const char* dis = ::getenv("HEDDLE_CPULOG");
+        if (dis != nullptr && dis[0] == '0') intervalSec = 0;
+        const char* sec = ::getenv("HEDDLE_CPULOG_SEC");
+        if (sec != nullptr && sec[0] != '\0') {
+            int v = ::atoi(sec);
+            if (v < 1) v = 1;
+            if (v > 3600) v = 3600;
+            intervalSec = v;
+        }
+    }
+    if (intervalSec == 0) return;
+    const std::int64_t now = juce::Time::getMillisecondCounter();
+    if (lastMs == 0) { lastMs = now; return; }
+    const double wall = double(now - lastMs) / 1000.0;
+    if (wall < double(intervalSec)) return;
+    lastMs = now;
+    char line[512];
+    int len = std::snprintf(line, sizeof line, "CPU-STATS host wall=%.1fs", wall);
+    std::int64_t ns;
+    std::uint32_t n;
+    auto add = [&](const char* name, heddle::CpSlot& s) {
+        s.take(ns, n);
+        const double msps = heddle::cpMsPerSec(ns, wall);
+        if (msps > 0.0 || n > 0)
+            len += std::snprintf(line + len, sizeof line - (size_t) len,
+                                 " %s=%.2fms/s(%.2f%%,n=%u)", name, msps,
+                                 msps / 10.0, n);
+    };
+    add("oscTimer", S.oscTimer);
+    add("oscHandle", S.oscHandle);
+    add("pace", S.pace);
+    add("audio", S.audio);
+    add("automation", S.automation);
+    add("model", S.model);
+    double u = 0.0, k = 0.0;
+    if (procCpuMs(u, k)) {
+        const double tot = (u + k) / wall;   // ms per wall-second
+        len += std::snprintf(line + len, sizeof line - (size_t) len,
+                             " process=%.2fms/s(%.2f%%) user=%.1f kern=%.1f",
+                             tot, tot / 10.0, u, k);
+    }
+    if (len >= (int) sizeof line) len = (int) sizeof line - 1;
+    line[len] = '\0';
+    logInfo(line);
+}
+
 // 0.1.16f: is there a console/stdin to prompt on? Windows: a real stdin
 // handle (Link-spawned hidden hosts run CREATE_NO_WINDOW -> null handles,
 // so they take the desktop-dialog path). POSIX: stdin is a tty. Drives the
@@ -274,7 +370,7 @@ bool stdinIsConsole() {
 // 0.1.17 build token (product version 0.1.17 -- the rename round: HeddleRack
 // -> HeddleControl, HeddleLink -> HeddleRack; letters tracked fix rounds
 // before the version bump -- same convention as the plugin's kBuildRevision).
-static const char kBuildTag[] = "0.1.25";
+static const char kBuildTag[] = "0.1.26";
 
 // 0.1.17: host registry table -- HKCU\Software\Heddle\Hosts, value name =
 // this host's --ring prefix, data = "<boundPort>,<pid>". The bridge launcher
@@ -439,8 +535,16 @@ private:
                 target += std::chrono::nanoseconds(blockNs_);
             } else {
                 // Blocked on input/output: re-anchor so a long stall doesn't
-                // accumulate into a catch-up burst.
-                target = std::chrono::steady_clock::now();
+                // accumulate into a catch-up burst -- and give the inner
+                // wait a REAL 2 ms deadline. 0.1.26 fix: a bare re-anchor
+                // (target = now) made the inner sleep loop break instantly,
+                // so an idle ring SPUN A FULL CORE in user mode (measured
+                // 2026-12-10: one thread ~100% user, every instrumented
+                // section <0.5% -- i.e. every idle/orphaned host burned a
+                // core). 2 ms keeps producer-arrival wake latency under one
+                // block and costs ~500 wakeups/s at microsecond scale.
+                target = std::chrono::steady_clock::now() +
+                         std::chrono::milliseconds(2);
             }
             // Sleep until the target — no busy-spin. The earlier version
             // spun the last 2 ms of every block for sub-millisecond wake-up
@@ -670,6 +774,9 @@ public:
                                           float* const* outData, int numOuts,
                                           int numSamples,
                                           const juce::AudioIODeviceCallbackContext& ctx) override {
+        // 0.1.26: the audio thread's whole per-block cost (device or pump
+        // driven; ring de-interleave + runBlock + output write).
+        heddle::CpScope _cpPace(cphost::S.pace);
         (void)ctx;  // only carries hostTimeNs; rate/block come from the device
         const bool nullTick = (numSamples <= 0);
         // --audio ring: the pump thread drives the same null-form tick, but
@@ -786,13 +893,17 @@ public:
 
     // ---- juce::Timer (OSC poll, message thread) ----------------------------
     void timerCallback() override {
+        heddle::CpScope _cpTimer(cphost::S.oscTimer);
         OscMsg msg;
         OscUdp::SourceAddr src;
         for (;;) {
             if (!osc_.poll(msg, &src))
                 break;
             lastSrc_ = src;
-            handleOsc(msg, src);
+            {
+                heddle::CpScope _cpH(cphost::S.oscHandle);
+                handleOsc(msg, src);
+            }
         }
         // Curve automation at its dynamic period (2x per audio block, 5 ms
         // floor): gated inside the constant 5 ms OSC timer so a long block
@@ -802,10 +913,17 @@ public:
             lastAutoMs_ = nowMs;
         } else if (nowMs - lastAutoMs_ >= automationPeriodMs_) {
             lastAutoMs_ = nowMs;
-            curveAutomationTick();
+            {
+                heddle::CpScope _cpAuto(cphost::S.automation);
+                curveAutomationTick();
+            }
         }
-        refreshModel();
-        guiPull();
+        {
+            heddle::CpScope _cpModel(cphost::S.model);
+            refreshModel();
+            guiPull();
+        }
+        cpFlushHost();
     }
 
     // The --gui content reads the chain model directly (message thread; the
@@ -1004,6 +1122,9 @@ private:
     // that sub-block, so a block becomes a fine staircase converging on the true
     // in-block curve (see the curve scheduler below).
     void runBlock(const float* const* inData, int numIns, int frames) {
+        // 0.1.26: audio-thread section. CpScope is allocation-free and
+        // lock-free (two relaxed atomics + two clock reads) -- safe here.
+        heddle::CpScope _cpAudio(cphost::S.audio);
         const int width = std::max(2, backend_.busWidth());
         if ((int)workIn_.getNumChannels() < width || workIn_.getNumSamples() < frames) {
             workIn_.setSize(width, frames);
