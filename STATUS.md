@@ -3,6 +3,37 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.24 shipped: cue round — Control table persistence, exclusive binds, host file logging (2026-12-10)
+
+- ✅ **0.1.24 (`e75e0b5`) shipped** — 7z 20,278,808 B sha `5a394740ad9af2a4…`,
+  emailed (probe→IMAP→Sent verified). Supersedes 0.1.23. Full record:
+  `tasks/00021_cue_round_persistence_binds_logging.md`.
+- **User field fact**: "Ableton didn't persist anything" (the h.control
+  table — discovered surfaces/controls + lane count included). Root of the
+  table-reset reports: Control relied solely on VST3 state, which Ableton
+  never returns. **FIX**: `~/HeddleControl/settings.json` (rack pattern) —
+  ctor load (defaults < file < preconfig), save on every committed edit;
+  `ensureStarted()` routes from the file config with zero DAW state.
+  Live-verified (seeded 2-target file → loaded in both ctor instances).
+- **SO_REUSEADDR on Windows = multiple LIVE binders**: two hosts could
+  silently SHARE a UDP port (delivery roulette) — the real defect behind
+  "manual host couldn't be connected to". The /chain/query responder was
+  proven fine (live round-trip). **FIX**: exclusive bind on Windows;
+  honest logged bind failure + exit (live-verified: A held, B failed).
+- **Host logged stderr-only** — invisible for hidden spawns/double-clicks.
+  **FIX**: file tee `<HEDDLE_LOGDIR|~/Heddle>/host-<pid>.log` + forensics
+  (launch args, bind attempt WITH port source, registry publish, failures).
+  Side fact settled: 9100 = Control's listen default; manual hosts bind
+  the chain config's port (fallback 9001); auto-start hosts are ephemeral.
+- **50k fake entries explained**: ephemeral ports of auto-started hosts
+  (two lanes → two hosts); dead ones swept (0.1.23), live orphans after a
+  crash are real processes → **discussion items**: (1) orphan reaping
+  (rack-pid watch vs job-object kill-on-close vs leave+tooltip), (2)
+  re-attach vs edited-config staleness (config hash in registry?).
+- **Cue 4 (heavy loops): audited, none.** Audio threads sleep; OSC pumps
+  non-blocking 5ms; UI 1–4Hz; discover spin bounded. No change.
+- **Gates**: build RC=0, ctest 100%, both live tests, dark 0, preserve 30/30.
+
 ## 0.1.23 shipped: the game found the real phantom-entry root cause (2026-12-10)
 
 - ✅ **0.1.23 (`ac35fff`) shipped** — MSI 27,115,520 B-ish (20259348 B 7z),
