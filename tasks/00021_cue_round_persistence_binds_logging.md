@@ -71,3 +71,13 @@ process per launch (MSYS fork artifact; no logs, dies with the session).
 Not a product defect -- real spawns (rack via JUCE ChildProcess) don't
 go through MSYS. Also: reg.exe takes SINGLE-slash flags (/v /f) in this
 shell; `//v` = "Invalid syntax".
+
+## Addendum (CI fix): portable pid in host logging
+
+The 0.1.24 log lines called `::GetCurrentProcessId()` (Win32-only)
+unguarded in `hostLogPath` and the launch log -> both POSIX host jobs
+(ubuntu, macos) failed "Build (Linux / macOS)". Fixed with a
+`currentPid()` helper (getpid on POSIX); Windows branch of
+writeHostRegistry keeps the direct call (already guarded). Windows
+artifacts unaffected (the shipped 0.1.24 MSI built fine); CI-only fix,
+no version bump.

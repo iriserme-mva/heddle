@@ -126,6 +126,7 @@
 #include <ctime>
 #if !defined(_WIN32)
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 #include <map>
 #include <memory>
@@ -187,6 +188,16 @@ namespace osc_addr = heddle::osc_addr;
 
 namespace {
 
+// 0.1.24: portable pid -- GetCurrentProcessId is Win32-only and the CI
+// builds the host on Linux/macOS too (unguarded use broke both POSIX jobs).
+static long currentPid() {
+#if JUCE_WINDOWS
+    return (long)::GetCurrentProcessId();
+#else
+    return (long)::getpid();
+#endif
+}
+
 // 0.1.24: file tee. Hidden spawns (rack launcher: CREATE_NO_WINDOW) and
 // double-click runs leave NO stderr, so field errors ("OSC bind failed"
 // especially -- a port clash makes the host exit instantly and silently)
@@ -214,7 +225,7 @@ static std::string hostLogPath() {
 #endif
     if (!dir.empty() && dir.back() != '\\' && dir.back() != '/')
         dir += (dir.find('\\') != std::string::npos) ? "\\" : "/";
-    cached = dir + "host-" + std::to_string((long)::GetCurrentProcessId()) + ".log";
+    cached = dir + "host-" + std::to_string(currentPid()) + ".log";
     return cached;
 }
 
@@ -482,7 +493,7 @@ public:
         {
             std::string argStr;
             for (int i = 1; i < argc; ++i) { argStr += argv[i]; argStr += ' '; }
-            logInfo("launch: pid=" + std::to_string((long)::GetCurrentProcessId())
+            logInfo("launch: pid=" + std::to_string(currentPid())
                     + " args:" + argStr);
         }
         if (!parseArgs(argc, argv))
