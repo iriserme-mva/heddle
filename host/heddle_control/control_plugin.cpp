@@ -64,7 +64,7 @@ inline juce::String jstr(const std::string& x) { return juce::String::fromUTF8(x
 // banner version, the PE version resource and the MSI product version all
 // carry the same number (0.1.14/.b/.c used to share one product version,
 // so the banner was the only way to tell builds apart - kept as history).
-static const char* kBuildRevision = "0.1.22";
+static const char* kBuildRevision = "0.1.23";
 
 // ---------------------------------------------------------------------------
 // Field-forensics log (0.1.12): the 0.1.11 drag guard was falsified in the
@@ -143,8 +143,21 @@ static bool regPidAlive(long pid) {
     const HANDLE h = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE,
                                    (DWORD)pid);
     if (h == nullptr) return false;
+    // 0.1.23: pid-reuse guard -- Windows recycles pids aggressively, so a
+    // stale entry whose pid now belongs to an unrelated process passes a
+    // bare OpenProcess check (phantom "live" hosts). Verify the image.
+    wchar_t img[520] = {};
+    DWORD n = 519;
+    bool ok = false;
+    if (::QueryFullProcessImageNameW(h, 0, img, &n) != 0) {
+        const std::wstring w(img);
+        const size_t slash = w.find_last_of(L"\\/");
+        const std::wstring base =
+            (slash == std::wstring::npos) ? w : w.substr(slash + 1);
+        ok = (_wcsicmp(base.c_str(), L"heddle-host.exe") == 0);
+    }
     ::CloseHandle(h);
-    return true;
+    return ok;
 #else
     (void)pid;
     return false;
@@ -178,11 +191,17 @@ static std::vector<RegHost> enumerateHostEntries() {
         for (size_t j = 0; j < c1; ++j)
             if (data[j] >= L'0' && data[j] <= L'9')
                 h.port = h.port * 10 + (int)(data[j] - L'0');
+        // 0.1.23: the pid lives BETWEEN the first two commas -- or, for
+        // 2-field entries ("port,pid", written when the chain name is
+        // empty), to the END of the string (same rule as the rack's
+        // registryHostEntry). Parsing 2-field entries as pid=0 made
+        // regPidAlive "trust" every one of them: immortal phantom targets
+        // (the field-reported fake entries).
+        const size_t pEnd = (c2 == std::wstring::npos) ? data.size() : c2;
         long pid = 0;
-        if (c2 != std::wstring::npos)
-            for (size_t j = c1 + 1; j < c2; ++j)
-                if (data[j] >= L'0' && data[j] <= L'9')
-                    pid = pid * 10 + (long)(data[j] - L'0');
+        for (size_t j = c1 + 1; j < pEnd; ++j)
+            if (data[j] >= L'0' && data[j] <= L'9')
+                pid = pid * 10 + (long)(data[j] - L'0');
         h.pid = pid;
         h.alive = (h.port > 0) && regPidAlive(pid);
         if (c2 != std::wstring::npos) {
@@ -453,6 +472,14 @@ public:
     void getStateInformation(juce::MemoryBlock& dest) override {
         const juce::String j = jstr(proxy::dump(cfg_));
         dest.replaceAll(j.toRawUTF8(), j.getNumBytesAsUTF8());
+        // 0.1.23: log what the host persisted. If Ableton never calls this
+        // (or calls it with an empty cfg_), the "table resets" report is a
+        // SAVE-side problem, not an editor-side one -- the DBG-STATE pair
+        // (save/load) settles it from one field session.
+        fieldLog("DBG-STATE getStateInformation bytes="
+                 + juce::String((long) j.getNumBytesAsUTF8())
+                 + " targets=" + juce::String((int) cfg_.targets.size())
+                 + " routes=" + juce::String((int) cfg_.routes.size()));
     }
     void setStateInformation(const void* data, int sizeInBytes) override {
         fieldLog("DBG-STATE setStateInformation called bytes=" + juce::String(sizeInBytes));

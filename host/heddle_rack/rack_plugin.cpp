@@ -235,8 +235,20 @@ static bool hostPrefixAlive(const std::string& prefix) {
     const HANDLE h = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE,
                                    (DWORD)pid);
     if (h == nullptr) return false;
+    // 0.1.23: pid-reuse guard (same as control's regPidAlive) -- a recycled
+    // pid must not make a stale entry look alive.
+    wchar_t img[520] = {};
+    DWORD n = 519;
+    bool ok = false;
+    if (::QueryFullProcessImageNameW(h, 0, img, &n) != 0) {
+        const std::wstring w(img);
+        const size_t slash = w.find_last_of(L"\\/");
+        const std::wstring base =
+            (slash == std::wstring::npos) ? w : w.substr(slash + 1);
+        ok = (_wcsicmp(base.c_str(), L"heddle-host.exe") == 0);
+    }
     ::CloseHandle(h);
-    return true;
+    return ok;
 #else
     (void)prefix;
     return false;
