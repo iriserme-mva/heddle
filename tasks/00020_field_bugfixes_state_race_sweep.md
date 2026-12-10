@@ -29,3 +29,22 @@ Spec (user, 2026-12-09, verbatim):
 ## Ship
 MSI 27,115,520 B; 7z 20,261,713 B sha `aa5f6dec2b14…`; email verified
 (send_0122_ship.py).
+
+## Addendum (0.1.23, `ac35fff`): the game found the real root cause
+
+User invited a clue-driven re-verification ("don't egoistically hold on to
+your current solution"). Re-checking the 0.1.22 sweep found:
+
+1. **2-field entry parse hole = the phantoms.** Unnamed chains write
+   "port,pid"; the control parser read pid only between the first two
+   commas → pid=0 → `regPidAlive(0)` trusts → immortal "live" entries.
+   Present since 0.1.19's `enumerateLiveHosts`. Fixed (pid parsed to
+   end-of-string, matching the rack's `registryHostEntry` rule).
+2. **pid-reuse hole.** `OpenProcess` passes on recycled pids; added
+   image-name check (heddle-host.exe) to control + rack liveness.
+3. **Bug 3's unverified assumption.** getStateInformation was silent —
+   added the save-side DBG-STATE log; the pair settles whether Ableton
+   persists at all.
+
+Live verification matrix (seeded registry): 2-field+killed → DEAD swept;
+3-field+recycled pid (explorer) → DEAD swept; real host 9100 → LIVE kept.

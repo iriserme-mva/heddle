@@ -3,6 +3,44 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.23 shipped: the game found the real phantom-entry root cause (2026-12-10)
+
+- ✅ **0.1.23 (`ac35fff`) shipped** — MSI 27,115,520 B-ish (20259348 B 7z),
+  7z 20,259,348 B sha `a033ea80dd88d049…`, emailed (probe→IMAP→Sent).
+  Supersedes 0.1.22.
+- **User's "game" directive** (verbatim): "I give you few more cueus, and
+  you verify if your current solution is still valid, or there is some
+  different problem ok? Don't egoistically hold on to your current
+  solution, let it go…" — re-verification of the 0.1.22 fix found the
+  ACTUAL root cause the 0.1.22 sweep missed.
+- **ROOT CAUSE (fake entries)**: hosts with an EMPTY chain name write the
+  registry entry as 2 fields ("port,pid"); control's `enumerateHostEntries`
+  parsed the pid only between the first two commas → pid=0 →
+  `regPidAlive(0)` "trusts" → every unnamed host was an IMMORTAL phantom
+  (live forever, never swept). The hole existed since 0.1.19's
+  `enumerateLiveHosts` (same parse pattern); the rack's
+  `registryHostEntry` always had it right (`pEnd = npos ? size : comma2`).
+  Fix: parse pid to end-of-string when no second comma. Live-verified
+  matrix: 2-field+killed host → DEAD swept; 3-field+recycled pid
+  (explorer.exe) → DEAD swept; real host on 9100 → LIVE kept.
+- **pid-reuse guard** (control `regPidAlive` + rack `hostPrefixAlive`):
+  bare `OpenProcess` passes on recycled pids → now requires
+  `QueryFullProcessImageNameW` basename == heddle-host.exe (case-
+  insensitive).
+- **Save-side state log**: `getStateInformation` now logs
+  `DBG-STATE getStateInformation bytes=N targets=X routes=Y` (the load side
+  already logged). One field session shows whether Ableton persists state
+  at all — the open question behind "table resets" (editor races fixed in
+  0.1.22 regardless).
+- **Gates**: build RC=0, core tests pass, live sweep matrix, dark 0,
+  preserve 30/30, bld=0.1.23 banner.
+- **Open items for the user's cue round**: (1) the `reg-table on open:`
+  dump shows exactly what was in the table at his click; (2) the DBG-STATE
+  save/load pair settles bug 3; (3) `discover: querying …` + NO REPLY/N
+  params lines settle bug 2. A live host still getting NO REPLY would
+  point at the host's /chain/query responder (verified present in code +
+  bridge_test #5, but not field-exercised since the rename).
+
 ## 0.1.22 shipped: field-bug fixes from the first 0.1.2x Ableton session (2026-12-09)
 
 - ✅ **0.1.22 (`47efba7`) shipped** — MSI 27,115,520 B, 7z 20,261,713 B sha
