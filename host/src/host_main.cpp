@@ -123,6 +123,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#endif
 #include <map>
 #include <memory>
 #include <string>
@@ -183,14 +187,64 @@ namespace osc_addr = heddle::osc_addr;
 
 namespace {
 
+// 0.1.24: file tee. Hidden spawns (rack launcher: CREATE_NO_WINDOW) and
+// double-click runs leave NO stderr, so field errors ("OSC bind failed"
+// especially -- a port clash makes the host exit instantly and silently)
+// were unrecoverable. Every logInfo/logErr line ALSO appends to
+// <HEDDLE_LOGDIR or ~/Heddle>/host-<pid>.log (per-pid file: no unbounded
+// growth, no rotation needed).
+static std::string hostLogPath() {
+    static std::string cached;
+    if (!cached.empty()) return cached;
+    std::string dir;
+#if JUCE_WINDOWS
+    char buf[1024] = {};
+    if (::GetEnvironmentVariableA("HEDDLE_LOGDIR", buf, (DWORD)sizeof buf) > 0 &&
+        buf[0])
+        dir = buf;
+    if (dir.empty()) {
+        const char* up = ::getenv("USERPROFILE");
+        dir = up ? (std::string(up) + "\\Heddle") : std::string("Heddle");
+    }
+    ::CreateDirectoryA(dir.c_str(), nullptr);  // no-op when it exists
+#else
+    const char* home = ::getenv("HOME");
+    dir = home ? (std::string(home) + "/Heddle") : std::string("/tmp");
+    ::mkdir(dir.c_str(), 0755);
+#endif
+    if (!dir.empty() && dir.back() != '\\' && dir.back() != '/')
+        dir += (dir.find('\\') != std::string::npos) ? "\\" : "/";
+    cached = dir + "host-" + std::to_string((long)::GetCurrentProcessId()) + ".log";
+    return cached;
+}
+
+static void logTee(const char* level, const std::string& msg) {
+    std::time_t tt = std::time(nullptr);
+    std::tm tmv;
+#if JUCE_WINDOWS
+    localtime_s(&tmv, &tt);
+#else
+    localtime_r(&tt, &tmv);
+#endif
+    char ts[32];
+    std::strftime(ts, sizeof ts, "%Y-%m-%d %H:%M:%S", &tmv);
+    FILE* f = std::fopen(hostLogPath().c_str(), "a");
+    if (f != nullptr) {
+        std::fprintf(f, "%s %s %s\n", ts, level, msg.c_str());
+        std::fclose(f);
+    }
+}
+
 void logInfo(const std::string& msg) {
     std::fprintf(stderr, "[heddle-host] %s\n", msg.c_str());
     std::fflush(stderr);
+    logTee("INFO ", msg);
 }
 
 void logErr(const std::string& msg) {
     std::fprintf(stderr, "[heddle-host] ERROR: %s\n", msg.c_str());
     std::fflush(stderr);
+    logTee("ERROR", msg);
 }
 
 // 0.1.16f: is there a console/stdin to prompt on? Windows: a real stdin
@@ -209,7 +263,7 @@ bool stdinIsConsole() {
 // 0.1.17 build token (product version 0.1.17 -- the rename round: HeddleRack
 // -> HeddleControl, HeddleLink -> HeddleRack; letters tracked fix rounds
 // before the version bump -- same convention as the plugin's kBuildRevision).
-static const char kBuildTag[] = "0.1.23";
+static const char kBuildTag[] = "0.1.24";
 
 // 0.1.17: host registry table -- HKCU\Software\Heddle\Hosts, value name =
 // this host's --ring prefix, data = "<boundPort>,<pid>". The bridge launcher
@@ -246,6 +300,10 @@ static void writeHostRegistry(const std::string& valueName, int port,
                      reinterpret_cast<const BYTE*>(data.c_str()),
                      static_cast<DWORD>((data.size() + 1) * sizeof(wchar_t)));
     ::RegCloseKey(k);
+    logInfo("registry: published " + valueName + " = " +
+            std::to_string(port) + "," +
+            std::to_string((long)::GetCurrentProcessId()) +
+            (name.empty() ? std::string() : "," + name));
 #else
     (void)valueName; (void)port; (void)name;
 #endif
@@ -419,6 +477,14 @@ public:
     ~HeddleHost() override { stopAll(); }
 
     int run(int argc, char** argv) {
+        // 0.1.24: launch forensics -- the exact invocation, logged BEFORE
+        // anything can fail (parseArgs usage errors included).
+        {
+            std::string argStr;
+            for (int i = 1; i < argc; ++i) { argStr += argv[i]; argStr += ' '; }
+            logInfo("launch: pid=" + std::to_string((long)::GetCurrentProcessId())
+                    + " args:" + argStr);
+        }
         if (!parseArgs(argc, argv))
             return 1;
         if (args_.printVersion)
@@ -900,8 +966,21 @@ private:
                              : ((args_.oscPort > 0) ? args_.oscPort
                                                     : ((cfg_.osc.port > 0) ? cfg_.osc.port : 9001));
         bindHost_ = cfg_.osc.bindHost.empty() ? std::string("127.0.0.1") : cfg_.osc.bindHost;
-        if (!osc_.bind(bindHost_, port, &oscErr_))
+        // 0.1.24: say WHICH port and WHERE it came from -- the field report
+        // "not real 9100" was a port-expectation gap (auto-start hosts are
+        // ephemeral; manual hosts use the chain config's port, fallback
+        // 9001 -- 9100 only ever lived in the rack settings UI).
+        logInfo("osc: bind " + bindHost_ + ":" + std::to_string(port) +
+                (args_.oscPortExplicit ? " (source: --osc-port; 0=ephemeral)"
+                 : (args_.oscPort > 0 ? " (source: --osc-port)"
+                  : (cfg_.osc.port > 0 ? " (source: chain config osc.port)"
+                                       : " (source: default 9001)"))));
+        if (!osc_.bind(bindHost_, port, &oscErr_)) {
+            logErr("OSC bind FAILED on " + bindHost_ + ":" + std::to_string(port) +
+                   " (" + oscErr_ + ") -- another process holds the port? "
+                   "exiting; nothing registered, nothing listening.");
             return false;
+        }
         writeHostRegistry(args_.ringPrefix, osc_.localPort(), cfg_.name);   // 0.1.17 handshake (+0.1.19 name)
         return true;
     }

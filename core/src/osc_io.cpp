@@ -105,7 +105,16 @@ bool OscUdp::bind(const std::string& host, int port, std::string* err) {
         return false;
     }
     int one = 1;
+#if !defined(_WIN32)
+    // 0.1.24: Windows SO_REUSEADDR means "MULTIPLE LIVE BINDERS allowed" --
+    // two hosts could silently share one UDP port (delivery roulette),
+    // turning a port clash into invisible misrouting (field report: a
+    // manual host "wouldn't answer" while a stale holder existed). POSIX
+    // keeps the flag (harmless there: no live double-bind for unicast UDP).
     ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (const char*)&one, sizeof one);
+#else
+    (void)one;   // Windows: exclusive bind -> honest "bind failed" + exit
+#endif
     struct sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_port = htons(uint16_t(port));

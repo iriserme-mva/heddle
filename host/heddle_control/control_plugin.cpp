@@ -64,7 +64,7 @@ inline juce::String jstr(const std::string& x) { return juce::String::fromUTF8(x
 // banner version, the PE version resource and the MSI product version all
 // carry the same number (0.1.14/.b/.c used to share one product version,
 // so the banner was the only way to tell builds apart - kept as history).
-static const char* kBuildRevision = "0.1.23";
+static const char* kBuildRevision = "0.1.24";
 
 // ---------------------------------------------------------------------------
 // Field-forensics log (0.1.12): the 0.1.11 drag guard was falsified in the
@@ -333,6 +333,13 @@ public:
         cfg_.listenPort = 9100;
         cfg_.listenHost = "0.0.0.0";
         cfg_.mode = "only-control";
+        // 0.1.24: file-based settings -- Ableton Live did NOT persist the
+        // processor state at all (field report 2026-12-09: "Ableton didn't
+        // persist anything"), so the table reset on every reopen. Order:
+        // defaults < settings file < preconfig env (loader tests). VST3
+        // state still wins where a host provides it (setStateInformation
+        // -> resyncFromState -> re-save).
+        loadSettingsFile();
         // Loader preconfig (heddle_loader.exe): JUCE's VST3 host wrapper
         // swallows setStateInformation, so the loader injects its JSON via
         // this env var instead (see loader.cpp preJson). Never set in a DAW.
@@ -437,6 +444,40 @@ public:
         }
     }
 
+    // ---- 0.1.24: file-based settings (Ableton persistence workaround) ----
+    // ~/HeddleControl/settings.json, mirroring the rack's proven
+    // ~/HeddleBridge/settings.json pattern. Multi-instance: ONE shared
+    // file, last writer wins (same semantics as the rack settings).
+    static juce::File settingsFile() {
+        return juce::File::getSpecialLocation(juce::File::userHomeDirectory)
+            .getChildFile("HeddleControl")
+            .getChildFile("settings.json");
+    }
+
+    void loadSettingsFile() {
+        const juce::File f = settingsFile();
+        if (!f.existsAsFile()) return;
+        ProxyConfig next;
+        std::string err;
+        if (!proxy::parse(f.loadFileAsString().toStdString(), next, &err)) {
+            fieldLog("settings file: parse FAILED (" + juce::String(err.c_str())
+                     + ") -- keeping defaults");
+            return;
+        }
+        cfg_ = std::move(next);
+        fieldLog("settings file: loaded " + juce::String((int) cfg_.targets.size())
+                 + " target(s), " + juce::String((int) cfg_.routes.size())
+                 + " route(s), listen " + juce::String(cfg_.listenHost.c_str())
+                 + ":" + juce::String(cfg_.listenPort));
+    }
+
+    void storeSettingsFile() {
+        const juce::File f = settingsFile();
+        f.getParentDirectory().createDirectory();
+        if (!f.replaceWithText(jstr(proxy::dump(cfg_))))
+            fieldLog("settings file: SAVE FAILED (" + f.getFileName() + ")");
+    }
+
     // (Re)bind with the current config. Called by the editor on APPLY / mode
     // change / discovered-route insertion.
     void commitConfig(const juce::String& label) {
@@ -451,6 +492,7 @@ public:
         } else {
             statusMsg_ = label + " (" + cfg_.mode + ")";
         }
+        storeSettingsFile();   // 0.1.24: every commit hits the file
     }
 
     ProxyConfig cfg_;
@@ -2113,6 +2155,7 @@ private:
         // Snapshot NOW so the next 4 Hz tick is a no-op until the user edits.
         lastSnap_ = fieldSnapshot();
         refreshLayout();
+        owner_.storeSettingsFile();   // 0.1.24: file mirrors loaded state
         fieldLog("resync: editor rebuilt from state ("
                  + juce::String((int) c.targets.size()) + " target(s), "
                  + juce::String((int) c.routes.size()) + " route(s))");
@@ -2185,6 +2228,9 @@ private:
         }
         owner_.cfg_.routes = std::move(rs);
         (void) err;
+        // 0.1.24: every committed edit persists to the settings file (the
+        // DAW may never return state -- see loadSettingsFile).
+        owner_.storeSettingsFile();
     }
 
     void buildTargets() {
