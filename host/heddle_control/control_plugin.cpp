@@ -64,7 +64,7 @@ inline juce::String jstr(const std::string& x) { return juce::String::fromUTF8(x
 // banner version, the PE version resource and the MSI product version all
 // carry the same number (0.1.14/.b/.c used to share one product version,
 // so the banner was the only way to tell builds apart - kept as history).
-static const char* kBuildRevision = "0.1.24";
+static const char* kBuildRevision = "0.1.25";
 
 // ---------------------------------------------------------------------------
 // Field-forensics log (0.1.12): the 0.1.11 drag guard was falsified in the
@@ -330,16 +330,28 @@ public:
         // message thread (see timerCallback) so a throwaway instance created
         // during VST3 factory enumeration never binds a socket or touches
         // the audio thread.
-        cfg_.listenPort = 9100;
-        cfg_.listenHost = "0.0.0.0";
-        cfg_.mode = "only-control";
-        // 0.1.24: file-based settings -- Ableton Live did NOT persist the
-        // processor state at all (field report 2026-12-09: "Ableton didn't
-        // persist anything"), so the table reset on every reopen. Order:
-        // defaults < settings file < preconfig env (loader tests). VST3
-        // state still wins where a host provides it (setStateInformation
-        // -> resyncFromState -> re-save).
-        loadSettingsFile();
+        // 0.1.24/0.1.25: file-based settings keyed by the per-project
+        // CONFIG SLOT. Order: defaults < slot file < preconfig env (loader
+        // tests). VST3 state still wins where a host provides it
+        // (setStateInformation -> resyncFromState -> re-save).
+        resetDefaults();
+        slotParam_ = new juce::AudioParameterInt(
+            juce::ParameterID("heddle.ctl.slot", 1), "Config Slot", 0, 99, 0);
+        addParameter(slotParam_);
+        {
+            const auto es = juce::SystemStats::getEnvironmentVariable(
+                "HEDDLE_CONTROL_SLOT", "");
+            if (!es.isEmpty()) {
+                const int s = juce::jlimit(0, 99, es.getIntValue());
+                // setValueNotifyingHost takes the NORMALISED (0..1) value --
+                // passing the raw number clamps to 1.0 -> raw max (field
+                // test: env slot 3 became "slot -> 99").
+                slotParam_->setValueNotifyingHost(
+                    slotParam_->convertTo0to1((float) s));
+                slotLoaded_ = s;
+            }
+        }
+        loadSettingsFile(slotLoaded_, false);
         // Loader preconfig (heddle_loader.exe): JUCE's VST3 host wrapper
         // swallows setStateInformation, so the loader injects its JSON via
         // this env var instead (see loader.cpp preJson). Never set in a DAW.
@@ -411,6 +423,13 @@ public:
     // MessageManager is up and state has been applied), then drains.
     // ------------------------------------------------------------------
     void timerCallback() override {
+        // 0.1.25: poll the CONFIG SLOT parameter (host restore or editor
+        // field) -- an int compare per 5 ms tick, switches tables on change.
+        if (slotParam_ != nullptr) {
+            const int want = juce::jlimit(0, 99,
+                                          (int) std::lround(slotParam_->get()));
+            if (want != slotLoaded_) switchSlot(want);
+        }
         if (!engine_.running())
             ensureStarted();
         engine_.pump();
@@ -448,34 +467,66 @@ public:
     // ~/HeddleControl/settings.json, mirroring the rack's proven
     // ~/HeddleBridge/settings.json pattern. Multi-instance: ONE shared
     // file, last writer wins (same semantics as the rack settings).
-    static juce::File settingsFile() {
-        return juce::File::getSpecialLocation(juce::File::userHomeDirectory)
-            .getChildFile("HeddleControl")
-            .getChildFile("settings.json");
+    void resetDefaults() {
+        cfg_.listenPort = 9100;
+        cfg_.listenHost = "0.0.0.0";
+        cfg_.mode = "only-control";
+        cfg_.targets.clear();
+        cfg_.routes.clear();
     }
 
-    void loadSettingsFile() {
-        const juce::File f = settingsFile();
-        if (!f.existsAsFile()) return;
+    // 0.1.25: slot 0 keeps the 0.1.24 file name (transparent migration);
+    // slot N lives in slot-<N>.json -- one table per Ableton project.
+    static juce::File settingsFileForSlot(int slot) {
+        const juce::File dir = juce::File::getSpecialLocation(
+            juce::File::userHomeDirectory).getChildFile("HeddleControl");
+        return slot <= 0 ? dir.getChildFile("settings.json")
+                         : dir.getChildFile("slot-" + juce::String(slot) + ".json");
+    }
+
+    void loadSettingsFile(int slot, bool resetIfMissing) {
+        if (resetIfMissing) resetDefaults();
+        const juce::File f = settingsFileForSlot(slot);
+        if (!f.existsAsFile()) {
+            if (slot != 0)
+                fieldLog("settings slot " + juce::String(slot)
+                         + ": no file -- defaults");
+            return;
+        }
         ProxyConfig next;
         std::string err;
         if (!proxy::parse(f.loadFileAsString().toStdString(), next, &err)) {
             fieldLog("settings file: parse FAILED (" + juce::String(err.c_str())
-                     + ") -- keeping defaults");
+                     + ") -- keeping current");
             return;
         }
         cfg_ = std::move(next);
-        fieldLog("settings file: loaded " + juce::String((int) cfg_.targets.size())
-                 + " target(s), " + juce::String((int) cfg_.routes.size())
-                 + " route(s), listen " + juce::String(cfg_.listenHost.c_str())
-                 + ":" + juce::String(cfg_.listenPort));
+        fieldLog("settings slot " + juce::String(slot) + ": loaded "
+                 + juce::String((int) cfg_.targets.size()) + " target(s), "
+                 + juce::String((int) cfg_.routes.size()) + " route(s), listen "
+                 + juce::String(cfg_.listenHost.c_str()) + ":"
+                 + juce::String(cfg_.listenPort));
     }
 
     void storeSettingsFile() {
-        const juce::File f = settingsFile();
+        const juce::File f = settingsFileForSlot(slotLoaded_);
         f.getParentDirectory().createDirectory();
         if (!f.replaceWithText(jstr(proxy::dump(cfg_))))
             fieldLog("settings file: SAVE FAILED (" + f.getFileName() + ")");
+    }
+
+    // 0.1.25: the host restores the slot parameter with the project (and
+    // the editor's SLOT field writes it) -- poll in the 200 Hz timer and
+    // switch tables: load the new slot, resync a live editor, restart the
+    // engine on the new config. Edits to the OLD slot were already saved
+    // on every commit, so no save happens here (and a host-driven restore
+    // can never clobber the target slot's file).
+    void switchSlot(int k) {
+        fieldLog("slot -> " + juce::String(k));
+        slotLoaded_ = k;
+        loadSettingsFile(k, true);
+        applyStateToEditor();
+        commitConfig("slot " + juce::String(k));
     }
 
     // (Re)bind with the current config. Called by the editor on APPLY / mode
@@ -510,6 +561,15 @@ public:
     // 0.1.22: the live editor (state-resync target) + out-of-line notify.
     ProxyEditor* editor_ = nullptr;
     void applyStateToEditor();
+
+    // 0.1.25: per-project CONFIG SLOT. Ableton persisted neither the state
+    // blob (field report) nor -- possibly -- anything else, but device
+    // PARAMETERS are what Live always stores with a project, so the slot
+    // number rides a parameter: one table per project, keyed by the number
+    // the user assigns (0 = legacy settings.json). Public: the editor
+    // reads/writes it.
+    juce::AudioParameterInt* slotParam_ = nullptr;
+    int slotLoaded_ = 0;
 
     void getStateInformation(juce::MemoryBlock& dest) override {
         const juce::String j = jstr(proxy::dump(cfg_));
@@ -1319,6 +1379,31 @@ public:
         styleInput(hostEd_);
         addAndMakeVisible(hostEd_);
 
+        // 0.1.25: SLOT -- one table per Ableton project. The number lives
+        // in a host-visible parameter (Live persists parameters with the
+        // project); the field commits on focus loss and the 5 ms processor
+        // poll switches the table.
+        slotLbl_ = new juce::Label("sl", "SLOT");
+        styleFaintLabel(slotLbl_);
+        addAndMakeVisible(slotLbl_);
+        slotEd_ = new juce::TextEditor("sle");
+        slotEd_->setText(juce::String(owner_.slotParam_ != nullptr
+                                          ? owner_.slotParam_->get() : 0));
+        slotEd_->setJustification(juce::Justification::centredLeft);
+        styleInput(slotEd_);
+        slotEd_->setTooltip("Per-project table slot (0 = default settings.json). "
+                            "Give every Ableton project its own number; the "
+                            "targets, routes and listen fields follow it.");
+        slotEd_->onFocusLost = [this] {
+            const int v = juce::jlimit(0, 99, slotEd_->getText().getIntValue());
+            slotEd_->setText(juce::String(v));
+            if (owner_.slotParam_ != nullptr)
+                // Normalised (0..1) -- see the ctor env hook note.
+                owner_.slotParam_->setValueNotifyingHost(
+                    owner_.slotParam_->convertTo0to1((float) v));
+        };
+        addAndMakeVisible(slotEd_);
+
         // Global lock switch (prevents accidental edits, #6): ON disables
         // every input and rejects drag drops; the user asked for it together
         // with the drag-and-drop route filling.
@@ -1340,6 +1425,12 @@ public:
         // (getStateInformation) always captures the latest content (#9).
         // The ENGINE is only restarted on APPLY (commitConfig), so this is
         // cheap and never disturbs a running engine.
+        // 0.1.25: pin the snapshot BEFORE the first tick. The fields were
+        // just built FROM cfg_, so there is nothing to sync until the user
+        // edits -- an unpinned (empty) lastSnap_ made tick #1 run
+        // readInputs() and immediately re-save cfg_, which clobbered the
+        // settings file whenever cfg_ was transient (loader preconfig).
+        lastSnap_ = fieldSnapshot();
         startTimerHz(4);
         applyLock();
         refreshStatus();
@@ -1412,6 +1503,7 @@ public:
         const bool on = locked_;
         if (listenEd_ != nullptr) listenEd_->setReadOnly(on);
         if (hostEd_ != nullptr) hostEd_->setReadOnly(on);
+        if (slotEd_ != nullptr) slotEd_->setReadOnly(on);
         for (size_t i = 0; i < targetIp_.size(); ++i) {
             if (targetIp_[i] != nullptr) targetIp_[i]->setReadOnly(on);
             if (targetPort_[i] != nullptr) targetPort_[i]->setReadOnly(on);
@@ -1590,6 +1682,9 @@ public:
         listenEd_->setBounds(420, 66, 74, 24);
         hostLbl_->setBounds(512, 68, 92, 20);
         hostEd_->setBounds(612, 66, 96, 24);
+        // 0.1.25: the empty strip between the title row and the mode row.
+        slotLbl_->setBounds(320, 40, 56, 18);
+        slotEd_->setBounds(380, 38, 56, 22);
 
         // ---- Scrollable content (viewport below the band) ------------------
         // content_ owns the targets/routes/discover/learn controls; position
@@ -2149,6 +2244,10 @@ private:
                 routeK_[i]->setText(juce::String(), juce::dontSendNotification);
             }
         }
+        // Slot display (0.1.25): the parameter is the source of truth.
+        if (slotEd_ != nullptr && owner_.slotParam_ != nullptr)
+            slotEd_->setText(juce::String((int) owner_.slotParam_->get()),
+                             juce::dontSendNotification);
         // Listen fields.
         listenEd_->setText(juce::String(c.listenPort), juce::dontSendNotification);
         hostEd_->setText(jstr(c.listenHost), juce::dontSendNotification);
@@ -2539,6 +2638,9 @@ private:
     juce::TextEditor* listenEd_ = nullptr;
     juce::Label* hostLbl_ = nullptr;
     juce::TextEditor* hostEd_ = nullptr;
+    // 0.1.25: per-project config slot (commits to the host parameter).
+    juce::Label* slotLbl_ = nullptr;
+    juce::TextEditor* slotEd_ = nullptr;
     HeddleButton* lockBtn_ = nullptr;
     bool locked_ = false;
     HeddleContent* content_ = nullptr;
