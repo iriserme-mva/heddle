@@ -3,6 +3,35 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.26 shipped: embedded CPU logging + TWO measured CPU bugs fixed (2026-12-10)
+
+- ✅ **0.1.26 shipped** — build-time `889b957` = amended **`12959df`**
+  (cpustats.hpp missed by `git add -u`, amended pre-push; content
+  identical). 7z 20,271,559 B sha `493fe8cd92288640…`, emailed
+  (probe→IMAP→Sent). Record: `tasks/00023_cpu_logging_measured_bugs.md`.
+- **User ask**: "embed logging of CPU usage for each module and tool"
+  (follow-up to the cue-4 loops audit). `cpustats.hpp`: named
+  work-interval slots (~50 ns/section, audio-safe); `CPU-STATS` lines
+  every 10 s into each module's log; env `HEDDLE_CPULOG=0` /
+  `HEDDLE_CPULOG_SEC`. Host adds process totals (GetProcessTimes).
+- **BUG 1 (host)**: RingPump idle path re-anchored `target = now` →
+  inner sleep broke instantly → **idle host spun a full core** (measured
+  ~100% user, sections <0.5%; every orphaned host = 1 core — likely the
+  machine heat after crashes). Fixed: idle path sleeps 2 ms chunks.
+  Verified: process=0.00% idle, per-thread zero growth.
+- **BUG 2 (rack)**: lazy ring attach retried `open(...,100ms)` per ring
+  unconditionally → **200 ms/s of the DAW's shared message thread
+  blocked** while no host existed (procTimer=217.51ms/s=21.75% — a
+  candidate Ableton-jank contributor). Fixed: gated on host liveness.
+  Verified: 4.10ms/s (0.41%), 53× reduction.
+- **Baselines (data, not opinion)**: ctl timer 0.15% / pump 0.13% /
+  uiTick 0.06%; host oscTimer 0.25%, idle process 0.00%; rack 0.41%.
+  The cue-4 audit's "no heavy loops" was WRONG for both bugs above —
+  code-reading missed timing bugs behind honest comments; measurement
+  found them in one session.
+- **Gates**: build green, core tests pass, dark 0, preserve 30/30,
+  all three modules live-verified incl. external per-thread sampling.
+
 ## 0.1.25 shipped: per-project tables via CONFIG SLOT (2026-12-10)
 
 - ✅ **0.1.25 (`9ed469a`) shipped** — 7z 20,257,240 B sha
