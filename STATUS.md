@@ -3,6 +3,30 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.28 shipped: host lifecycle per user spec (window close persists, DAW-death self-close) + named target dropdowns (2026-12-11)
+
+- ✅ **0.1.28 (`29905a9`) shipped** — 7z 20,282,547 B sha
+  `9281695107fa84b9…`, emailed (probe→IMAP→Sent). Record:
+  `tasks/00025_lifecycle_parent_watch_named_dropdowns.md`.
+- **Lifecycle** (user spec): editor-window close no longer byes the host
+  (the 0.1.16f bye-on-window-close WAS the reported bug — host died and
+  reopening never recovered); processor-destruction bye kept (unload /
+  removal / project close → auto-close per checkbox); NEW `--parent-pid`
+  watch — the rack passes the DAW's pid, the host self-closes gracefully
+  (registry cleaned) when it is gone: clean exit, crash or kill. Live-
+  verified: kill-with-open-handle (zombie) → exit in 0.1 s (exit-code
+  check, not handle existence — OpenProcess lies for zombies); loader
+  crash-sim → auto-started host gone ~1 s with `--parent-pid` on its
+  command line and `LifecycleTest` in the registry.
+- **Limitation**: device BYPASS is not detectable via VST3 — host
+  persists while "turned off" unless Ableton tears the instance down.
+- **Named dropdowns**: route TGT combos + DISCOVER combo show target
+  NAMES (fallback "t<N>"); selection values stay row indices; rebuild
+  now also fires after discovery appends and state resync.
+- **Format trap (documented)**: rack `~/HeddleBridge/settings.json` is
+  key=value; Control `~/HeddleControl/settings.json` is JSON — seeding
+  the wrong format loads empty (cost two test runs).
+
 ## 0.1.27 shipped: user field logs confirmed persistence+discovery; 95%-core host bug fixed; TouchOSC arrival probe (2026-12-11)
 
 - ✅ **0.1.27 (`4a0fdb6`) shipped** — 7z 20,273,296 B sha
