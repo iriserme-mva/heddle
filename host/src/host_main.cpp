@@ -370,7 +370,7 @@ bool stdinIsConsole() {
 // 0.1.17 build token (product version 0.1.17 -- the rename round: HeddleRack
 // -> HeddleControl, HeddleLink -> HeddleRack; letters tracked fix rounds
 // before the version bump -- same convention as the plugin's kBuildRevision).
-static const char kBuildTag[] = "0.1.26";
+static const char kBuildTag[] = "0.1.27";
 
 // 0.1.17: host registry table -- HKCU\Software\Heddle\Hosts, value name =
 // this host's --ring prefix, data = "<boundPort>,<pid>". The bridge launcher
@@ -918,7 +918,14 @@ public:
                 curveAutomationTick();
             }
         }
-        {
+        // 0.1.27: the chain model exists for the --gui window ONLY. Field
+        // data (2026-12-11, user's 517-param chain): refreshModel+guiPull
+        // ran EVERY 5 ms tick with no GUI open and burned ~95% of a core
+        // (CPU-STATS model=956ms/s). Gated on the window; while open,
+        // refreshed at 10 Hz (a param list does not need 200 Hz -- 517
+        // params x ~40us poll would still cost ~20% of a core at tick rate).
+        if (guiWindow_ != nullptr && nowMs - lastGuiRefreshMs_ >= 100) {
+            lastGuiRefreshMs_ = nowMs;
             heddle::CpScope _cpModel(cphost::S.model);
             refreshModel();
             guiPull();
@@ -1100,7 +1107,8 @@ private:
         // ephemeral; manual hosts use the chain config's port, fallback
         // 9001 -- 9100 only ever lived in the rack settings UI).
         logInfo("osc: bind " + bindHost_ + ":" + std::to_string(port) +
-                (args_.oscPortExplicit ? " (source: --osc-port; 0=ephemeral)"
+                (args_.oscPortExplicit
+                     ? " (source: --osc-port; 0=ephemeral -> real port in the ready line)"
                  : (args_.oscPort > 0 ? " (source: --osc-port)"
                   : (cfg_.osc.port > 0 ? " (source: chain config osc.port)"
                                        : " (source: default 9001)"))));
@@ -2172,6 +2180,8 @@ private:
     std::map<std::pair<int, std::string>, bool> userLocked_;
 
     std::unique_ptr<HeddleHostWindow> guiWindow_;
+    // 0.1.27: 10 Hz gate for the GUI-only model refresh (see timerCallback).
+    int64_t lastGuiRefreshMs_ = 0;
 
     std::atomic<bool> quit_{false};
     bool running_ = false;

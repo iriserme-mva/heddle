@@ -65,7 +65,7 @@ inline juce::String jstr(const std::string& x) { return juce::String::fromUTF8(x
 // banner version, the PE version resource and the MSI product version all
 // carry the same number (0.1.14/.b/.c used to share one product version,
 // so the banner was the only way to tell builds apart - kept as history).
-static const char* kBuildRevision = "0.1.26";
+static const char* kBuildRevision = "0.1.27";
 
 // ---------------------------------------------------------------------------
 // Field-forensics log (0.1.12): the 0.1.11 drag guard was falsified in the
@@ -241,6 +241,12 @@ struct Slots {
 Slots S;
 std::int64_t lastMs = 0;
 int intervalSec = -1;
+// 0.1.27: OSC arrival probe state (the definitive "did the surface's
+// packets reach the socket" answer for the TouchOSC-learn-silence report).
+long long rxSeen = 0;          // engine received() mirror (engine resets it)
+std::int64_t rxLastMs = 0;     // wall clock of the last arrival
+juce::String rxLastAddr;       // newest address seen
+int rxFirstLogged = 0;         // FIRST-arrival log fires once per process
 }
 
 static void cpFlushCtl() {
@@ -274,6 +280,16 @@ static void cpFlushCtl() {
             line += " " + juce::String(r.name) + "=" + juce::String(msps, 2)
                     + "ms/s(" + juce::String(msps / 10.0, 2) + "%,n="
                     + juce::String(n) + ")";
+    }
+    // 0.1.27: OSC arrival stats on the same line -- "oscRecv=N last=/addr
+    // ageMs=X" or the flat silence statement.
+    if (cpctl::rxLastMs != 0) {
+        line += " oscRecv=" + juce::String(cpctl::rxSeen)
+                + " last=" + cpctl::rxLastAddr
+                + " ageMs=" + juce::String(juce::Time::getMillisecondCounter()
+                                           - cpctl::rxLastMs);
+    } else {
+        line += " oscRecv=0 (NO OSC ever received on the listen socket)";
     }
     fieldLog(line);
 }
@@ -495,6 +511,30 @@ public:
         {
             heddle::CpScope _cpPump(cpctl::S.pump);
             engine_.pump();
+        }
+        // 0.1.27: OSC arrival probe. Field report 2026-12-11: TouchOSC on
+        // the same machine, destination 127.0.0.1:9100, engine listening --
+        // yet ZERO learn rows. The probe makes arrival (or silence) visible:
+        // FIRST arrival logs immediately; count/last-addr/age ride every
+        // CPU-STATS line. received() is per engine lifetime (start() zeroes
+        // it), so a shrink just re-syncs the mirror.
+        {
+            const long long rx = engine_.received();
+            if (rx != cpctl::rxSeen) {
+                const bool grew = rx > cpctl::rxSeen;
+                cpctl::rxSeen = rx;
+                if (grew) {
+                    cpctl::rxLastMs = juce::Time::getMillisecondCounter();
+                    const auto& rec = engine_.recent();
+                    cpctl::rxLastAddr = rec.empty() ? juce::String()
+                                                    : jstr(rec.front().addr);
+                    if (cpctl::rxFirstLogged == 0) {
+                        cpctl::rxFirstLogged = 1;
+                        fieldLog("osc-recv FIRST: " + cpctl::rxLastAddr
+                                 + " (total=" + juce::String(rx) + ")");
+                    }
+                }
+            }
         }
         cpFlushCtl();
     }
