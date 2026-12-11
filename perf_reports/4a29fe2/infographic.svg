@@ -1,0 +1,125 @@
+<svg width="1600" height="900" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<rect width="1600" height="900" fill="#0b0f1a"/>
+<text x="60" y="82" fill="#eef2fb" font-size="30" font-weight="700" text-anchor="start">Heddle perf — commit 4a29fe2</text>
+<text x="60" y="114" fill="#8f9cbd" font-size="15" text-anchor="start">ci_run n/a · platforms ubuntu-latest · windows-latest · macos-15 · generated 2026-12-11 17:24 UTC · heddle_osc_perf schema 1</text>
+<text x="60" y="146" fill="#5f6c88" font-size="13.5" text-anchor="start">6 JSON runs  ·  3 platforms  ·  codec p99 avg 45.04 µs  ·  param p99 avg 0.3087 µs  ·  codec 131.1 MB/s  ·  max reliable 5000 sets/s (host)</text>
+<rect x="60" y="172" width="1480" height="72" rx="12" fill="#0f2b26" stroke="#1f5a4c" stroke-width="1.5"/>
+<text x="88" y="203" fill="#5fe8c2" font-size="17" font-weight="700" text-anchor="start">Verdict: improved vs f23ddc6 — codec p99 avg Δ -23.8% (jitter band ±10%)</text>
+<text x="88" y="229" fill="#9fd8c8" font-size="13.5" text-anchor="start">param p99 avg Δ -33.1% · green = faster, red = slower</text>
+<text x="60" y="300" fill="#eef2fb" font-size="16" font-weight="700" text-anchor="start">A · codec encode+decode latency by platform (µs, log)</text>
+<line x1="130" y1="560" x2="670" y2="560" stroke="#1e2740" stroke-width="1"/>
+<text x="122" y="564" fill="#77839f" font-size="11" text-anchor="end">15.1</text>
+<line x1="130" y1="502.5" x2="670" y2="502.5" stroke="#1e2740" stroke-width="1"/>
+<text x="122" y="506.5" fill="#77839f" font-size="11" text-anchor="end">24.2</text>
+<line x1="130" y1="445" x2="670" y2="445" stroke="#1e2740" stroke-width="1"/>
+<text x="122" y="449" fill="#77839f" font-size="11" text-anchor="end">38.8</text>
+<line x1="130" y1="387.5" x2="670" y2="387.5" stroke="#1e2740" stroke-width="1"/>
+<text x="122" y="391.5" fill="#77839f" font-size="11" text-anchor="end">62.2</text>
+<line x1="130" y1="330" x2="670" y2="330" stroke="#1e2740" stroke-width="1"/>
+<text x="122" y="334" fill="#77839f" font-size="11" text-anchor="end">99.6</text>
+<line x1="130" y1="330" x2="130" y2="560" stroke="#2a3550" stroke-width="1.5"/>
+<line x1="130" y1="560" x2="670" y2="560" stroke="#2a3550" stroke-width="1.5"/>
+<text x="130" y="580" fill="#77839f" font-size="11.5" text-anchor="middle">ubuntu</text>
+<text x="400" y="580" fill="#77839f" font-size="11.5" text-anchor="middle">windows</text>
+<text x="670" y="580" fill="#77839f" font-size="11.5" text-anchor="middle">macos-15</text>
+<polyline points="130.0,516.8 400.0,415.0 670.0,532.8" fill="none" stroke="#5aa9ff" stroke-width="2.5"/>
+<circle cx="130" cy="516.834" r="4.5" fill="#5aa9ff" stroke="#0b0f1a" stroke-width="1.5"/>
+<circle cx="400" cy="415.024" r="4.5" fill="#5aa9ff" stroke="#0b0f1a" stroke-width="1.5"/>
+<circle cx="670" cy="532.799" r="4.5" fill="#5aa9ff" stroke="#0b0f1a" stroke-width="1.5"/>
+<polyline points="130.0,462.9 400.0,357.2 670.0,514.6" fill="none" stroke="#ffc857" stroke-width="2.5"/>
+<circle cx="130" cy="462.893" r="4.5" fill="#ffc857" stroke="#0b0f1a" stroke-width="1.5"/>
+<circle cx="400" cy="357.201" r="4.5" fill="#ffc857" stroke="#0b0f1a" stroke-width="1.5"/>
+<circle cx="670" cy="514.572" r="4.5" fill="#ffc857" stroke="#0b0f1a" stroke-width="1.5"/>
+<rect x="430" y="254" width="14" height="4" rx="1" fill="#5aa9ff"/>
+<text x="450" y="262" fill="#c6d0e6" font-size="11.5" text-anchor="start">codec mean</text>
+<rect x="430" y="270" width="14" height="4" rx="1" fill="#ffc857"/>
+<text x="450" y="278" fill="#c6d0e6" font-size="11.5" text-anchor="start">codec p99</text>
+<text x="400" y="606" fill="#9aa7c2" font-size="12.5" text-anchor="middle">CI platform</text>
+<text x="850" y="300" fill="#eef2fb" font-size="16" font-weight="700" text-anchor="start">B · param set-path latency by platform (µs, log)</text>
+<line x1="850" y1="560" x2="1410" y2="560" stroke="#1e2740" stroke-width="1"/>
+<text x="842" y="564" fill="#77839f" font-size="11" text-anchor="end">0.121</text>
+<line x1="850" y1="502.5" x2="1410" y2="502.5" stroke="#1e2740" stroke-width="1"/>
+<text x="842" y="506.5" fill="#77839f" font-size="11" text-anchor="end">0.17</text>
+<line x1="850" y1="445" x2="1410" y2="445" stroke="#1e2740" stroke-width="1"/>
+<text x="842" y="449" fill="#77839f" font-size="11" text-anchor="end">0.238</text>
+<line x1="850" y1="387.5" x2="1410" y2="387.5" stroke="#1e2740" stroke-width="1"/>
+<text x="842" y="391.5" fill="#77839f" font-size="11" text-anchor="end">0.334</text>
+<line x1="850" y1="330" x2="1410" y2="330" stroke="#1e2740" stroke-width="1"/>
+<text x="842" y="334" fill="#77839f" font-size="11" text-anchor="end">0.469</text>
+<line x1="850" y1="330" x2="850" y2="560" stroke="#2a3550" stroke-width="1.5"/>
+<line x1="850" y1="560" x2="1410" y2="560" stroke="#2a3550" stroke-width="1.5"/>
+<text x="850" y="580" fill="#77839f" font-size="11.5" text-anchor="middle">ubuntu</text>
+<text x="1130" y="580" fill="#77839f" font-size="11.5" text-anchor="middle">windows</text>
+<text x="1410" y="580" fill="#77839f" font-size="11.5" text-anchor="middle">macos-15</text>
+<polyline points="850.0,522.1 1130.0,467.0 1410.0,448.6" fill="none" stroke="#38c7a2" stroke-width="2.5"/>
+<circle cx="850" cy="522.149" r="4.5" fill="#38c7a2" stroke="#0b0f1a" stroke-width="1.5"/>
+<circle cx="1130" cy="467.012" r="4.5" fill="#38c7a2" stroke="#0b0f1a" stroke-width="1.5"/>
+<circle cx="1410" cy="448.573" r="4.5" fill="#38c7a2" stroke="#0b0f1a" stroke-width="1.5"/>
+<polyline points="850.0,436.0 1130.0,405.7 1410.0,367.9" fill="none" stroke="#c084fc" stroke-width="2.5"/>
+<circle cx="850" cy="435.951" r="4.5" fill="#c084fc" stroke="#0b0f1a" stroke-width="1.5"/>
+<circle cx="1130" cy="405.701" r="4.5" fill="#c084fc" stroke="#0b0f1a" stroke-width="1.5"/>
+<circle cx="1410" cy="367.851" r="4.5" fill="#c084fc" stroke="#0b0f1a" stroke-width="1.5"/>
+<rect x="1150" y="254" width="14" height="4" rx="1" fill="#38c7a2"/>
+<text x="1170" y="262" fill="#c6d0e6" font-size="11.5" text-anchor="start">param mean</text>
+<rect x="1150" y="270" width="14" height="4" rx="1" fill="#c084fc"/>
+<text x="1170" y="278" fill="#c6d0e6" font-size="11.5" text-anchor="start">param p99</text>
+<text x="1130" y="606" fill="#9aa7c2" font-size="12.5" text-anchor="middle">CI platform</text>
+<text x="60" y="612" fill="#eef2fb" font-size="16" font-weight="700" text-anchor="start">C · all platforms × key metrics — Δ vs f23ddc6</text>
+<text x="60" y="640" fill="#9aa7c2" font-size="12" text-anchor="start">green improved / red regressed / neutral within ±10% band</text>
+<text x="70" y="668" fill="#77839f" font-size="11" text-anchor="start">platform</text>
+<text x="300" y="668" fill="#77839f" font-size="11" text-anchor="end">codec mean µs</text>
+<text x="440" y="668" fill="#77839f" font-size="11" text-anchor="end">codec p99 µs</text>
+<text x="575" y="668" fill="#77839f" font-size="11" text-anchor="end">codec MB/s</text>
+<text x="710" y="668" fill="#77839f" font-size="11" text-anchor="end">param p99 µs</text>
+<line x1="70" y1="676" x2="730" y2="676" stroke="#1e2740" stroke-width="1"/>
+<text x="70" y="700" fill="#5aa9ff" font-size="13.5" font-weight="700" text-anchor="start">ubuntu-latest</text>
+<text x="300" y="700" fill="#38c7a2" font-size="14" font-weight="700" text-anchor="end">21.51</text>
+<text x="300" y="716" fill="#38c7a2" font-size="9.5" text-anchor="end">-17.4%</text>
+<text x="440" y="700" fill="#5aa9ff" font-size="14" font-weight="700" text-anchor="end">33.49</text>
+<text x="440" y="716" fill="#5aa9ff" font-size="9.5" text-anchor="end">≈ 0%</text>
+<text x="575" y="700" fill="#38c7a2" font-size="14" font-weight="700" text-anchor="end">152.8</text>
+<text x="575" y="716" fill="#38c7a2" font-size="9.5" text-anchor="end">+21.0%</text>
+<text x="710" y="700" fill="#38c7a2" font-size="14" font-weight="700" text-anchor="end">0.251</text>
+<text x="710" y="716" fill="#38c7a2" font-size="9.5" text-anchor="end">-24.2%</text>
+<line x1="70" y1="728" x2="730" y2="728" stroke="#1e2740" stroke-width="1"/>
+<text x="70" y="752" fill="#ffc857" font-size="13.5" font-weight="700" text-anchor="start">windows-latest</text>
+<text x="300" y="752" fill="#ff7a59" font-size="14" font-weight="700" text-anchor="end">49.6</text>
+<text x="300" y="768" fill="#ff7a59" font-size="9.5" text-anchor="end">+12.7%</text>
+<text x="440" y="752" fill="#5aa9ff" font-size="14" font-weight="700" text-anchor="end">79.7</text>
+<text x="440" y="768" fill="#5aa9ff" font-size="9.5" text-anchor="end">≈ 0%</text>
+<text x="575" y="752" fill="#ff7a59" font-size="14" font-weight="700" text-anchor="end">66.3</text>
+<text x="575" y="768" fill="#ff7a59" font-size="9.5" text-anchor="end">-11.2%</text>
+<text x="710" y="752" fill="#38c7a2" font-size="14" font-weight="700" text-anchor="end">0.3</text>
+<text x="710" y="768" fill="#38c7a2" font-size="9.5" text-anchor="end">-25.0%</text>
+<line x1="70" y1="780" x2="730" y2="780" stroke="#1e2740" stroke-width="1"/>
+<text x="70" y="804" fill="#c084fc" font-size="13.5" font-weight="700" text-anchor="start">macos-15</text>
+<text x="300" y="804" fill="#38c7a2" font-size="14" font-weight="700" text-anchor="end">18.87</text>
+<text x="300" y="820" fill="#38c7a2" font-size="9.5" text-anchor="end">-25.6%</text>
+<text x="440" y="804" fill="#38c7a2" font-size="14" font-weight="700" text-anchor="end">21.92</text>
+<text x="440" y="820" fill="#38c7a2" font-size="9.5" text-anchor="end">-65.4%</text>
+<text x="575" y="804" fill="#38c7a2" font-size="14" font-weight="700" text-anchor="end">174.2</text>
+<text x="575" y="820" fill="#38c7a2" font-size="9.5" text-anchor="end">+34.5%</text>
+<text x="710" y="804" fill="#38c7a2" font-size="14" font-weight="700" text-anchor="end">0.375</text>
+<text x="710" y="820" fill="#38c7a2" font-size="9.5" text-anchor="end">-50.0%</text>
+<text x="850" y="612" fill="#eef2fb" font-size="16" font-weight="700" text-anchor="start">D · run metadata</text>
+<text x="862" y="658" fill="#5aa9ff" font-size="13" font-weight="700" text-anchor="start">ubuntu-latest</text>
+<text x="862" y="676" fill="#8f9cbd" font-size="11.5" text-anchor="start">core 16:44 · nParams 64 · iters 200,000 · loopback 40,000</text>
+<text x="862" y="692" fill="#8f9cbd" font-size="11.5" text-anchor="start">host 16:56 · 47 blk/s · 5,000 sets/s max · RTT 2.5 ms · loss 0.2% @5k</text>
+<text x="862" y="722" fill="#ffc857" font-size="13" font-weight="700" text-anchor="start">windows-latest</text>
+<text x="862" y="740" fill="#8f9cbd" font-size="11.5" text-anchor="start">core 16:45 · nParams 64 · iters 200,000 · loopback 40,000</text>
+<text x="862" y="756" fill="#8f9cbd" font-size="11.5" text-anchor="start">host 17:01 · 47 blk/s · 5,000 sets/s max · RTT 5.5 ms · loss 0.22% @5k</text>
+<text x="862" y="786" fill="#c084fc" font-size="13" font-weight="700" text-anchor="start">macos-15</text>
+<text x="862" y="804" fill="#8f9cbd" font-size="11.5" text-anchor="start">core 17:17 · nParams 64 · iters 200,000 · loopback 40,000</text>
+<text x="862" y="820" fill="#8f9cbd" font-size="11.5" text-anchor="start">host 17:24 · 46 blk/s · 5,000 sets/s max · RTT 9.5 ms · loss 0.04% @5k</text>
+<rect x="1408" y="622" width="132" height="268" rx="12" fill="#10182b" stroke="#23304d" stroke-width="1.5"/>
+<text x="1420" y="646" fill="#c6d0e6" font-size="12.5" font-weight="700" text-anchor="start">Δ vs f23ddc6</text>
+<text x="1420" y="668" fill="#5f6c88" font-size="10" text-anchor="start">codec·param·mb/s</text>
+<circle cx="1423" cy="688.5" r="2.5" fill="#5aa9ff" stroke="#0b0f1a" stroke-width="1.5"/>
+<text x="1431" y="692" fill="#c6d0e6" font-size="10.5" text-anchor="start">ubuntu--6.6·-24.2·+21.0</text>
+<circle cx="1423" cy="706.5" r="2.5" fill="#5aa9ff" stroke="#0b0f1a" stroke-width="1.5"/>
+<text x="1431" y="710" fill="#c6d0e6" font-size="10.5" text-anchor="start">windows+0.6·-25.0·-11.2</text>
+<circle cx="1423" cy="724.5" r="2.5" fill="#38c7a2" stroke="#0b0f1a" stroke-width="1.5"/>
+<text x="1431" y="728" fill="#c6d0e6" font-size="10.5" text-anchor="start">macos-1-65.4·-50.0·+34.5</text>
+<text x="1420" y="876" fill="#5f6c88" font-size="10" text-anchor="start">6 JSON runs ok</text>
+<text x="60" y="878" fill="#5f6c88" font-size="12" text-anchor="start">Heddle v0.1.30 · commit 4a29fe247808f82ff326202fdbb6eeea3158e4e5 · ci_run n/a · heddle_osc_perf schema 1 · 2026-12-11 17:24 UTC</text>
+</svg>
