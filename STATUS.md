@@ -3,6 +3,38 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.29 shipped: field crash root-caused+fixed (state marshalling), row counts persist, raw OSC counter (2026-12-11)
+
+- ✅ **0.1.29 (`f1492d2`) shipped** — 7z 20,280,077 B sha
+  `a5928889786f8db7…`, emailed (probe→IMAP→Sent). Record:
+  `tasks/00026_crash25312_marshalling_rowcounts_rawprobe.md`.
+- **FIELD CRASH crash-25312 symbolicated** (ship-matched PDBs):
+  `HeddleControl!juce::TextEditor::getText+0x33`, wild `this`=0xf0000000e.
+  Mechanism: `setStateInformation` (host thread) → `applyStateToEditor` →
+  `resyncFromState` mutated/deleted widget vectors while the message
+  thread's 4 Hz tick iterated them. FIX: resync MARSHALLED via atomic
+  `resyncRequested_` flag (editor tick consumes it) + `cfgMtx_` around
+  every cfg_ mutation/foreign read; engine starts on a copy.
+- **Row counts persist**: ProxyConfig `routeRows`/`targetRows` (optional
+  ints; empty rows can't live in cfg_.routes — validate() requires filled
+  routes). Ctor+resync use wantR/wantT; readInputs records both; new unit
+  test (3127/3127). The `"src": "/"` mystery = empty-row serialization;
+  resync now renders "/" as empty.
+- **TouchOSC verdict FINAL from user logs**: engine listening
+  0.0.0.0:9100, `oscRecv=0` on EVERY line → zero packets reached the
+  socket. New wire-level `raw=` counter (every recvfrom, pre-decode —
+  undecodable datagrams were silently dropped) settles decode-vs-nothing
+  next session.
+- **TGT column 50→90 px** (names fit); buildRouteRow items named.
+- **Stale version resource fixed**: .vst3 PE said 0.1.22 at source-0.1.28
+  (dump's IMAGE_VERSION proved it; juceaide cached `*_resources.rc`) —
+  deleted both rcs, regenerated at 0.1.29.
+- **0.1.28 lifecycle field-confirmed**: Ableton CRASHED (pid 25312 = the
+  dump's process) → host log `lifecycle: parent pid 25312 is gone —
+  self-closing` + `stopped`, registry clean.
+- **Gates**: build green, 3127/3127, loader smoke (seeded routeRows=12
+  loads; oscRecv=9 raw=9), dark 0, preserve 30/30.
+
 ## 0.1.28 shipped: host lifecycle per user spec (window close persists, DAW-death self-close) + named target dropdowns (2026-12-11)
 
 - ✅ **0.1.28 (`29905a9`) shipped** — 7z 20,282,547 B sha
