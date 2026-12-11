@@ -3,6 +3,29 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.30 shipped: drag-to-reorder route rows + ship version-resource self-heal (2026-12-11)
+
+- ✅ **0.1.30 (`6a06c3d`) shipped** — 7z 20,290,911 B sha
+  `c441541d71b15bb7…`, emailed (probe→IMAP→Sent). Record:
+  `tasks/00027_grip_reorder_ship_selfheal.md`.
+- **Grip column** (user ask): route table gained a 2x3-dots GRIP column
+  (col 0, all columns shifted +1); mouse-drag reorders rows with an
+  accent insertion line; commitReorder reads/writes rows via temp
+  ProxyRoutes, the 4 Hz tick persists, APPLY routes live. setRouteRow
+  renders "/" as empty. NOT headless-drag-tested (user field-tests).
+- **Q2 answered (no code)**: control-UI edits persist automatically
+  (~250 ms, settings.json + VST state); APPLY only re-binds the engine
+  for live effect.
+- **Ship self-heal** (user ask "always right"): make_ship_pkg.py verifies
+  every juceaide VST3's inner PE FileVersion vs the project version,
+  deletes cached `*_resources.rc` + rebuilds + re-verifies on mismatch,
+  hard-fails if still wrong. First live run healed Control+Rack (stale
+  0.1.29) AND caught **HeddleSmokePlugin at 0.1.16 — missed by fourteen
+  release bumps** (bumped at source). Refinement: later stale plugins
+  rebuild without failing when the all-of-BUILD rc walk already ran.
+- **Gates**: build green, 3127/3127, loader smoke, heal ran live, dark 0,
+  preserve 30/30, ROUNDTRIP_OK.
+
 ## 0.1.29 shipped: field crash root-caused+fixed (state marshalling), row counts persist, raw OSC counter (2026-12-11)
 
 - ✅ **0.1.29 (`f1492d2`) shipped** — 7z 20,280,077 B sha
