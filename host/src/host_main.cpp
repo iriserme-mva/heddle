@@ -370,7 +370,7 @@ bool stdinIsConsole() {
 // 0.1.17 build token (product version 0.1.17 -- the rename round: HeddleRack
 // -> HeddleControl, HeddleLink -> HeddleRack; letters tracked fix rounds
 // before the version bump -- same convention as the plugin's kBuildRevision).
-static const char kBuildTag[] = "0.1.27";
+static const char kBuildTag[] = "0.1.28";
 
 // 0.1.17: host registry table -- HKCU\Software\Heddle\Hosts, value name =
 // this host's --ring prefix, data = "<boundPort>,<pid>". The bridge launcher
@@ -930,6 +930,39 @@ public:
             refreshModel();
             guiPull();
         }
+        // 0.1.28 lifecycle: parent-pid watch, 1 Hz -- the DAW is gone (any
+        // way), so close gracefully: same path as /chain/quit (stopAll,
+        // registry cleanup, file log).
+        if (parentPid_.load() > 0 && nowMs - lastParentCheckMs_ >= 1000) {
+            lastParentCheckMs_ = nowMs;
+            bool parentAlive = false;
+#if JUCE_WINDOWS
+            {
+                // A handle alone does NOT mean alive: a terminated process
+                // still answers OpenProcess while any handle to it exists
+                // (zombie) -- the exit code is the truth (field test
+                // 2026-12-11: kill-with-open-handle never fired the watch).
+                const HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,
+                                             FALSE, (DWORD) parentPid_.load());
+                if (h != nullptr) {
+                    DWORD exitCode = 0;
+                    if (GetExitCodeProcess(h, &exitCode) != 0)
+                        parentAlive = (exitCode == STILL_ACTIVE);
+                    else
+                        parentAlive = true;   // cannot tell -- assume alive
+                    CloseHandle(h);
+                }
+            }
+#else
+            parentAlive = ::kill(static_cast<pid_t>(parentPid_.load()), 0) == 0;
+#endif
+            if (!parentAlive) {
+                logInfo("lifecycle: parent pid "
+                        + std::to_string(parentPid_.load())
+                        + " is gone (DAW closed/crashed) -- self-closing");
+                quit_.store(true);
+            }
+        }
         cpFlushHost();
     }
 
@@ -954,6 +987,7 @@ private:
         std::string ringPrefix = "heddle.bridge";  // --ring: PREFIX.in / PREFIX.out
         int oscPort = 0;            // 0 = not given on the CLI
         bool oscPortExplicit = false; // 0.1.17: --osc-port 0 = ephemeral (registry handshake)
+        long parentPid = 0;           // 0.1.28: DAW pid to watch (0 = off)
         bool printVersion = false;
         double durationSec = 0.0;
         bool gui = false;           // --gui: open the param-control window
@@ -987,6 +1021,11 @@ private:
                 const char* v = need("--ring");
                 if (v == nullptr) return false;
                 args_.ringPrefix = v;
+            } else if (a == "--parent-pid") {
+                const char* v = need("--parent-pid");
+                if (v == nullptr) return false;
+                args_.parentPid = std::atol(v);
+                parentPid_.store(args_.parentPid);   // 0.1.28 lifecycle watch
             } else if (a == "--osc-port") {
                 const char* v = need("--osc-port");
                 if (v == nullptr) return false;
@@ -1050,7 +1089,7 @@ private:
         std::fprintf(stderr,
             "usage: %s <chain.json> [--audio null|system|ring] [--device NAME]\n"
             "       [--ring PREFIX] [--osc-port N] [--duration SECONDS] [--gui]\n"
-            "       [--no-inblock] [--substep N] [--version]\n"
+            "       [--no-inblock] [--substep N] [--parent-pid N] [--version]\n"
             "  Live VST3 chain host (JUCE). OSC control over UDP; the config's\n"
             "  osc.port/bind_host are the defaults, --osc-port overrides the port\n"
             "  (0 = ephemeral, published under HKCU\\Software\\Heddle\\Hosts for the\n"
@@ -2186,6 +2225,13 @@ private:
     std::atomic<bool> quit_{false};
     bool running_ = false;
     bool stopped_ = false;
+
+    // 0.1.28 lifecycle: the DAW pid passed at launch (--parent-pid). When it
+    // dies -- clean exit, crash or kill -- the host closes itself gracefully
+    // (registry cleaned): no plugin-side bye can cover a DAW that dies
+    // without running destructors. 0 = watch off (manual launches).
+    std::atomic<long> parentPid_{0};
+    std::int64_t lastParentCheckMs_ = 0;
 
     // 0.1.16f vst-down state (debounce: one prompt per burst; reset when the
     // prompt resolves so a later vst-down can ask again).

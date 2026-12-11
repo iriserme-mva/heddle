@@ -65,7 +65,7 @@ inline juce::String jstr(const std::string& x) { return juce::String::fromUTF8(x
 // banner version, the PE version resource and the MSI product version all
 // carry the same number (0.1.14/.b/.c used to share one product version,
 // so the banner was the only way to tell builds apart - kept as history).
-static const char* kBuildRevision = "0.1.27";
+static const char* kBuildRevision = "0.1.28";
 
 // ---------------------------------------------------------------------------
 // Field-forensics log (0.1.12): the 0.1.11 drag guard was falsified in the
@@ -1962,19 +1962,28 @@ private:
     // sync with the live target rows. Row i always offers t0..t(i-1), so the
     // dropdowns only ever point at rows that exist; the 4 Hz timer applies the
     // same rule, so a stale selection is self-correcting.
+    // 0.1.28 (user spec): the dropdowns refer to targets by NAME ("test 1"),
+    // not the old t<N> ids. The selection VALUE stays the 1-based row index,
+    // so routing/commit logic is untouched; "t<N>" remains the fallback for
+    // a target that has no name yet.
+    juce::String tgtItemText(int k) const {
+        return (k >= 0 && k < (int) targetNames_.size() && !targetNames_[k].isEmpty())
+                   ? targetNames_[k]
+                   : "t" + juce::String(k);
+    }
     void rebuildTargetItems() {
         for (size_t i = 0; i < routeTgt_.size(); ++i) {
             const int sel = routeTgt_[i]->getSelectedId();
             routeTgt_[i]->clear(juce::dontSendNotification);
             for (int k = 0; k < (int) targetEn_.size(); ++k)
-                routeTgt_[i]->addItem("t" + juce::String(k), k + 1);
+                routeTgt_[i]->addItem(tgtItemText(k), k + 1);
             routeTgt_[i]->setSelectedId(juce::jlimit(1, (int) targetEn_.size(), sel),
                                         juce::dontSendNotification);
         }
         const int dSel = discTgt_->getSelectedId();
         discTgt_->clear(juce::dontSendNotification);
         for (int k = 0; k < (int) targetEn_.size(); ++k)
-            discTgt_->addItem("t" + juce::String(k), k + 1);
+            discTgt_->addItem(tgtItemText(k), k + 1);
         discTgt_->setSelectedId(juce::jlimit(1, (int) targetEn_.size(), dSel),
                                 juce::dontSendNotification);
     }
@@ -2304,6 +2313,7 @@ private:
                      << ":" << h.port << "/pid" << (long) h.pid
                      << (h.alive ? " live" : " DEAD");
             }
+            rebuildTargetItems();   // 0.1.28: combos show the new names
             fieldLog("reg-discover: table=[" + dump + "] appended="
                      + juce::String(added) + " [" + names + "]");
         }
@@ -2366,6 +2376,7 @@ private:
         lastSnap_ = fieldSnapshot();
         refreshLayout();
         owner_.storeSettingsFile();   // 0.1.24: file mirrors loaded state
+        rebuildTargetItems();   // 0.1.28: combos show restored names
         fieldLog("resync: editor rebuilt from state ("
                  + juce::String((int) c.targets.size()) + " target(s), "
                  + juce::String((int) c.routes.size()) + " route(s))");

@@ -301,10 +301,21 @@ static LaunchResult launchChainHost(const std::string& configText,
     }
     r.cfgPath = cfgFile.getFullPathName().toStdString();
 
+    // 0.1.28: --parent-pid = OUR process (the rack runs inside the DAW), so
+    // the host self-closes when the DAW is gone -- clean exit, crash or kill
+    // -- covering what no plugin-side bye can (a DAW that dies without
+    // destructors used to orphan every host it launched).
+#if JUCE_WINDOWS
+    const long parentPid = (long) ::GetCurrentProcessId();
+#else
+    const long parentPid = (long) ::getpid();
+#endif
+
     const juce::String full = "\""
         + juce::File(hostExePath).getFullPathName() + "\" \""
         + cfgFile.getFullPathName() + "\" --audio ring --ring "
-        + juce::String(r.prefix.c_str()) + " --osc-port 0";
+        + juce::String(r.prefix.c_str()) + " --osc-port 0"
+        + " --parent-pid " + juce::String(parentPid);
     bool launched = false;
 #if JUCE_WINDOWS
     {
@@ -1364,9 +1375,13 @@ public:
     }
 
     ~BridgeEditor() override {
-        // 0.1.16f: this chain's editor is going away -> tell the host (auto=1
-        // closes it straight away, otherwise it asks its user for 30 s).
-        proc_.sendVstDown("HeddleRack-editor");
+        // 0.1.28 (user spec 2026-12-11): closing the editor window must NOT
+        // close the host -- the chain keeps running and re-opening the window
+        // re-attaches to it. The bye now goes ONLY from ~BridgeProcessor
+        // (plugin unloaded / removed / project or Ableton closed) and from
+        // the host's --parent-pid watch (DAW process gone, any way: clean
+        // exit, crash or kill). 0.1.16f sent one here -- that made window
+        // close kill the chain, the reported lifecycle bug.
 
         // 0.1.12: persist ONLY if this instance actually wrote something.
         // An unconditional store() here is what let a stale second instance
