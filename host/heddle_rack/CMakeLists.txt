@@ -18,7 +18,7 @@ juce_add_plugin(heddle_rack_plugin
     COMPANY_COPYRIGHT "Copyright (c) 2026 Heddle"
     BUNDLE_ID "com.heddle.rack"
     PLUGIN_CODE "HdRk"
-    VERSION "0.1.28"
+    VERSION "0.1.29"
     # Same crash as the smoke plugin (juce_vst3_helper 0xC0000005/SIGSEGV on
     # CI with JUCE 8.0.4). HeddleRack is a manual/DAW plugin, so moduleinfo
     # scanning is not required.

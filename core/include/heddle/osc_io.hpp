@@ -39,6 +39,10 @@ public:
     // Returns false if nothing available. If src is non-null, it receives
     // the sender address of the packet.
     bool poll(OscMsg& out, SourceAddr* src = nullptr);
+    // 0.1.29: raw datagram counter -- every recvfrom() that returned data,
+    // BEFORE decode. poll() drops undecodable datagrams silently, so this
+    // is the only wire-level "did anything arrive" truth.
+    long rawReceived() const;
     // Send to an explicit destination (used to reply to a poll() source).
     bool sendTo(const OscMsg& msg, const SourceAddr& dest);
     void close();

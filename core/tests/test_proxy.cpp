@@ -599,3 +599,34 @@ TEST_CASE("proxy discovery parses chain + params, filters errors") {
     CHECK(compCount == 2);   // "(no params)" for slot "delay" filtered out
     CHECK(haveGain);
 }
+
+TEST_CASE("proxy config: routeRows/targetRows round-trip; absent = 0 (0.1.29)") {
+    std::string err;
+    // Old config (keys absent) -> 0 -> the editor derives rows the old way.
+    ProxyConfig c;
+    CHECK(proxy::parse(R"({
+        "listen_port": 9100,
+        "targets": [{"ip": "127.0.0.1", "port": 9001}],
+        "routes": [{"src": "/k/0", "target": 0, "slot": "comp", "param": "Gain"}]
+    })", c, &err));
+    CHECK(c.routeRows == 0);
+    CHECK(c.targetRows == 0);
+    // New config: counts survive dump->parse and validate untouched.
+    ProxyConfig c2;
+    CHECK(proxy::parse(R"({
+        "listen_port": 9100,
+        "mode": "only-control",
+        "routeRows": 12,
+        "targetRows": 2,
+        "targets": [{"ip": "127.0.0.1", "port": 9001}],
+        "routes": [{"src": "/k/0", "target": 0, "slot": "comp", "param": "Gain"}]
+    })", c2, &err));
+    CHECK(c2.routeRows == 12);
+    CHECK(c2.targetRows == 2);
+    CHECK(ProxyConfig::validate(c2, &err));
+    ProxyConfig c3;
+    CHECK(proxy::parse(proxy::dump(c2), c3, &err));
+    CHECK(c3.routeRows == 12);
+    CHECK(c3.targetRows == 2);
+    CHECK(proxy::dump(c3) == proxy::dump(c2));
+}

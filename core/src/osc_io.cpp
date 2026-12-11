@@ -57,6 +57,7 @@ struct OscUdp::Impl {
     bool haveRemote = false;
     struct sockaddr_in sender{};
     bool haveSender = false;
+    long rawCount = 0;   // 0.1.29: wire-level datagram counter
     Impl() {
 #ifdef _WIN32
         (void)wsa();
@@ -204,6 +205,7 @@ bool OscUdp::poll(OscMsg& out, SourceAddr* src) {
     int n = ::recvfrom(impl_->sock, buf, (int)sizeof buf, 0,
                        (struct sockaddr*)&from, &flen);
     if (n <= 0) return false;
+    ++impl_->rawCount;   // 0.1.29: wire-level truth (decode may still fail)
     impl_->sender = from;
     impl_->haveSender = true;
     if (src != nullptr) {
@@ -224,6 +226,8 @@ bool OscUdp::poll(OscMsg& out, SourceAddr* src) {
     }
     return true;
 }
+
+long OscUdp::rawReceived() const { return impl_ ? impl_->rawCount : 0; }
 
 bool OscUdp::sendTo(const OscMsg& msg, const SourceAddr& dest) {
     if (!SOCKET_VALID(impl_->sock)) return false;

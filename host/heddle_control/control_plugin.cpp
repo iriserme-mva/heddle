@@ -22,6 +22,8 @@
 //
 // The routing table is persisted in the plugin state (getStateInformation /
 // setStateInformation) so it follows the DAW's save.
+#include <mutex>   // 0.1.29: cfg_ guard
+#include <atomic>  // 0.1.29: resync flag
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -65,7 +67,7 @@ inline juce::String jstr(const std::string& x) { return juce::String::fromUTF8(x
 // banner version, the PE version resource and the MSI product version all
 // carry the same number (0.1.14/.b/.c used to share one product version,
 // so the banner was the only way to tell builds apart - kept as history).
-static const char* kBuildRevision = "0.1.28";
+static const char* kBuildRevision = "0.1.29";
 
 // ---------------------------------------------------------------------------
 // Field-forensics log (0.1.12): the 0.1.11 drag guard was falsified in the
@@ -244,6 +246,7 @@ int intervalSec = -1;
 // 0.1.27: OSC arrival probe state (the definitive "did the surface's
 // packets reach the socket" answer for the TouchOSC-learn-silence report).
 long long rxSeen = 0;          // engine received() mirror (engine resets it)
+long long rawSeen = 0;         // 0.1.29: wire-level datagram mirror
 std::int64_t rxLastMs = 0;     // wall clock of the last arrival
 juce::String rxLastAddr;       // newest address seen
 int rxFirstLogged = 0;         // FIRST-arrival log fires once per process
@@ -287,9 +290,11 @@ static void cpFlushCtl() {
         line += " oscRecv=" + juce::String(cpctl::rxSeen)
                 + " last=" + cpctl::rxLastAddr
                 + " ageMs=" + juce::String(juce::Time::getMillisecondCounter()
-                                           - cpctl::rxLastMs);
+                                           - cpctl::rxLastMs)
+                + " raw=" + juce::String(cpctl::rawSeen);
     } else {
-        line += " oscRecv=0 (NO OSC ever received on the listen socket)";
+        line += " oscRecv=0 raw=" + juce::String(cpctl::rawSeen)
+                + " (NO OSC ever received on the listen socket)";
     }
     fieldLog(line);
 }
@@ -519,6 +524,7 @@ public:
         // CPU-STATS line. received() is per engine lifetime (start() zeroes
         // it), so a shrink just re-syncs the mirror.
         {
+            cpctl::rawSeen = engine_.rawReceived();   // 0.1.29: wire truth
             const long long rx = engine_.received();
             if (rx != cpctl::rxSeen) {
                 const bool grew = rx > cpctl::rxSeen;
@@ -604,7 +610,11 @@ public:
                      + ") -- keeping current");
             return;
         }
-        cfg_ = std::move(next);
+        {   // 0.1.29: cfg_ under the lock (switchSlot runs off the msg thread
+            // in some JUCE timer configurations; getStateInformation reads it).
+            std::lock_guard<std::mutex> g(cfgMtx_);
+            cfg_ = std::move(next);
+        }
         fieldLog("settings slot " + juce::String(slot) + ": loaded "
                  + juce::String((int) cfg_.targets.size()) + " target(s), "
                  + juce::String((int) cfg_.routes.size()) + " route(s), listen "
@@ -614,9 +624,12 @@ public:
 
     void storeSettingsFile() {
         heddle::CpScope _cpSave(cpctl::S.save);
+        // 0.1.29: dump under the lock, write outside it.
+        const juce::String body = [&]{ std::lock_guard<std::mutex> g(cfgMtx_);
+                                       return jstr(proxy::dump(cfg_)); }();
         const juce::File f = settingsFileForSlot(slotLoaded_);
         f.getParentDirectory().createDirectory();
-        if (!f.replaceWithText(jstr(proxy::dump(cfg_))))
+        if (!f.replaceWithText(body))
             fieldLog("settings file: SAVE FAILED (" + f.getFileName() + ")");
     }
 
@@ -643,15 +656,20 @@ public:
         lastStartAttemptMs_ = juce::Time::getMillisecondCounter();
         std::string err;
         bool startOk = false;
+        ProxyConfig forEngine;
+        {   // 0.1.29: snapshot cfg_ under the lock; the engine runs on the copy.
+            std::lock_guard<std::mutex> g(cfgMtx_);
+            forEngine = cfg_;
+        }
         {
             heddle::CpScope _cpStart(cpctl::S.start);
-            startOk = engine_.start(cfg_, &err);
+            startOk = engine_.start(forEngine, &err);
         }
         if (!startOk) {
             startFailed_ = true;
             statusMsg_ = "start failed: " + err;
         } else {
-            statusMsg_ = label + " (" + cfg_.mode + ")";
+            statusMsg_ = label + " (" + forEngine.mode + ")";
         }
         storeSettingsFile();   // 0.1.24: every commit hits the file
     }
@@ -671,6 +689,12 @@ public:
     // 0.1.22: the live editor (state-resync target) + out-of-line notify.
     ProxyEditor* editor_ = nullptr;
     void applyStateToEditor();
+    // 0.1.29 (crash-25312 fix): cfg_ is written from the host thread
+    // (setStateInformation) and the message thread (readInputs) -- guard it.
+    // And the editor resync is MARSHALLED: foreign threads only raise the
+    // flag; the editor's 4 Hz tick (message thread) does the widget work.
+    std::mutex cfgMtx_;
+    std::atomic<bool> resyncRequested_{false};
 
     // 0.1.25: per-project CONFIG SLOT. Ableton persisted neither the state
     // blob (field report) nor -- possibly -- anything else, but device
@@ -682,7 +706,9 @@ public:
     int slotLoaded_ = 0;
 
     void getStateInformation(juce::MemoryBlock& dest) override {
-        const juce::String j = jstr(proxy::dump(cfg_));
+        // 0.1.29: cfg_ under the lock (the msg thread mutates it).
+        const juce::String j = [&]{ std::lock_guard<std::mutex> g(cfgMtx_);
+                                    return jstr(proxy::dump(cfg_)); }();
         dest.replaceAll(j.toRawUTF8(), j.getNumBytesAsUTF8());
         // 0.1.23: log what the host persisted. If Ableton never calls this
         // (or calls it with an empty cfg_), the "table resets" report is a
@@ -700,21 +726,27 @@ public:
         std::string err;
         ProxyConfig next;
         if (proxy::parse(j.toStdString(), next, &err)) {
-            cfg_ = std::move(next);
+            ProxyConfig snap;
+            {   // 0.1.29: cfg_ write under the lock; the engine runs on a copy.
+                std::lock_guard<std::mutex> g(cfgMtx_);
+                cfg_ = std::move(next);
+                snap = cfg_;
+            }
             // 0.1.22: rebuild the live editor from the restored config --
-            // otherwise its 4 Hz snapshot tick would readInputs() STALE
-            // rows over the fresh state (the reported "table resets").
+            // 0.1.29: via the resync FLAG; the widget work happens on the
+            // editor's message-thread tick (crash-25312: a foreign-thread
+            // resyncFromState freed widgets under the 4 Hz tick's feet).
             applyStateToEditor();
             statusMsg_ = "state loaded";
             // Re-apply immediately (idempotent; a no-op bind if already up).
             std::string serr;
-            if (!engine_.start(cfg_, &serr)) {
+            if (!engine_.start(snap, &serr)) {
                 statusMsg_ = "state loaded (start failed: " + serr + ")";
                 fieldLog("DBG-STATE parse OK but engine start FAILED: " + juce::String(serr.c_str()));
             } else {
                 fieldLog(juce::String("DBG-STATE parse OK, engine start OK -> ") +
-                         juce::String(cfg_.listenHost.c_str()) + ":" +
-                         juce::String(cfg_.listenPort));
+                         juce::String(snap.listenHost.c_str()) + ":" +
+                         juce::String(snap.listenPort));
             }
         } else {
             fieldLog("DBG-STATE parse FAILED: " + juce::String(err.c_str()));
@@ -1189,15 +1221,15 @@ public:
         static const Col cols[11] = {
             {12, 36},     // # index
             {54, 150},    // SURFACE ADDR
-            {204, 50},    // TGT
-            {254, 104},   // SLOT
-            {358, 128},   // PARAM
-            {486, 38},    // ARG
-            {524, 34},    // MIN
-            {558, 44},    // MAX
-            {602, 84},    // CURVE
-            {686, 38},    // K (scurve curvature)
-            {724, 44},    // x
+            {204, 90},    // TGT -- 0.1.29: 50px could not show target NAMES
+            {294, 96},    // SLOT
+            {390, 128},   // PARAM
+            {518, 38},    // ARG
+            {556, 34},    // MIN
+            {590, 44},    // MAX
+            {634, 84},    // CURVE
+            {718, 38},    // K (scurve curvature)
+            {756, 44},    // x
         };
         return cols[idx];
     }
@@ -1414,11 +1446,20 @@ public:
         // stored targets (min 1); ADD ROUTE / ADD TARGET grow them from
         // there. The route count is UNBOUNDED — the core's
         // std::vector<ProxyRoute> has no cap, so the editor matches it.
-        numRows_ = (int) std::max<size_t>((size_t) kDefaultRoutes,
-                                          owner_.cfg_.routes.size());
+        // 0.1.29: routeRows/targetRows record the EXACT editor row counts
+        // (empty rows included); 0 = not recorded -> the old derivations
+        // (kDefaultRoutes floor / filled targets only).
+        numRows_ = owner_.cfg_.routeRows > 0
+            ? (int) std::max<size_t>((size_t) owner_.cfg_.routeRows,
+                                     owner_.cfg_.routes.size())
+            : (int) std::max<size_t>((size_t) kDefaultRoutes,
+                                     owner_.cfg_.routes.size());
         // 0.1.20: EXACT last-used row count -- "more or less than default"
         // (zero included) must survive the project round-trip (user ask).
-        numTargets_ = (int) owner_.cfg_.targets.size();
+        numTargets_ = owner_.cfg_.targetRows > 0
+            ? (int) std::max<size_t>((size_t) owner_.cfg_.targetRows,
+                                     owner_.cfg_.targets.size())
+            : (int) owner_.cfg_.targets.size();
         // The window is capped (HeddleLayout::winCapH); when the content
         // outgrows it the Viewport scrolls the overflow instead of the whole
         // window growing off-screen (#8).
@@ -1650,6 +1691,10 @@ public:
 
     void timerCallback() override {
         heddle::CpScope _cpUi(cpctl::S.uiTick);
+        // 0.1.29: apply any state the host thread staged -- ALL widget work
+        // happens on this (message) thread (the crash-25312 fix).
+        if (owner_.resyncRequested_.exchange(false))
+            resyncFromState();
         // Keep target dropdowns inside the live row count (a route row's TGT
         // or the DISCOVER combo may predate a removed target row).
         const int tN = std::max(1, (int) targetEn_.size());
@@ -2104,7 +2149,7 @@ private:
         routeTgt_.push_back(new juce::ComboBox("rt" + juce::String(i)));
         const int tN = std::max(1, (int) targetEn_.size());
         for (int k = 0; k < tN; ++k)
-            routeTgt_.back()->addItem("t" + juce::String(k), k + 1);
+            routeTgt_.back()->addItem(tgtItemText(k), k + 1);   // 0.1.29: names
         routeTgt_.back()->setSelectedId(r ? juce::jlimit(1, tN, r->targetIdx + 1) : 1,
                                         juce::dontSendNotification);
         styleCombo(routeTgt_.back());
@@ -2325,11 +2370,21 @@ private:
     // the restored config). PUBLIC: called out-of-line by the processor.
     public:
     void resyncFromState() {
-        const ProxyConfig& c = owner_.cfg_;
+        // 0.1.29: cfg_ snapshot under the lock; ALL widget work stays on
+        // this (message) thread.
+        ProxyConfig c;
+        {
+            std::lock_guard<std::mutex> g(owner_.cfgMtx_);
+            c = owner_.cfg_;
+        }
+        // 0.1.29: the exact row counts ride in the config -- a table with
+        // extra EMPTY rows reopens with those rows, not just the filled ones.
+        const int wantR = std::max(c.routeRows, (int) c.routes.size());
+        const int wantT = std::max(c.targetRows, (int) c.targets.size());
         // Targets: exact row count, then rewrite each row from cfg.
-        while ((int) targetEn_.size() > (int) c.targets.size())
+        while ((int) targetEn_.size() > wantT)
             removeTargetRow((int) targetEn_.size() - 1);
-        while ((int) targetEn_.size() < (int) c.targets.size())
+        while ((int) targetEn_.size() < wantT)
             addTargetRow();
         for (size_t i = 0; i < c.targets.size(); ++i) {
             targetIp_[i]->setText(jstr(c.targets[i].ip), juce::dontSendNotification);
@@ -2338,13 +2393,25 @@ private:
             targetNames_[i] = jstr(c.targets[i].name);
             setTargetLabel((int) i);
         }
+        // 0.1.29: recorded-but-empty target rows (beyond the filled ones).
+        for (size_t i = c.targets.size(); i < (size_t) wantT; ++i) {
+            targetIp_[i]->setText(juce::String(), juce::dontSendNotification);
+            targetPort_[i]->setText(juce::String(), juce::dontSendNotification);
+            targetEn_[i]->setToggleState(true, juce::dontSendNotification);
+            if (i < targetNames_.size()) targetNames_[i] = juce::String();
+            setTargetLabel((int) i);
+        }
         // Routes: fill the existing rows (empty rows stay empty -- readInputs
-        // filters them); grow when the stored routes outnumber the rows.
-        while (numRows_ < (int) c.routes.size()) addRouteRow();
+        // filters them); grow to the RECORDED row count (0.1.29).
+        while (numRows_ < wantR) addRouteRow();
         for (int i = 0; i < numRows_; ++i) {
             if (i < (int) c.routes.size()) {
                 const ProxyRoute& r = c.routes[(size_t) i];
-                routeSrc_[i]->setText(jstr(r.srcAddr), juce::dontSendNotification);
+                // "/" is how an empty row serializes (parse requires a
+                // leading '/'); show it as empty again.
+                routeSrc_[i]->setText(r.srcAddr == "/" ? juce::String()
+                                                       : jstr(r.srcAddr),
+                                      juce::dontSendNotification);
                 routeTgt_[i]->setSelectedId(r.targetIdx + 1, juce::dontSendNotification);
                 routeSlot_[i]->setText(jstr(r.slot), juce::dontSendNotification);
                 routeParam_[i]->setText(jstr(r.param), juce::dontSendNotification);
@@ -2420,6 +2487,11 @@ private:
                 t.name = targetNames_[i].toStdString();   // 0.1.20: label -> state
             if (!t.ip.empty() && t.port > 0) ts.push_back(std::move(t));
         }
+        // 0.1.29: cfg_ mutations under the lock (host-thread state loads
+        // write it too); the routes loop clamps against the NEW target
+        // count. Scoped block: the lock is RELEASED before the file write.
+        {
+            std::lock_guard<std::mutex> _cfgG(owner_.cfgMtx_);
         owner_.cfg_.targets = std::move(ts);
 
         // Routes: keep the target index but clamp it to the rebuilt target
@@ -2449,6 +2521,11 @@ private:
                 rs.push_back(std::move(r));
         }
         owner_.cfg_.routes = std::move(rs);
+        // 0.1.29: the exact editor row counts ride along (empty rows can't
+        // live in cfg_.routes -- they would fail validate()).
+        owner_.cfg_.routeRows = numRows_;
+        owner_.cfg_.targetRows = (int) targetEn_.size();
+        }   // _cfgG scope ends here -- lock released
         (void) err;
         // 0.1.24: every committed edit persists to the settings file (the
         // DAW may never return state -- see loadSettingsFile).
@@ -2883,8 +2960,13 @@ juce::AudioProcessorEditor* ProxyProcessor::createEditor() {
 }
 
 // 0.1.22: out-of-line -- ProxyEditor is incomplete inside the class.
+// 0.1.29 (crash-25312): FLAG ONLY. resyncFromState mutates and deletes
+// JUCE components -- it must run on the editor's message thread (its 4 Hz
+// tick consumes the flag), never on the host thread calling
+// setStateInformation. The old direct call freed widgets under the tick's
+// feet -> TextEditor::getText on a wild pointer (0xf0000000e) -> Ableton AV.
 void ProxyProcessor::applyStateToEditor() {
-    if (editor_ != nullptr) editor_->resyncFromState();
+    resyncRequested_.store(true);
 }
 
 }  // namespace heddle_proxy

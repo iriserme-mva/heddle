@@ -55,6 +55,8 @@ public:
     const ProxyConfig& config() const { return cfg_; }
     // Live counters (owner-thread reads; pump() writes).
     long long received() const { return received_; }
+    // 0.1.29: raw datagrams received (decoded or not) -- see rawReceived().
+    long long rawReceived() const;
     long long forwarded() const { return forwarded_; }
     long long dropped() const { return dropped_; }
 

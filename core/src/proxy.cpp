@@ -126,6 +126,10 @@ bool parse(const std::string& jsonText, ProxyConfig& out, std::string* err) {
         c.listenHost = j["listen_host"].get<std::string>();
     if (j.contains("mode") && j["mode"].is_string())
         c.mode = j["mode"].get<std::string>();
+    if (j.contains("routeRows") && j["routeRows"].is_number())
+        c.routeRows = j["routeRows"].get<int>();
+    if (j.contains("targetRows") && j["targetRows"].is_number())
+        c.targetRows = j["targetRows"].get<int>();
     if (j.contains("targets") && j["targets"].is_array()) {
         for (const auto& t : j["targets"])
             if (t.is_object())
@@ -158,6 +162,8 @@ std::string dump(const ProxyConfig& c) {
     j["listen_port"] = c.listenPort;
     j["listen_host"] = c.listenHost;
     j["mode"] = c.mode;
+    j["routeRows"] = c.routeRows;   // 0.1.29: exact editor row counts
+    j["targetRows"] = c.targetRows;
     json targets = json::array();
     for (const auto& t : c.targets) {
         json tj{{"ip", t.ip}, {"port", t.port}, {"enabled", t.enabled}};
@@ -281,6 +287,11 @@ void ProxyEngine::stop() {
     recent_.clear();
     started_ = false;
 }
+
+// 0.1.29: raw DATAGRAM counter -- every recvfrom, decoded or not. The
+// arrival probe distinguishes "no packets ever" from "packets we cannot
+// decode" (TouchOSC-silence field report).
+long long ProxyEngine::rawReceived() const { return impl_->listen.rawReceived(); }
 
 int ProxyEngine::pump() {
     if (!started_) return 0;

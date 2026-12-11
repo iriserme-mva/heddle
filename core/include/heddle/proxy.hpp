@@ -152,6 +152,13 @@ struct ProxyConfig {
     std::string mode = "only-control";  // "off" | "only-control" | "full"
     std::vector<ProxyTarget> targets;   // unbounded (a normal rig has hundreds)
     std::vector<ProxyRoute> routes;
+    // 0.1.29: the EXACT editor row counts. Filled routes validate (src must
+    // start with '/', slot/param non-empty) so empty rows cannot live in
+    // `routes` -- the counts ride alongside as plain ints. 0 = "not
+    // recorded" -> the editor derives rows the old way. User report
+    // 2026-12-11: "number of rows reset to 10" after a reopen.
+    int routeRows = 0;
+    int targetRows = 0;
 
     // mode is valid; every target has ip + port > 0;
     // every route references an existing target. `err` gets a message on
