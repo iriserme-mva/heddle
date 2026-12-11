@@ -28,6 +28,8 @@ DIST = os.path.join(REPO, "dist")
 WIX = r"D:\Hermes\MV\tools\wix314"
 CANDLE = os.path.join(WIX, "candle.exe")
 LIGHT = os.path.join(WIX, "light.exe")
+CMAKE = (r"C:/Program Files (x86)/Microsoft Visual Studio/2022/BuildTools/"
+         r"Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe")
 WXS = os.path.join(REPO, "installer", "heddle.msi.wxs")
 OBJ = os.path.join(REPO, "installer", "obj")
 
@@ -104,6 +106,62 @@ def main():
     date = datetime.date.today().strftime("%Y%m%d")
     base = "heddle-%s-%s-%s-setup-x64" % (ver, date, commit)
     print("[ship] version=%s commit=%s date=%s base=%s" % (ver, commit, date, base))
+
+    # ---- version-resource self-heal (task 00026 lesson, 0.1.30) ----
+    # juceaide caches *_plugin_artefacts/JuceLibraryCode/*_resources.rc and
+    # does NOT regenerate it on a VERSION bump: the 0.1.28 ship carried PE
+    # FileVersion 0.1.22 (proven by the field crash dump's IMAGE_VERSION;
+    # the loader's PE-version gate would misjudge upgrades). Verify every
+    # juceaide-built VST3 bundle's inner PE version against the project
+    # version; on mismatch delete the cached rcs, rebuild that target,
+    # re-verify; still wrong -> hard fail. Never ship a mislabeled binary.
+    def pe_file_version(bundle_dir):
+        inner = os.path.join(bundle_dir, "Contents", "x86_64-win")
+        if not os.path.isdir(inner):
+            return None   # non-juceaide bundle (e.g. raw HeddleProbeAudio)
+        for f in sorted(os.listdir(inner)):
+            p = os.path.join(inner, f)
+            if not os.path.isfile(p):
+                continue
+            out = subprocess.run(
+                ["powershell", "-NoProfile", "-Command",
+                 "(Get-Item -LiteralPath '%s').VersionInfo.FileVersion"
+                 % p.replace("'", "''")],
+                capture_output=True, text=True, timeout=120).stdout.strip()
+            if out:
+                return out
+        return None
+
+    def v3(s):
+        return tuple((s or "").split("."))[:3]
+
+    want = v3(ver)
+    for dest_rel, target in {
+        os.path.join("plugins", "HeddleControl.vst3"): "heddle_control_plugin_VST3",
+        os.path.join("plugins", "HeddleRack.vst3"): "heddle_rack_plugin_VST3",
+        os.path.join("plugins", "HeddleSmokePlugin.vst3"): "heddle_smoke_plugin_VST3",
+    }.items():
+        got = pe_file_version(ARTIFACTS[dest_rel])
+        if got is None or v3(got) == want:
+            continue
+        print("[ship] STALE version resource: %s PE=%s expected=%s -- healing"
+              % (dest_rel, got, ver))
+        removed = 0
+        for root, _dirs, files in os.walk(BUILD):
+            if os.path.basename(root) == "JuceLibraryCode":
+                for f in files:
+                    if f.endswith("_resources.rc"):
+                        os.remove(os.path.join(root, f))
+                        removed += 1
+        if not removed:
+            raise SystemExit("no cached *_resources.rc found to delete for %s" % target)
+        sh([CMAKE, "--build", BUILD, "--config", "RelWithDebInfo", "--target", target])
+        got2 = pe_file_version(ARTIFACTS[dest_rel])
+        if got2 is None or v3(got2) != want:
+            raise SystemExit("version resource still wrong after rebuild: %s (%s)"
+                             % (dest_rel, got2))
+        print("[ship] healed: %s now PE=%s (%d cached rc removed)"
+              % (dest_rel, got2, removed))
 
     # ---- stage ----
     stage = os.path.join(DIST, "ship-" + ver)

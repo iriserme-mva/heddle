@@ -36,7 +36,7 @@
 
   <Product Id="*"
            Name="Heddle"
-           Version="0.1.29.0"
+           Version="0.1.30.0"
            Manufacturer="iriserme-mva"
            Language="1033"
            UpgradeCode="7A1B6E52-9C3F-4D2A-B4E1-6F0D5C8A3E91">
@@ -402,7 +402,7 @@
             <!-- ICE43: a non-advertised shortcut component must key on an
                  HKCU registry key, not a file. -->
             <RegistryKey Root="HKCU" Key="Software\Heddle">
-              <RegistryValue Name="InstalledVersion" Type="string" Value="0.1.29"/>
+              <RegistryValue Name="InstalledVersion" Type="string" Value="0.1.30"/>
             </RegistryKey>
             <Shortcut Id="MenuHost" Name="Heddle Host"
                       Target="[BINDIR]heddle-host.exe"

@@ -67,7 +67,7 @@ inline juce::String jstr(const std::string& x) { return juce::String::fromUTF8(x
 // banner version, the PE version resource and the MSI product version all
 // carry the same number (0.1.14/.b/.c used to share one product version,
 // so the banner was the only way to tell builds apart - kept as history).
-static const char* kBuildRevision = "0.1.29";
+static const char* kBuildRevision = "0.1.30";
 
 // ---------------------------------------------------------------------------
 // Field-forensics log (0.1.12): the 0.1.11 drag guard was falsified in the
@@ -1180,6 +1180,10 @@ public:
         param_.push_back(param); arg_.push_back(arg); min_.push_back(min);
         max_.push_back(max); curve_.push_back(curve); kEd_.push_back(k);
         clr_.push_back(clr);
+        // 0.1.30: the reorder grip -- content owns it like the # label.
+        auto* grip = new RowGrip(this);
+        rowsHost_->addAndMakeVisible(grip);
+        grip_.push_back(grip);
     }
     // Drop the last row's registered controls. The # index label is deleted
     // here (this table owns it); the 10 row controls are deleted by the
@@ -1188,6 +1192,10 @@ public:
         if (!idx_.empty()) {
             delete idx_.back();
             idx_.pop_back();
+        }
+        if (!grip_.empty()) {   // 0.1.30
+            delete grip_.back();
+            grip_.pop_back();
         }
         if (!src_.empty()) {
             src_.pop_back(); tgt_.pop_back(); slot_.pop_back();
@@ -1213,43 +1221,80 @@ public:
         activeRows_ = n;
         layout();
     }
+    // 0.1.30: the editor wires the reorder commit here (public API; the drag
+    // state itself stays private).
+    void setReorderCallback(std::function<void(int, int)> f) { onReorder_ = std::move(f); }
     // Table-local column geometry — the single source for both layout() and
     // the drop-hover highlight. 11 columns: # index + 9 data + the "x"
     // remove button. Total span 12..768 (content is 860 wide).
     struct Col { int x, w; };
     static const Col& col(int idx) {
-        static const Col cols[11] = {
-            {12, 36},     // # index
-            {54, 150},    // SURFACE ADDR
-            {204, 90},    // TGT -- 0.1.29: 50px could not show target NAMES
-            {294, 96},    // SLOT
-            {390, 128},   // PARAM
-            {518, 38},    // ARG
-            {556, 34},    // MIN
-            {590, 44},    // MAX
-            {634, 84},    // CURVE
-            {718, 38},    // K (scurve curvature)
-            {756, 44},    // x
+        static const Col cols[12] = {
+            {12, 20},     // GRIP -- 0.1.30: drag-to-reorder dots
+            {32, 36},     // # index
+            {74, 150},    // SURFACE ADDR
+            {224, 90},    // TGT -- 0.1.29: 50px could not show target NAMES
+            {314, 96},    // SLOT
+            {410, 128},   // PARAM
+            {538, 38},    // ARG
+            {576, 34},    // MIN
+            {610, 44},    // MAX
+            {654, 84},    // CURVE
+            {738, 38},    // K (scurve curvature)
+            {776, 44},    // x
         };
         return cols[idx];
     }
+
+    // 0.1.30: the reorder grip ("the usual dots"). Mouse-drag a row to a
+    // new position: JUCE keeps delivering drag/up events to the component
+    // that got mouseDown (even out of bounds), so the drag survives leaving
+    // the widget; rowFromY + jlimit clamp the target row.
+    class RowGrip : public juce::Component, public juce::SettableTooltipClient {
+    public:
+        explicit RowGrip(RouteTable* o) : owner_(o) {
+            setTooltip("drag to reorder the row");   // fork: single-arg, via SettableTooltipClient
+        }
+        void paint(juce::Graphics& g) override {
+            g.setColour(owner_->reorderFrom_ >= 0 ? HeddlePalette::accent()
+                                                  : HeddlePalette::textDim());
+            const int w = getWidth(), h = getHeight();
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 2; ++c)
+                    g.fillEllipse(w / 2 + (c - 1) * 5 - 1.0f,
+                                  h / 2 + (r - 1) * 5 - 1.0f, 2.5f, 2.5f);
+        }
+        void mouseDown(const juce::MouseEvent& e) override {
+            // No SourceType filter: this fork's MouseEvent doesn't expose it
+            // cleanly, and a touch-drag on the grip behaves identically.
+            owner_->beginReorder(owner_->gripRowOf(this));
+        }
+        void mouseDrag(const juce::MouseEvent& e) override {
+            owner_->updateReorder(owner_->getLocalPoint(this, e.getPosition()).y);
+        }
+        void mouseUp(const juce::MouseEvent&) override { owner_->endReorder(); }
+    private:
+        RouteTable* owner_;
+    };
+
     void layout() {
         // The header labels are FIXED on the table (they do not scroll).
         if (hdr_ != nullptr) hdr_->setBounds(12, 3, 700, 16);
         if (cSrc_ != nullptr) {
-            cSrc_->setBounds(col(1).x, 24, col(1).w, 14);
-            cTgt_->setBounds(col(2).x, 24, col(2).w, 14);
-            cSlot_->setBounds(col(3).x, 24, col(3).w, 14);
-            cParam_->setBounds(col(4).x, 24, col(4).w, 14);
-            cArg_->setBounds(col(5).x, 24, col(5).w, 14);
-            cMin_->setBounds(col(6).x, 24, col(6).w, 14);
+            // 0.1.30: column indices shifted +1 (grip column at 0).
+            cSrc_->setBounds(col(2).x, 24, col(2).w, 14);
+            cTgt_->setBounds(col(3).x, 24, col(3).w, 14);
+            cSlot_->setBounds(col(4).x, 24, col(4).w, 14);
+            cParam_->setBounds(col(5).x, 24, col(5).w, 14);
+            cArg_->setBounds(col(6).x, 24, col(6).w, 14);
+            cMin_->setBounds(col(7).x, 24, col(7).w, 14);
             if (cMax_ == cMin_)
                 // One combined "MIN  MAX" header label: span both columns.
-                cMin_->setBounds(col(6).x, 24, col(7).x + col(7).w - col(6).x, 14);
+                cMin_->setBounds(col(7).x, 24, col(8).x + col(8).w - col(7).x, 14);
             else
-                cMax_->setBounds(col(7).x, 24, col(7).w, 14);
-            cCurve_->setBounds(col(8).x, 24, col(8).w, 14);
-            cK_->setBounds(col(9).x, 24, col(9).w, 14);
+                cMax_->setBounds(col(8).x, 24, col(8).w, 14);
+            cCurve_->setBounds(col(9).x, 24, col(9).w, 14);
+            cK_->setBounds(col(10).x, 24, col(10).w, 14);
         }
         // Inner viewport: at most kRoutePanelMax rows visible, then scroll.
         if (rowsVp_ != nullptr) {
@@ -1265,17 +1310,19 @@ public:
         const int n = juce::jmin(activeRows_, (int) src_.size());
         for (int i = 0; i < n; ++i) {
             const int y = i * HeddleLayout::rRowH;
-            idx_[i]->setBounds(col(0).x, y + 5, col(0).w, 24);
-            src_[i]->setBounds(col(1).x, y, col(1).w, 24);
-            tgt_[i]->setBounds(col(2).x, y, col(2).w, 26);
-            slot_[i]->setBounds(col(3).x, y, col(3).w, 24);
-            param_[i]->setBounds(col(4).x, y, col(4).w, 24);
-            arg_[i]->setBounds(col(5).x, y, col(5).w - 2, 24);
-            min_[i]->setBounds(col(6).x, y, col(6).w - 2, 24);
-            max_[i]->setBounds(col(7).x, y, col(7).w - 2, 24);
-            curve_[i]->setBounds(col(8).x, y, col(8).w, 26);
-            kEd_[i]->setBounds(col(9).x, y, col(9).w - 2, 24);
-            clr_[i]->setBounds(col(10).x, y + 2, col(10).w, 26);
+            if (i < (int) grip_.size())   // 0.1.30: grip column
+                grip_[i]->setBounds(col(0).x, y + 2, col(0).w, 22);
+            idx_[i]->setBounds(col(1).x, y + 5, col(1).w, 24);
+            src_[i]->setBounds(col(2).x, y, col(2).w, 24);
+            tgt_[i]->setBounds(col(3).x, y, col(3).w, 26);
+            slot_[i]->setBounds(col(4).x, y, col(4).w, 24);
+            param_[i]->setBounds(col(5).x, y, col(5).w, 24);
+            arg_[i]->setBounds(col(6).x, y, col(6).w - 2, 24);
+            min_[i]->setBounds(col(7).x, y, col(7).w - 2, 24);
+            max_[i]->setBounds(col(8).x, y, col(8).w - 2, 24);
+            curve_[i]->setBounds(col(9).x, y, col(9).w, 26);
+            kEd_[i]->setBounds(col(10).x, y, col(10).w - 2, 24);
+            clr_[i]->setBounds(col(11).x, y + 2, col(11).w, 26);
         }
     }
 
@@ -1342,6 +1389,13 @@ public:
             if (y < HeddleLayout::rHeaderH || y > getHeight()) continue;
             g.fillRect(2, y - 1, getWidth() - 4, 1);
         }
+        // 0.1.30: reorder insertion line (grip drag) -- before the hover
+        // early-return so it shows even when the pointer is off-row.
+        if (reorderFrom_ >= 0 && reorderTo_ >= 0) {
+            const int y = HeddleLayout::rHeaderH + reorderTo_ * HeddleLayout::rRowH - vpTop;
+            g.setColour(HeddlePalette::accent());
+            g.fillRect(2, y - 1, getWidth() - 4, 2);
+        }
         if (hoverRow_ < 0 || hoverRow_ >= activeRows_) return;
         const int y = HeddleLayout::rHeaderH + hoverRow_ * HeddleLayout::rRowH - vpTop;
         const juce::Colour accent = HeddlePalette::accent();
@@ -1374,7 +1428,7 @@ private:
             return;
         }
         hoverCol_ = -1;
-        for (int i = 0; i < 11; ++i) {
+        for (int i = 0; i < 12; ++i) {   // 0.1.30: 12 columns (grip at 0)
             const Col& c = col(i);
             if (p.x >= c.x - 2 && p.x <= c.x + c.w + 2) {
                 hoverCol_ = i;
@@ -1389,6 +1443,34 @@ private:
     int hoverRow_ = -1;
     int hoverCol_ = -1;
     int64_t lastMoveLogMs_ = 0;  // throttling for DRAG-MOVE field-forensics
+
+    // ---- 0.1.30: drag-to-reorder (grip column) ----
+    std::vector<RowGrip*> grip_;
+    int reorderFrom_ = -1;
+    int reorderTo_ = -1;
+    std::function<void(int, int)> onReorder_;
+    int gripRowOf(const juce::Component* g) const {
+        for (size_t i = 0; i < grip_.size(); ++i)
+            if (grip_[i] == g) return (int) i;
+        return -1;
+    }
+    void beginReorder(int row) {
+        if (locked_ || row < 0 || row >= (int) grip_.size()) return;
+        reorderFrom_ = reorderTo_ = row;
+        repaint();
+    }
+    void updateReorder(int tableY) {
+        if (reorderFrom_ < 0 || grip_.empty()) return;
+        reorderTo_ = juce::jlimit(0, (int) grip_.size() - 1, rowFromY(tableY));
+        repaint();
+    }
+    void endReorder() {
+        const int from = reorderFrom_, to = reorderTo_;
+        reorderFrom_ = reorderTo_ = -1;
+        repaint();
+        if (from >= 0 && to >= 0 && to != from && onReorder_)
+            onReorder_(from, to);
+    }
 
     juce::Label* hdr_ = nullptr;
     juce::Label* cSrc_ = nullptr;
@@ -2120,7 +2202,10 @@ private:
     // Set every control of route row `row` from a config route (defaults if
     // null) — shared by ctor fill, ADD ROUTE and remove-row shifting.
     void setRouteRow(int row, const ProxyRoute* r) {
-        routeSrc_[row]->setText(r ? jstr(r->srcAddr) : juce::String());
+        // 0.1.30: "/" is the empty-row serialization (parse requires the
+        // leading slash) -- never show it in the widget.
+        const juce::String srcTxt = r ? jstr(r->srcAddr) : juce::String();
+        routeSrc_[row]->setText(srcTxt == "/" ? juce::String() : srcTxt);
         const int tN = std::max(1, (int) targetEn_.size());
         routeTgt_[row]->setSelectedId(r ? juce::jlimit(1, tN, r->targetIdx + 1) : 1,
                                       juce::dontSendNotification);
@@ -2256,6 +2341,38 @@ private:
         routeTable_->renumberIndex();
         refreshLayout();
         status_->setText("route row removed - press APPLY", juce::dontSendNotification);
+    }
+    // 0.1.30: grip drag -> move a row. Reads every row into temp ProxyRoutes,
+    // moves one, writes back via setRouteRow; the 4 Hz snapshot tick then
+    // persists (readInputs keeps filled rows positional), APPLY routes live.
+    void commitReorder(int from, int to) {
+        if (locked_ || from < 0 || to < 0 || from >= numRows_ || to >= numRows_
+            || from == to)
+            return;
+        std::vector<ProxyRoute> rows((size_t) numRows_);
+        for (int i = 0; i < numRows_; ++i) {
+            ProxyRoute& r = rows[(size_t) i];
+            const juce::String src = routeSrc_[i]->getText().trim();
+            r.srcAddr = src.isEmpty() ? "/"
+                                      : (src.startsWith("/") ? src.toStdString()
+                                                             : ("/" + src).toStdString());
+            r.targetIdx = routeTgt_[i]->getSelectedId() - 1;   // readInputs clamps
+            r.slot = routeSlot_[i]->getText().trim().toStdString();
+            r.param = routeParam_[i]->getText().trim().toStdString();
+            r.arg = parseArg(routeArg_[i]->getText(), 0);
+            r.inMin = parseDbl(routeMin_[i]->getText(), 0.0);
+            r.inMax = parseDbl(routeMax_[i]->getText(), 1.0);
+            r.curve = curveFromId(routeCurve_[i]->getSelectedId());
+            r.curvature = parseDbl(routeK_[i]->getText(), 1.0);
+        }
+        const ProxyRoute mv = rows[(size_t) from];
+        rows.erase(rows.begin() + from);
+        rows.insert(rows.begin() + to, mv);
+        for (int i = 0; i < numRows_; ++i) setRouteRow(i, &rows[(size_t) i]);
+        routeTable_->renumberIndex();
+        refreshLayout();
+        status_->setText("route row moved - press APPLY to route it live",
+                         juce::dontSendNotification);
     }
     // Read a row's controls back into a ProxyRoute (used when shifting).
     ProxyRoute routeRowAt(int i) {
@@ -2630,6 +2747,9 @@ private:
         // row controls (see the RouteTable class note). Its column header
         // labels are children of the table so they scroll with it.
         routeTable_ = new RouteTable();
+        // 0.1.30: grip drag -> row reorder.
+        routeTable_->setReorderCallback(
+            [this](int from, int to) { commitReorder(from, to); });
         content_->addAndMakeVisible(routeTable_);
         rtColSrc_ = new juce::Label("rcs", "SURFACE ADDR");
         styleFaintLabel(rtColSrc_);
