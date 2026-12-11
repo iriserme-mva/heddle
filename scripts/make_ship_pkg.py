@@ -153,8 +153,11 @@ def main():
                     if f.endswith("_resources.rc"):
                         os.remove(os.path.join(root, f))
                         removed += 1
-        if not removed:
-            raise SystemExit("no cached *_resources.rc found to delete for %s" % target)
+        if removed == 0:
+            # The walk is all-of-BUILD: an earlier mismatch pass in this run
+            # already removed every cached rc. Nothing to delete -- rebuild
+            # anyway; juceaide regenerates the rc with the current version.
+            print("[ship] (cached rcs already removed by an earlier pass)")
         sh([CMAKE, "--build", BUILD, "--config", "RelWithDebInfo", "--target", target])
         got2 = pe_file_version(ARTIFACTS[dest_rel])
         if got2 is None or v3(got2) != want:
