@@ -3,6 +3,30 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.27 shipped: user field logs confirmed persistence+discovery; 95%-core host bug fixed; TouchOSC arrival probe (2026-12-11)
+
+- ✅ **0.1.27 (`4a0fdb6`) shipped** — 7z 20,273,296 B sha
+  `4266a3416c546a2c…`, emailed (probe→IMAP→Sent). Record:
+  `tasks/00024_field_logs_probe_model_gate.md`.
+- **From the user's logs (his box, C:\HeddleTest\logs)**: Ableton DOES
+  round-trip state on 0.1.26 (`setStateInformation bytes=356 -> parse OK`,
+  `table restored: 3 target row(s)`); registry sweep + named discovery +
+  DISCOVER (517 params) all worked in his session; control CPU in Ableton
+  0.3-0.5%.
+- **NEW BUG from his host log**: `refreshModel+guiPull` ran every 5 ms
+  tick with --gui CLOSED — 517-param chain → ~95% of a core
+  (model=956ms/s). Fixed: gated on `guiWindow_`, 10 Hz when open
+  (verified headless absent / GUI 1.17% process).
+- **TouchOSC learn silence**: engine listening + pump ticking + editor
+  open yet ZERO learn rows — added the OSC arrival probe (`osc-recv
+  FIRST:` line; `oscRecv=N last=/addr ageMs=X` or `NO OSC ever received`
+  on every CPU-STATS line) → his next wiggle is self-diagnosing
+  (packets arrive → learn model suspect; silence → TouchOSC/firewall).
+- **Ship tooling**: the rotated ship venv lacked py7zr+pip —
+  `uv pip install --python <venv python> py7zr`.
+- **Gates**: build green, core tests pass, all paths live-verified,
+  dark 0, preserve 30/30.
+
 ## 0.1.26 shipped: embedded CPU logging + TWO measured CPU bugs fixed (2026-12-10)
 
 - ✅ **0.1.26 shipped** — build-time `889b957` = amended **`12959df`**
