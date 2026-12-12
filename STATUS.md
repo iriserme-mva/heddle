@@ -3,6 +3,41 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.32 shipped: ONE user-data home %USERPROFILE%\Heddle (2026-12-12)
+
+- ✅ **0.1.32 (`678eaa0`) shipped** — 7z 20,334,485 B sha
+  `2dbf226c673f6b82…`, emailed (probe→IMAP→Sent). Record:
+  `tasks/00029_user_profile_heddle_home.md` (all decisions + verification
+  inside).
+- **User's three decisions implemented exactly**: `HEDDLE_HOME` is the ONLY
+  env override (`HEDDLE_LOGDIR`/`HEDDLE_LOGNAME` deleted from every
+  component); NO in-code migration — the one-shot
+  `scripts/dev/migrate_to_heddle_home.ps1` COPYs the user's files and he
+  deletes the old locations by hand; VST3 paths registry-first
+  (`Remembered\Vst3Dir`) — the loader already was, verified unchanged.
+- **Layout**: `logs\` (host-<pid>.log / control.log / rack.log /
+  loader.log — the debug.log collision can never recur), `dumps\`,
+  `configs\` (settings_rack.json key=value, settings_control.json +
+  slot-<N>.json, `host\` chain configs + 0.1.31 .values.json sidecars).
+- **Core**: header-only `heddle/paths.hpp` (the loader deliberately links
+  NO heddle_core — raw-OSC design — so it only gains the include dir).
+- **BUGFIX caught pre-ship by the new tests**: `paths::join()` appended
+  the path's LAST CHARACTER as separator (`C:\Users\boima` + `Heddle` →
+  `C:\Users\boimaaHeddle`); the first test version's find()-style checks
+  let it through (consistently wrong dirs still "exist") — exact
+  full-path asserts now guard every contract. Lesson recorded: path
+  assertions must be exact equality, never substring.
+- **VERIFIED**: 84/84 tests (3150 assertions, +3 cases); live
+  HEDDLE_HOME-isolation run — host log w/ v0.1.32 banner, loader.log,
+  control.log RUN-START all in the scratch home; logs/dumps/configs
+  created; legacy dirs provably untouched (mtimes).
+- **ps1 delivery wrinkle**: Gmail 552s `.ps1` bare, zipped, AND 7z with a
+  `.ps1` entry name (7z headers expose names) → extensionless 7z entry,
+  user renames. Emailed + IMAP-verified separately from the MSI.
+- **Self-heal fired again** (smoke's cached rc survived a normal
+  rebuild — only rc-deletion heals); all four VST3s verified at 0.1.32.
+- **Gates**: build green, dark 0, preserve 30/30 (test17), ROUNDTRIP_OK.
+
 ## 0.1.31 shipped: double-click → plugin editor windows + per-chain values persistence (2026-12-12)
 
 - ✅ **0.1.31 (`d9051f7`) shipped** — 7z 20,328,794 B sha

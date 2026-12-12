@@ -65,25 +65,27 @@ Refinements agreed in thread:
   his user env (the ps1 script prints a reminder).
 
 ## Tasks
-- [ ] T1 core: paths.hpp/.cpp — root = HEDDLE_HOME env || %USERPROFILE%
+- [x] T1 core: paths.hpp/.cpp — root = HEDDLE_HOME env || %USERPROFILE%
       \Heddle; logsDir()/dumpsDir()/configsDir()/rackSettings()/
       controlSettings(slot)/chainConfigsDir()/ensureDir(); unit tests
       (env override, default, subdir creation).
-- [ ] T2 host: log file + dump dir via helper; DELETE the HEDDLE_LOGDIR/
+- [x] T2 host: log file + dump dir via helper; DELETE the HEDDLE_LOGDIR/
       HEDDLE_LOGNAME reads (HEDDLE_HOME only).
-- [ ] T3 control: settings + slot files + log + dumps via helper; remove
+- [x] T3 control: settings + slot files + log + dumps via helper; remove
       the old ~/HeddleControl + ~/HeddleProxy paths (no fallback — the
       ps1 script moved the files).
-- [ ] T4 rack: settings + log + dumps via helper; chain-config write dir
+- [x] T4 rack: settings + log + dumps via helper; chain-config write dir
       -> configs\host\; remove the ~/HeddleBridge paths.
-- [ ] T5 loader: dump dir via helper; VST3 lookup prefers the registry
+- [x] T5 loader: dump dir via helper; VST3 lookup prefers the registry
       Remembered paths (install tree), bundle copy as fallback.
-- [ ] T6 scripts/dev/migrate_to_heddle_home.ps1 — COPY (never move or
+- [x] T6 scripts/dev/migrate_to_heddle_home.ps1 — COPY (never move or
       delete) the current files into the new layout; print what it copied
       so the user verifies before deleting the old locations.
-- [ ] T7 docs: PACKAGING/STATUS env+path table; task/STATUS updates;
+- [x] T7 docs: PACKAGING/STATUS env+path table; task/STATUS updates;
       version bump; ship + email; silent-test matrix re-run with
       HEDDLE_HOME=<scratch> (preserve 30/30 + new paths under isolation).
+      (README "User data home" section instead of PACKAGING; isolation
+      via scratch/paths_test_0132.py live run + unit tests.)
 
 ## Acceptance
 - Fresh machine (no old dirs): everything appears under %USERPROFILE%\Heddle.
@@ -91,3 +93,24 @@ Refinements agreed in thread:
   deletes the old locations, behavior is identical.
 - HEDDLE_HOME alone redirects EVERYTHING (harness depends on it);
   HEDDLE_LOGDIR/HEDDLE_LOGNAME are no longer read anywhere.
+
+## Verification log (2026-12-12, shipped as 0.1.32 `678eaa0`)
+
+- Build green; 84/84 tests (3150 assertions; +3 paths cases).
+- BUGFIX en route: paths::join() appended the last CHARACTER as separator
+  (would give C:\Users\<user>aaHeddle) — the first test version's
+  substring checks missed it (wrong dirs still "exist"); exact-path
+  asserts caught it. Fixed pre-ship. Lesson: path assertions = exact
+  equality, never substring.
+- Live HEDDLE_HOME isolation (scratch/paths_test_0132.py): host log
+  <home>\logs\host-<pid>.log w/ v0.1.32 banner; loader.log; control.log
+  RUN-START (control inherits HEDDLE_HOME); logs/dumps/configs created;
+  legacy ~\HeddleProxy/~/HeddleControl/~/HeddleBridge untouched (mtimes).
+- configs\host\ is rack-created on demand (not exercised headless —
+  unit-covered).
+- ps1 delivered separately: Gmail blocks .ps1 bare/zip/7z-entry-named →
+  extensionless 7z entry (rename after extract).
+- Ship: 7z sha 2dbf226c673f6b82…, dark 0, preserve 30/30 (test17),
+  self-heal healed smoke (3 stale rcs), ROUNDTRIP_OK, email IMAP-verified.
+- Fork quirk: this doctest needs TEST_CASE("...") parens (bare form
+  fails to expand).
