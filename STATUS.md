@@ -3,6 +3,44 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.31 shipped: double-click → plugin editor windows + per-chain values persistence (2026-12-12)
+
+- ✅ **0.1.31 (`d9051f7`) shipped** — 7z 20,328,794 B sha
+  `26dbaabb7f18a19b…`, emailed (probe→IMAP→Sent). Record:
+  `tasks/00028_vst_editor_windows_param_persistence.md` (decisions +
+  verification log inside).
+- **Feature (user's three decisions: save ALL params; ONLY on editor
+  close; one window per slot)**: rack module-list double-click →
+  `/heddle/ui [slot] [action]` → host opens the VST's real editor
+  (`JuceBackend::processorFor` + DocumentWindow subclass; fork API
+  `closeButtonPressed()`; deferred deletion via the 200 Hz timer — a
+  window never deletes itself in its own handler). Closing saves every
+  slot's live values to `<chain>.values.json`; startup restores them via
+  the existing `backend.setParams` path before audio. Per-chain file =
+  per-rack isolation (the multiple-racks coexistence worry, answered
+  structurally).
+- **Live-verified end-to-end** (HeddleControl.vst3 as chain slot):
+  window enumerated at 860×760; close → sidecar with real params;
+  restart → "values: restored 2 value(s)". The test caught a real bug
+  (remote-close path skipped the save) — fixed pre-ship. Rack
+  double-click itself: field-test pending (not headless-testable).
+- **Release engineering**: `scripts/dev/bump_version.py` (8 version
+  locations, fail-loud) after hand-bumping was missed twice — the ship
+  self-heal caught the smoke plugin stale AGAIN during this very ship
+  (manual rebuild couldn't dislodge the cached rc; the heal's rc-delete +
+  rebuild did). Standing lesson: delete the cached `*_resources.rc`, not
+  just bump VERSION.
+- **0.1.30 field results from the user**: TouchOSC WORKS (`oscRecv=646
+  raw=646 last=/fader2` — packets arrive and decode; the silence was
+  client-side); reopen/rows, lifecycle, and the new UI all verified by
+  the user.
+- **00029 (paths refactor) planned with the user's decisions**: `HEDDLE_HOME`
+  as the ONLY env var (LOGDIR/LOGNAME die), NO in-code migration (one-shot
+  `migrate_to_heddle_home.ps1` copy script; user deletes old manually),
+  install-tree VST3 paths via registry Remembered keys.
+- **Gates**: build green, core tests pass, dark 0, preserve 30/30,
+  ROUNDTRIP_OK, self-heal exercised live.
+
 ## 0.1.30 shipped: drag-to-reorder route rows + ship version-resource self-heal (2026-12-11)
 
 - ✅ **0.1.30 (`6a06c3d`) shipped** — 7z 20,290,911 B sha
