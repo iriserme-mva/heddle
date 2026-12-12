@@ -1,6 +1,9 @@
 # 00028 — Double-click a rack VST → host opens its editor window; param persistence per chain
 
-Status: **PLANNED — awaiting user go-ahead on the decision points below.**
+Status: **APPROVED + DECIDED (user 2026-12-12): (1) save ALL params,
+(2) save ONLY on editor-window close (user narrowed it: "saved config is
+always user driven" — consequence accepted: OSC-only sessions that never
+close an editor do not persist), (3) one window per slot. Building now.**
 Requested 2026-12-12 (field message after 0.1.30 tests all green: TouchOSC
 works — `oscRecv=646 raw=646 last=/fader2`; reopen/rows ✓; lifecycle ✓).
 
@@ -38,16 +41,15 @@ plugin's own editor window, so we can:
 3. **Values sidecar**: `<chainConfig>.values.json` next to the chain config
    (e.g. `chain-heddle.3f8d2cbe.values.json`):
    `{"values": {"<slotId>": {"<paramName>": <normalized 0..1>, ...}}}`.
-   Written on: editor-window close, graceful host shutdown (vst-down,
-   parent-pid watch, /chain/quit). Loaded + applied at startup AFTER chain
-   load, BEFORE audio starts (via backend.setParams — existing path),
-   logged ("restore: N value(s) applied to M slot(s)").
-4. **Save scope — DECISION POINT**: recommended **ALL params** (last state
-   wins; simplest, no coordination with Control's routes, and OSC-set
-   positions also resume where they were). Alternative (user's literal
-   words: "non-OSC controlled params") would require Control to publish
-   which params routes manage → cross-plugin protocol — rejected as
-   disproportionate; revisit if "resume" surprises in practice.
+   **DECIDED: written ONLY when an editor window is closed** (user: every
+   save must be a deliberate user act). Loaded + applied at startup AFTER
+   chain load, BEFORE audio starts (via backend.setParams — existing
+   path), logged ("restore: N value(s) applied to M slot(s)").
+   NOTE: when task 00029 lands, chain configs move to
+   `%USERPROFILE%\Heddle\configs\host\` — the sidecar follows automatically
+   (its path is derived from the host's argv, never hardcoded).
+4. **Save scope — DECIDED: ALL params** (last state wins; OSC-set positions
+   also resume; no cross-plugin protocol needed).
 5. **Backend extensions** (host-side JUCE backend impl):
    `getParams(slotId) -> vector<pair<name, normValue>>` (live snapshot) and
    native processor access for editor creation (per-slot map already exists
