@@ -9,6 +9,7 @@
 
 namespace juce {
 class AudioPluginInstance;
+class AudioProcessor;
 }
 
 namespace Steinberg {
@@ -118,6 +119,12 @@ public:
     void resolveRaw();
 
     int numLoadedSlots() const;
+
+    // 0.1.31 (task 00028): the slot's native JUCE processor, so the host can
+    // open the plugin's OWN editor window (double-click in the rack ->
+    // /heddle/ui). Message thread only. nullptr when the slot is unknown or
+    // not loaded.
+    juce::AudioProcessor* processorFor(const std::string& slotId) const;
 
     // Read the live (normalized 0..1) value of a plugin parameter by model
     // param id, so the host can detect plugin-internal changes (automation,

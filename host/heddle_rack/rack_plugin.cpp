@@ -606,6 +606,29 @@ public:
         sendVstDownOsc(who, ringPrefix_, hostOscPort_, autoCloseHost_);
     }
 
+    // 0.1.31 (task 00028): ask this chain's host to open (or focus) the
+    // plugin editor window of a slot -- same fire-and-forget UDP shape as
+    // the vst-down bye. Port unknown (host not launched yet) -> log + no-op.
+    void sendUiRequest(const std::string& slotId) {
+        if (hostOscPort_ <= 0) {
+            bridgeLog("ui: host port unknown - cannot open the editor window");
+            return;
+        }
+        heddle::OscMsg m = heddle::OscMsg::make("/heddle/ui");
+        m.typeTags = {'s', 'i'};
+        m.strs.push_back(slotId);
+        m.ints.push_back(1);   // open / focus
+        heddle::OscUdp u;
+        std::string err;
+        if (!u.bind("127.0.0.1", 0, &err)) return;
+        if (u.openOut("127.0.0.1", hostOscPort_, &err))
+            u.sendRaw(heddle::oscEncode(m));
+        u.close();
+        bridgeLog(juce::String("ui: requested editor for slot '")
+                  + juce::String(slotId.c_str())
+                  + "' -> host port " + juce::String(hostOscPort_));
+    }
+
     void releaseResources() override {
         // 0.1.16f: bye only from a REAL instance (scans/probes never prepare).
         if (prepared_) sendVstDown("HeddleRack-release");
@@ -1113,6 +1136,22 @@ static bool parseConfigText(const juce::String& text,
 }
 
 // ---------------------------------------------------------------------------
+// 0.1.31 (task 00028): a ListBox that reports double-clicks (JUCE's ListBox
+// has no public double-click callback). Row index -> the editor asks the
+// chain's host to open that plugin's own editor window (/heddle/ui).
+class DblClickListBox : public juce::ListBox {
+public:
+    std::function<void(int)> onDoubleClick;
+    void mouseDoubleClick(const juce::MouseEvent& e) override {
+        juce::ListBox::mouseDoubleClick(e);
+        if (onDoubleClick) {
+            const int row = getRowContainingPosition(e.getPosition().x,
+                                                     e.getPosition().y);
+            if (row >= 0) onDoubleClick(row);
+        }
+    }
+};
+
 // ListBoxModel: renders the ordered module list (chain order).
 class SlotListModel : public juce::ListBoxModel {
 public:
@@ -1248,6 +1287,13 @@ public:
         list_.setColour(juce::ListBox::backgroundColourId, juce::Colour(0xff161616));
         list_.setColour(juce::ListBox::textColourId, juce::Colours::white);
         addAndMakeVisible(list_);
+        // 0.1.31 (task 00028): double-click a module -> the host opens that
+        // plugin's own editor window (watch its params move / preconfigure).
+        list_.onDoubleClick = [this](int row) {
+            const juce::String id = model_.getNameForRow(row);
+            if (id.isEmpty()) return;
+            proc_.sendUiRequest(id.toStdString());
+        };
 
         srLabel_.setText("Sample rate (Hz)", juce::dontSendNotification);
         styleDim(srLabel_);
@@ -1939,7 +1985,7 @@ private:
     BridgeProcessor& proc_;
     juce::Array<SlotEntry> slots_;
     SlotListModel model_;
-    juce::ListBox list_;
+    DblClickListBox list_;   // 0.1.31: double-click opens the plugin editor
     BridgeSettings settings_;
     juce::String hostExe_;
     bool dragOver_ = false;

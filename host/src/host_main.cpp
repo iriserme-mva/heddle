@@ -165,6 +165,8 @@
 #include "RawVst3.hpp"
 #include "heddle/chain.hpp"
 #include "heddle/config.hpp"
+#include "nlohmann/json.hpp"   // 0.1.31: values sidecar (task 00028)
+#include <fstream>
 #include "heddle/osc.hpp"
 #include "heddle/osc_io.hpp"
 #include "heddle/ring.hpp"
@@ -370,7 +372,7 @@ bool stdinIsConsole() {
 // 0.1.17 build token (product version 0.1.17 -- the rename round: HeddleRack
 // -> HeddleControl, HeddleLink -> HeddleRack; letters tracked fix rounds
 // before the version bump -- same convention as the plugin's kBuildRevision).
-static const char kBuildTag[] = "0.1.30";
+static const char kBuildTag[] = "0.1.31";
 
 // 0.1.17: host registry table -- HKCU\Software\Heddle\Hosts, value name =
 // this host's --ring prefix, data = "<boundPort>,<pid>". The bridge launcher
@@ -579,6 +581,29 @@ private:
 
 }  // namespace
 
+// 0.1.31 (task 00028): the per-slot plugin editor window. The close button
+// SAVES SYNCHRONOUSLY (user decision 2026-12-12: every save is a deliberate
+// act -- editor close is the only trigger) and hides itself; the actual
+// window deletion is deferred to the host timer, because deleting a window
+// inside its own button handler is a classic use-after-free.
+class UiWindow : public juce::DocumentWindow {
+public:
+    UiWindow(const juce::String& title, std::function<void()> onSave)
+        : DocumentWindow(title, juce::Colours::black,
+                         DocumentWindow::closeButton),
+          onSave_(std::move(onSave)) {}
+    // This JUCE fork (8.x) reports window buttons via closeButtonPressed()
+    // (the older buttonClicked(Button*) API is gone). NOT calling the base:
+    // the base would delete the window inside its own handler -- the host
+    // timer does the deletion instead (see pendingUiClose_).
+    void closeButtonPressed() override {
+        if (onSave_) onSave_();
+        setVisible(false);
+    }
+private:
+    std::function<void()> onSave_;
+};
+
 class HeddleHostWindow;  // --gui window; defined after HeddleHost (its content
                        // callbacks need the complete HeddleHost type)
 
@@ -643,6 +668,9 @@ public:
             logErr("chain load failed: " + err);
             return 1;
         }
+        // 0.1.31 (task 00028): per-chain saved values (sidecar written when
+        // an editor window was closed) apply BEFORE audio starts.
+        restoreSavedValues();
         // Build the in-block curve scheduler's fixed-size entry table (one per
         // enabled slot's param) from the now-loaded chain. Message thread,
         // before the audio side starts, so the vector's layout is stable for
@@ -962,6 +990,16 @@ public:
                         + " is gone (DAW closed/crashed) -- self-closing");
                 quit_.store(true);
             }
+        }
+        // 0.1.31: deferred editor-window removal (see UiWindow).
+        if (!pendingUiClose_.empty()) {
+            for (size_t i = 0; i < uiWins_.size(); ++i)
+                if (uiWins_[i].slotId == pendingUiClose_) {
+                    logInfo("ui: editor window for '" + pendingUiClose_ + "' closed");
+                    uiWins_.erase(uiWins_.begin() + (std::ptrdiff_t) i);
+                    break;
+                }
+            pendingUiClose_.clear();
         }
         cpFlushHost();
     }
@@ -1761,7 +1799,148 @@ private:
             quit_.store(true);
         } else if (msg.addr == "/heddle/vst-down") {
             onVstDown(msg);   // 0.1.16f: a VST of this chain went away
+        } else if (msg.addr == "/heddle/ui") {
+            onUiRequest(msg); // 0.1.31 (task 00028): rack double-click
         }
+    }
+
+    // ---- 0.1.31 (task 00028): /heddle/ui + values sidecar ----------------
+    // Wire: "/heddle/ui" [slotToken:string] [action:int]  (action 1/absent =
+    // open-or-focus, 0 = close). Fire-and-forget from the rack's slot-list
+    // double-click; same send shape as the vst-down bye.
+    std::string valuesFilePath() const {
+        std::string p = args_.configPath;
+        const std::string ext = ".json";
+        if (p.size() > ext.size()
+            && p.compare(p.size() - ext.size(), ext.size(), ext) == 0)
+            p.erase(p.size() - ext.size());
+        return p + ".values.json";
+    }
+
+    void onUiRequest(const OscMsg& msg) {
+        if (msg.strs.empty()) {
+            reply("/reply/status", "ui: needs a slot token", lastSrc_);
+            return;
+        }
+        const int idx = chain.resolveSlot(msg.strs[0]);
+        if (idx < 0) {
+            reply("/reply/status", "ui: unknown slot: " + msg.strs[0], lastSrc_);
+            logInfo("ui: unknown slot '" + msg.strs[0] + "'");
+            return;
+        }
+        const std::string sid = chain.slotName(idx);
+        const bool open = msg.ints.empty() || msg.ints[0] != 0;
+        if (!open) {
+            for (auto& w : uiWins_)
+                if (w.slotId == sid) {
+                    // A deliberate close -- save exactly like the window's
+                    // own close button (user decision 2026-12-12: every
+                    // save is a deliberate act; this is one).
+                    saveEditorValues();
+                    pendingUiClose_ = sid;
+                }
+            return;
+        }
+        for (auto& w : uiWins_)
+            if (w.slotId == sid) {
+                w.win->toFront(true);
+                logInfo("ui: focusing existing editor window for '" + sid + "'");
+                return;
+            }
+        createUiWindow(sid);
+    }
+
+    void createUiWindow(const std::string& sid) {
+        auto* proc = backend_.processorFor(sid);
+        if (proc == nullptr) {
+            logInfo("ui: slot '" + sid + "' is not loaded");
+            return;
+        }
+        if (!proc->hasEditor()) {
+            logInfo("ui: plugin '" + sid + "' has no editor");
+            return;
+        }
+        juce::AudioProcessorEditor* ed = proc->createEditor();
+        if (ed == nullptr) {
+            logInfo("ui: editor creation failed for '" + sid + "'");
+            return;
+        }
+        auto win = std::make_unique<UiWindow>(
+            juce::String(proc->getName()) + juce::String(" (Heddle)"),
+            [this, sid] {
+                saveEditorValues();          // deliberate user act (decision 2)
+                pendingUiClose_ = sid;       // timer removes the window
+            });
+        win->setContentNonOwned(ed, true);   // window owns the editor
+        win->setSize(ed->getWidth(),
+                     ed->getHeight() + win->getTitleBarHeight());
+        win->setResizable(false, true);
+        win->setVisible(true);
+        win->toFront(true);
+        uiWins_.push_back(UiWin{sid, std::move(win)});
+        logInfo(std::string("ui: opened editor window for '") + sid + "' ("
+                + juce::String(ed->getWidth()).toStdString() + "x"
+                + juce::String(ed->getHeight()).toStdString() + ")");
+    }
+
+    // Snapshot EVERY loaded slot's live (normalized) values into the sidecar.
+    // Called ONLY from the editor-window close path.
+    void saveEditorValues() {
+        nlohmann::json j;
+        int n = 0, slotCount = 0;
+        for (int i = 0; i < chain.numSlots(); ++i) {
+            const std::string sid = chain.slotName(i);
+            const ParamSet* ps = chain.slot(i);
+            if (ps == nullptr || ps->params.empty()) continue;
+            bool any = false;
+            for (const auto& p : ps->params) {
+                const float v = backend_.paramValue(sid, p.id);
+                if (v < 0.f) continue;
+                j["values"][sid][p.title] = (double) v;
+                ++n;
+                any = true;
+            }
+            if (any) ++slotCount;
+        }
+        const std::string path = valuesFilePath();
+        std::ofstream f(path, std::ios::trunc);
+        if (!f) {
+            logErr("values: cannot write " + path);
+            return;
+        }
+        f << j.dump(2);
+        logInfo("values: saved " + std::to_string(n) + " param(s) across "
+                + std::to_string(slotCount) + " slot(s) -> " + path);
+    }
+
+    // Startup restore: apply the sidecar through the backend's EXISTING
+    // setParams path (before audio starts). Unknown names are skipped by the
+    // backend contract (e.g. after a plugin swap).
+    void restoreSavedValues() {
+        const std::string path = valuesFilePath();
+        std::ifstream f(path);
+        if (!f) return;   // no sidecar -> plugin defaults (the old behaviour)
+        nlohmann::json j;
+        try {
+            f >> j;
+        } catch (const std::exception& e) {
+            logErr(std::string("values: sidecar parse failed (") + e.what()
+                   + ") -- using plugin defaults");
+            return;
+        }
+        if (!j.contains("values") || !j["values"].is_object()) return;
+        int n = 0, slotCount = 0;
+        for (auto& [sid, vals] : j["values"].items()) {
+            std::vector<std::pair<std::string, float>> named;
+            for (auto& [pname, v] : vals.items()) {
+                if (!v.is_number()) continue;
+                named.emplace_back(pname, (float) v.get<double>());
+                ++n;
+            }
+            if (!named.empty() && backend_.setParams(sid, named)) ++slotCount;
+        }
+        logInfo("values: restored " + std::to_string(n) + " value(s) to "
+                + std::to_string(slotCount) + " slot(s) from " + path);
     }
 
     // ---- 0.1.16f: vst-down lifecycle -------------------------------------
@@ -2232,6 +2411,11 @@ private:
     // without running destructors. 0 = watch off (manual launches).
     std::atomic<long> parentPid_{0};
     std::int64_t lastParentCheckMs_ = 0;
+
+    // ---- 0.1.31 (task 00028): per-slot plugin editor windows -------------
+    struct UiWin { std::string slotId; std::unique_ptr<UiWindow> win; };
+    std::vector<UiWin> uiWins_;       // message thread only
+    std::string pendingUiClose_;      // message thread only; timer removes
 
     // 0.1.16f vst-down state (debounce: one prompt per burst; reset when the
     // prompt resolves so a later vst-down can ask again).

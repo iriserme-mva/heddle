@@ -458,4 +458,11 @@ float JuceBackend::paramValue(const std::string& slotId, uint32_t id) const {
     return -1.f;  // slot not found
 }
 
+juce::AudioProcessor* JuceBackend::processorFor(const std::string& slotId) const {
+    for (const auto& s : slots_)
+        if (s.id == slotId && s.instance)
+            return s.instance.get();   // AudioPluginInstance IS-A AudioProcessor
+    return nullptr;
+}
+
 }  // namespace heddle

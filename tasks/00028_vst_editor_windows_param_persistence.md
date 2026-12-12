@@ -58,22 +58,36 @@ plugin's own editor window, so we can:
    (mouseDoubleClick on the row's label/list; rows already know slot ids).
 
 ## Tasks
-- [ ] T1 osc.cpp/osc.hpp: `/chain/ui/<slot>[/<int>]` parse + unit test.
-- [ ] T2 host backend: getParams() snapshot + native processor accessor.
-- [ ] T3 host: DocumentWindow management (open/toggle/close, save-on-close,
-      title, one-per-slot map) + `/chain/ui` handling + logging.
-- [ ] T4 host: sidecar values file — load/apply at startup, save on
-      editor-close + all shutdown paths (quit cmd, vst-down auto, parent
-      watch) + logging.
-- [ ] T5 rack: slot-row double-click → ui toggle OSC (reuse host-port send
-      helper) + status line.
-- [ ] T6 tests: T1 unit; LIVE: chain config loading HeddleControl.vst3
-      (has a real editor + params) — send /chain/ui → window appears
-      (EnumWindows via ctypes, title check) → close → sidecar written →
-      restart → "restore: N applied" log. Loader smoke: rack double-click
-      path code-reviewed, no crash on list interactions.
-- [ ] T7 docs: docs/OSC.md command table, STATUS, task file, version bump,
+- [x] T1 osc.cpp/osc.hpp: `/chain/ui/<slot>[/<int>]` parse + unit test.
+      **CHANGED during build: used top-level `/heddle/ui` [slot:string]
+      [action:int] instead (follows the /heddle/vst-down precedent, zero
+      collision with /chain/<slot>/<param>) -- NO core changes needed.**
+- [x] T2 host backend: ~~getParams()~~ NOT NEEDED (chain model carries
+      id/title; backend.paramValue() reads live) + `processorFor()` added
+      (native AudioProcessor accessor for editor creation).
+- [x] T3 host: UiWindow (DocumentWindow subclass; fork API is
+      closeButtonPressed(), NOT buttonClicked(Button*)), open/toggle/close,
+      deferred removal via the 200 Hz timer (pendingUiClose_ -- a window
+      must not delete itself inside its own handler), /heddle/ui handling.
+- [x] T4 host: sidecar `<chain>.values.json` (nlohmann) -- save on editor
+      close ONLY (+ the OSC action=0 close path, same deliberateness);
+      restore at startup after chain.load via backend.setParams.
+- [x] T5 rack: DblClickListBox (fork: getRowContainingPosition) ->
+      proc_.sendUiRequest(slotId) -> /heddle/ui [id, 1].
+- [x] T6 tests LIVE (chain slot = built HeddleControl.vst3, port 9112):
+      open -> window "HeddleControl (Heddle)" 860x760 enumerated via
+      EnumWindows; OSC close -> "values: saved 2 param(s) across 1 slot(s)"
+      + sidecar `{"values":{"ctl":{"Bypass":0.0,"Config Slot":0.0}}}`;
+      restart -> "values: restored 2 value(s) to 1 slot(s)". Bug found and
+      fixed en route: the OSC action=0 close path skipped the save (only
+      the button lambda saved). Rack double-click: code-reviewed, NOT
+      headless-testable -> user field-test.
+- [ ] T7 docs: docs/OSC.md command table, STATUS, version bump,
       ship + email per standing flow.
+
+## Verification log (2026-12-12)
+Build green; core tests pass; live cycle above PASS; smoke plugin has no
+editor (hasEditor=false) -- used HeddleControl.vst3 as the test slot.
 
 ## Risks / notes
 - VST3 editors under a non-DAW JUCE host: generally fine (JUCE supports

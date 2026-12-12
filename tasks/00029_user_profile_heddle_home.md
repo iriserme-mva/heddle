@@ -31,15 +31,21 @@ Refinements agreed in thread:
 1. **Per-component log names** — control and rack both wrote `debug.log`
    (the collision the user patched with HEDDLE_LOGNAME=000_debug.log);
    control.log/rack.log/host-<pid>.log removes the need.
-2. **Env overrides stay**: `HEDDLE_HOME` (root), existing `HEDDLE_LOGDIR`/
-   `HEDDLE_LOGNAME`/dump-dir vars still win over the defaults (test
-   isolation for the silent harness + migration kill-switch).
-3. **Gentle migration**: read new-path-first, fall back to the OLD path,
-   and on first successful read copy forward to the new path + log it.
-   Writes always go to the new path. Non-destructive; worst case both
-   exist and new wins.
-4. **Loader VST3 copies stay in the install tree** (program data ≠ user
-   data; MSI components unchanged).
+2. **Env surface SHRINKS to ONE var — `HEDDLE_HOME`** (user decision
+   2026-12-12): `HEDDLE_LOGDIR`/`HEDDLE_LOGNAME`/dump-dir vars are
+   REMOVED. Root override only; logs/dumps/configs always hang off it.
+   Test isolation: the harness sets HEDDLE_HOME=<scratch dir>.
+3. **NO in-code migration — a one-shot ps1 script** (user decision
+   2026-12-12, "not in prod, don't overcomplicate"):
+   `scripts/dev/migrate_to_heddle_home.ps1` COPIES the existing files
+   (HeddleControl settings+slots, HeddleBridge settings, Documents\Heddle
+   chain configs, C:\HeddleTest\logs+dump contents) into the new layout;
+   the user backs up/deletes the old locations manually afterwards.
+   Code reads/writes the NEW paths only — no fallback chains.
+4. **Loader VST3 copies stay in the install tree**; tests/tools needing a
+   standard-install plugin path read the registry the installer wrote
+   (`HKCU\Software\Heddle\Remembered\InstallDir` / `Vst3Dir`) — never a
+   hardcoded Program Files path (user decision 2026-12-12).
 5. **One shared helper**: new `core/include/heddle/paths.hpp` (+ .cpp) —
    `root()`, `logsDir()`, `dumpsDir()`, `configsDir()`, `rackSettings()`,
    `controlSettings(slot)`, `chainConfigsDir()`, `ensureDir()`; every
@@ -54,25 +60,34 @@ Refinements agreed in thread:
   after the refactor the rack writes into `configs\host\`. Old files stay
   put (harmless); new chains land in the new dir. Optional one-time sweep
   of old chain files: NOT included (hosts may reference them by argv).
-- User env vars on his box (HEDDLE_LOGDIR/HEDDLE_LOGNAME) keep working;
-  once he removes them, logs/dumps follow the new home automatically.
+- User env vars on his box (HEDDLE_LOGDIR/HEDDLE_LOGNAME): REMOVED from
+  the code per his 2026-12-12 decision — he should also delete them from
+  his user env (the ps1 script prints a reminder).
 
 ## Tasks
-- [ ] T1 core: paths.hpp/.cpp (root resolution + env overrides + ensureDir)
-      + unit tests (env override, default, subdir creation).
-- [ ] T2 host: log file + dump dir via paths helper (HEDDLE_LOGDIR etc.
-      still override).
-- [ ] T3 control: settings + slot files + log + dumps via helper, with
-      read-fallback migration from ~/HeddleControl (copy-forward, logged).
-- [ ] T4 rack: settings + log + dumps via helper + migration from
-      ~/HeddleBridge; chain-config write dir -> configs\host\.
-- [ ] T5 loader: dump dir via helper (its VST3 tree untouched).
-- [ ] T6 docs: PACKAGING/STATUS env+path table; task/STATUS updates;
-      version bump; ship + email; silent-test matrix re-run (preserve
-      30/30 + the new paths under test isolation).
+- [ ] T1 core: paths.hpp/.cpp — root = HEDDLE_HOME env || %USERPROFILE%
+      \Heddle; logsDir()/dumpsDir()/configsDir()/rackSettings()/
+      controlSettings(slot)/chainConfigsDir()/ensureDir(); unit tests
+      (env override, default, subdir creation).
+- [ ] T2 host: log file + dump dir via helper; DELETE the HEDDLE_LOGDIR/
+      HEDDLE_LOGNAME reads (HEDDLE_HOME only).
+- [ ] T3 control: settings + slot files + log + dumps via helper; remove
+      the old ~/HeddleControl + ~/HeddleProxy paths (no fallback — the
+      ps1 script moved the files).
+- [ ] T4 rack: settings + log + dumps via helper; chain-config write dir
+      -> configs\host\; remove the ~/HeddleBridge paths.
+- [ ] T5 loader: dump dir via helper; VST3 lookup prefers the registry
+      Remembered paths (install tree), bundle copy as fallback.
+- [ ] T6 scripts/dev/migrate_to_heddle_home.ps1 — COPY (never move or
+      delete) the current files into the new layout; print what it copied
+      so the user verifies before deleting the old locations.
+- [ ] T7 docs: PACKAGING/STATUS env+path table; task/STATUS updates;
+      version bump; ship + email; silent-test matrix re-run with
+      HEDDLE_HOME=<scratch> (preserve 30/30 + new paths under isolation).
 
 ## Acceptance
 - Fresh machine (no old dirs): everything appears under %USERPROFILE%\Heddle.
-- Upgraded machine with old dirs: first run copies forward, logs the
-  migration, old files untouched, behavior identical.
-- Env overrides still redirect everything (test harness depends on it).
+- User's machine: ps1 copies the existing files; after he verifies and
+  deletes the old locations, behavior is identical.
+- HEDDLE_HOME alone redirects EVERYTHING (harness depends on it);
+  HEDDLE_LOGDIR/HEDDLE_LOGNAME are no longer read anywhere.
