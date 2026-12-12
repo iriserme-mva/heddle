@@ -51,6 +51,7 @@
 #include "heddle/proxy.hpp"
 #include "heddle/proxy_engine.hpp"
 #include "heddle/cpustats.hpp"
+#include "heddle/paths.hpp"   // 0.1.32 (task 00029): single user-data home
 
 namespace heddle_proxy {
 
@@ -67,7 +68,7 @@ inline juce::String jstr(const std::string& x) { return juce::String::fromUTF8(x
 // banner version, the PE version resource and the MSI product version all
 // carry the same number (0.1.14/.b/.c used to share one product version,
 // so the banner was the only way to tell builds apart - kept as history).
-static const char* kBuildRevision = "0.1.31";
+static const char* kBuildRevision = "0.1.32";
 
 // ---------------------------------------------------------------------------
 // Field-forensics log (0.1.12): the 0.1.11 drag guard was falsified in the
@@ -90,16 +91,11 @@ static const char* kBuildRevision = "0.1.31";
 // run that crashed.
 // ---------------------------------------------------------------------------
 static juce::File fieldLogFile() {
-    const juce::String dir =
-        juce::SystemStats::getEnvironmentVariable("HEDDLE_LOGDIR", "");
-    if (!dir.isEmpty()) {
-        juce::File d(dir);
-        if (d.isDirectory())
-            return d.getChildFile(
-                juce::SystemStats::getEnvironmentVariable("HEDDLE_LOGNAME", "debug.log"));
-    }
-    return juce::File::getSpecialLocation(juce::File::userHomeDirectory)
-        .getChildFile("HeddleProxy").getChildFile("debug.log");
+    // 0.1.32 (task 00029): single home -- <HEDDLE_HOME or %USERPROFILE%\Heddle>
+    // \logs\control.log. HEDDLE_LOGDIR/HEDDLE_LOGNAME and the ~\HeddleProxy
+    // default are GONE (user decision 2026-12-12); migrate_to_heddle_home.ps1
+    // copies existing files to the new home.
+    return juce::File(juce::String(heddle::paths::controlLogFile().c_str()));
 }
 
 #if JUCE_WINDOWS
@@ -327,12 +323,8 @@ static void fieldLog(const juce::String& what) {
 // ===========================================================================
 #if JUCE_WINDOWS
 static juce::File crashDumpFile() {
-    // (no File::withFileName in this JUCE fork — build the child path
-    // manually from the log file's parent dir.)
-    juce::File dir = fieldLogFile().getParentDirectory();
-    if (!dir.exists())
-        dir = juce::File::getSpecialLocation(juce::File::userHomeDirectory)
-                .getChildFile("HeddleProxy");
+    // 0.1.32 (task 00029): dumps live in <root>\dumps (not "next to the log").
+    juce::File dir(juce::String(heddle::paths::dumpsDir().c_str()));
     return dir.getChildFile(
         "crash-" + juce::String(fieldPid()) + "-"
         + juce::String(juce::Time::currentTimeMillis()) + ".dmp");
@@ -585,13 +577,12 @@ public:
         cfg_.routes.clear();
     }
 
-    // 0.1.25: slot 0 keeps the 0.1.24 file name (transparent migration);
-    // slot N lives in slot-<N>.json -- one table per Ableton project.
+    // 0.1.25: slot 0 keeps the base file name; slot N lives in slot-<N>.json
+    // -- one table per Ableton project. 0.1.32 (task 00029): both live in
+    // <root>\configs\ (settings_control.json / slot-<N>.json).
     static juce::File settingsFileForSlot(int slot) {
-        const juce::File dir = juce::File::getSpecialLocation(
-            juce::File::userHomeDirectory).getChildFile("HeddleControl");
-        return slot <= 0 ? dir.getChildFile("settings.json")
-                         : dir.getChildFile("slot-" + juce::String(slot) + ".json");
+        return juce::File(
+            juce::String(heddle::paths::controlSlotFile(slot).c_str()));
     }
 
     void loadSettingsFile(int slot, bool resetIfMissing) {

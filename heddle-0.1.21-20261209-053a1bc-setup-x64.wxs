@@ -1,0 +1,202 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+    <Product Id="{E799A346-7E92-443B-A715-65F2B1A8900A}" Codepage="1252" Language="1033" Manufacturer="iriserme-mva" Name="Heddle" UpgradeCode="{7A1B6E52-9C3F-4D2A-B4E1-6F0D5C8A3E91}" Version="0.1.21.0">
+        <Package Comments="Personal / non-commercial use. Licence: see LICENSE in the install folder." Compressed="yes" Description="Heddle 0.1.14 - audio chain host, offline renderer, OSC proxy and VST3 plugins" InstallerVersion="200" Languages="1033" Manufacturer="iriserme-mva" Platform="x64" />
+        <Binary Id="HeddleRememberPathsVbsBin" SourceFile="FILE NOT EXPORTED, USE THE dark.exe -x OPTION TO EXPORT BINARIES" />
+        <CustomAction Id="SetINSTALLDIR" Property="INSTALLDIR" Value="[PREV_INSTALLDIR]" />
+        <CustomAction Id="SetVST3DIR" Property="VST3DIR" Value="[PREV_VST3DIR]" />
+        <CustomAction Id="HeddleRememberPaths" BinaryKey="HeddleRememberPathsVbsBin" VBScriptCall="HeddleRememberPaths" Return="ignore" Win64="yes" />
+        <Directory Id="TARGETDIR" Name="SourceDir">
+            <Directory Id="ProgramFiles64Folder">
+                <Directory Id="INSTALLDIR" Name="Heddle">
+                    <Component Id="cmpDocs" Guid="{432FB8B9-4861-4093-A6A8-2C01D535EE41}" Win64="yes">
+                        <File Id="fLicense" Name="LICENSE" KeyPath="yes" Checksum="yes" DiskId="1" Source="SourceDir\File\fLicense" />
+                        <File Id="fReadme" Name="README.txt" DiskId="1" Source="SourceDir\File\fReadme" />
+                        <RemoveFolder Id="CleanBinDir" Directory="BINDIR" On="uninstall" />
+                    </Component>
+                    <Directory Id="BINDIR" Name="bin">
+                        <Component Id="cmpHost" Guid="{A8E25F61-A01C-5ADC-B998-A5EC31485C3C}" Win64="yes">
+                            <File Id="fHost" Name="heddle-host.exe" KeyPath="yes" ShortName="nf6mlmrd.exe" Checksum="yes" DiskId="1" Source="SourceDir\File\fHost" />
+                        </Component>
+                        <Component Id="cmpRender" Guid="{1F8BA513-8E00-5716-AC85-9AB25F216170}" Win64="yes">
+                            <File Id="fRender" Name="heddle-render.exe" KeyPath="yes" ShortName="wv1azo7p.exe" Checksum="yes" DiskId="1" Source="SourceDir\File\fRender" />
+                        </Component>
+                        <Component Id="cmpProxy" Guid="{FD499A14-8228-52FC-B992-53D2EF167888}" Win64="yes">
+                            <File Id="fProxy" Name="heddle-proxy.exe" KeyPath="yes" ShortName="feewivom.exe" Checksum="yes" DiskId="1" Source="SourceDir\File\fProxy" />
+                        </Component>
+                    </Directory>
+                    <Directory Id="LOADERDIR" Name="loader">
+                        <Component Id="cmpLoaderExe" Guid="{7A10C4E2-3F5B-4A6D-9E81-2B4C6D8A0F13}" Win64="yes">
+                            <File Id="fLoaderExe" Name="heddle_loader.exe" KeyPath="yes" ShortName="o19g267h.exe" Checksum="yes" DiskId="1" Source="SourceDir\File\fLoaderExe" />
+                        </Component>
+                        <Component Id="cmpLoaderBat" Guid="{8B21D5F3-4A6C-4B7E-8F92-3C5D7E9B1A24}" Win64="yes">
+                            <File Id="fLoaderBat" Name="run-loader-test.bat" KeyPath="yes" ShortName="pichu3lx.bat" DiskId="1" Source="SourceDir\File\fLoaderBat" />
+                        </Component>
+                        <Component Id="cmpLoaderReadme" Guid="{9C32E6A4-5B7D-4C8F-9AA3-4D6E8FAC2B35}" Win64="yes">
+                            <File Id="fLoaderReadme" Name="README-loader.txt" KeyPath="yes" ShortName="2v8d403f.txt" DiskId="1" Source="SourceDir\File\fLoaderReadme" />
+                        </Component>
+                        <Directory Id="LoaderVstDir" Name="vst3">
+                            <Directory Id="LoaderVstProxy" Name="HeddleControl.vst3" ShortName="leabrchf">
+                                <Directory Id="LoaderVstProxyC" Name="Contents">
+                                    <Directory Id="LoaderVstProxyW" Name="x86_64-win" ShortName="2wxcr343">
+                                        <Component Id="cmpLoaderProxyVst" Guid="{AD43F7B5-6C8E-4D9A-ABB4-5E7F9ABD3C46}" Win64="yes">
+                                            <File Id="fLoaderProxyVst" Name="HeddleControl.vst3" KeyPath="yes" ShortName="39i0piyv.vst" Checksum="yes" DiskId="1" Source="SourceDir\File\fLoaderProxyVst" />
+                                            <RemoveFolder Id="CleanLoaderVstProxy" Directory="LoaderVstProxy" On="uninstall" />
+                                        </Component>
+                                    </Directory>
+                                </Directory>
+                            </Directory>
+                            <Directory Id="LoaderVstBridge" Name="HeddleRack.vst3" ShortName="_5ooliv4">
+                                <Directory Id="LoaderVstBridgeC" Name="Contents">
+                                    <Directory Id="LoaderVstBridgeW" Name="x86_64-win" ShortName="cnnn7x_n">
+                                        <Component Id="cmpLoaderBridgeVst" Guid="{BE54A8C6-7D9F-4EAB-BCC5-6F8AABCE4D57}" Win64="yes">
+                                            <File Id="fLoaderBridgeVst" Name="HeddleRack.vst3" KeyPath="yes" ShortName="ntomwdvt.vst" Checksum="yes" DiskId="1" Source="SourceDir\File\fLoaderBridgeVst" />
+                                            <RemoveFolder Id="CleanLoaderVstBridge" Directory="LoaderVstBridge" On="uninstall" />
+                                        </Component>
+                                    </Directory>
+                                </Directory>
+                            </Directory>
+                        </Directory>
+                    </Directory>
+                </Directory>
+                <Directory Id="COMMONFILES" Name="Common Files" ShortName="qi5dezlf">
+                    <Directory Id="VST3DIR" Name="VST3">
+                        <Directory Id="VST3PROXY" Name="HeddleControl.vst3" ShortName="anbcwvjq">
+                            <Directory Id="VST3PROXYC" Name="Contents">
+                                <Directory Id="VST3PROXYW" Name="x86_64-win" ShortName="m5qncmg4">
+                                    <Component Id="cmpProxyVst" Guid="{E58F85BD-7A4D-49B6-911B-9AE0D39F0CEC}" Win64="yes">
+                                        <File Id="HeddleControl.vst3" Name="HeddleControl.vst3" KeyPath="yes" ShortName="jj5zxi9b.vst" Checksum="yes" DiskId="1" Source="SourceDir\File\HeddleControl.vst3" />
+                                        <RemoveFolder Id="CleanVst3Proxy" Directory="VST3PROXY" On="uninstall" />
+                                    </Component>
+                                </Directory>
+                            </Directory>
+                        </Directory>
+                        <Directory Id="VST3SMOKE" Name="HeddleSmokePlugin.vst3" ShortName="w1w5zmzd">
+                            <Directory Id="VST3SMOKEC" Name="Contents">
+                                <Directory Id="VST3SMOKEW" Name="x86_64-win" ShortName="p3nih1pn">
+                                    <Component Id="cmpSmokeVst" Guid="{B309FC5E-0193-42E5-995F-0A2D4C002B0B}" Win64="yes">
+                                        <File Id="HeddleSmokePlugin.vst3" Name="HeddleSmokePlugin.vst3" KeyPath="yes" ShortName="94j1zhdx.vst" Checksum="yes" DiskId="1" Source="SourceDir\File\HeddleSmokePlugin.vst3" />
+                                        <RemoveFolder Id="CleanVst3Smoke" Directory="VST3SMOKE" On="uninstall" />
+                                    </Component>
+                                </Directory>
+                            </Directory>
+                        </Directory>
+                        <Directory Id="VST3BRIDGE" Name="HeddleRack.vst3" ShortName="isinpgix">
+                            <Directory Id="VST3BRIDGEC" Name="Contents">
+                                <Directory Id="VST3BRIDGEW" Name="x86_64-win" ShortName="bpluood2">
+                                    <Component Id="cmpBridgeVst" Guid="{D7BBAEBC-CC88-4177-BE99-D2FEEF87C67B}" Win64="yes">
+                                        <File Id="HeddleRack.vst3" Name="HeddleRack.vst3" KeyPath="yes" ShortName="bazrqygt.vst" Checksum="yes" DiskId="1" Source="SourceDir\File\HeddleRack.vst3" />
+                                        <RemoveFolder Id="CleanVst3Bridge" Directory="VST3BRIDGE" On="uninstall" />
+                                    </Component>
+                                </Directory>
+                            </Directory>
+                        </Directory>
+                        <Directory Id="VST3PROBE" Name="HeddleProbeAudio.vst3" ShortName="dducvzhp">
+                            <Directory Id="VST3PROBEC" Name="Contents">
+                                <Directory Id="VST3PROBEW" Name="x86_64-win" ShortName="tfknukn8">
+                                    <Component Id="cmpProbeVst" Guid="{3553B4D7-5AC2-42FE-98D7-489B9B32B8F8}" Win64="yes">
+                                        <File Id="HeddleProbeAudio.vst3" Name="HeddleProbeAudio.vst3" KeyPath="yes" ShortName="d4sli8jt.vst" Checksum="yes" DiskId="1" Source="SourceDir\File\HeddleProbeAudio.vst3" />
+                                        <RemoveFolder Id="CleanVst3Probe" Directory="VST3PROBE" On="uninstall" />
+                                    </Component>
+                                </Directory>
+                            </Directory>
+                        </Directory>
+                    </Directory>
+                </Directory>
+            </Directory>
+            <Directory Id="ProgramMenuFolder">
+                <Directory Id="MENUROOT" Name="Heddle">
+                    <Component Id="cmpMenu" Guid="{75BB8473-6F14-4923-9374-A26DCC44E8B2}" Win64="yes">
+                        <RegistryValue Id="reg345A0CF3A089C1B1E0F323A2A7F89B87" Root="HKCU" Key="Software\Heddle" Name="InstalledVersion" Value="0.1.21" Type="string" KeyPath="yes" />
+                        <RemoveFolder Id="CleanMenuDir" Directory="MENUROOT" On="uninstall" />
+                        <Shortcut Id="MenuHost" Directory="MENUROOT" Name="Heddle Host" ShortName="7aiih0jl" Description="Heddle standalone live host (chain + OSC control)" Icon="hosticon" WorkingDirectory="BINDIR" Advertise="yes" />
+                        <Shortcut Id="MenuRender" Directory="MENUROOT" Name="Heddle Render" ShortName="-iutn8dz" Description="Heddle offline audio renderer" WorkingDirectory="BINDIR" Advertise="yes" />
+                        <Shortcut Id="MenuProxy" Directory="MENUROOT" Name="Heddle Proxy" ShortName="hbs-jdfb" Description="Heddle OSC router / proxy (TouchOSC + DAW bridge)" WorkingDirectory="BINDIR" Advertise="yes" />
+                    </Component>
+                </Directory>
+            </Directory>
+        </Directory>
+        <Feature Id="Main" AllowAdvertise="no" Display="expand" Level="1" Title="Heddle">
+            <Feature Id="FeatureExes" Level="1" Title="Executables (host / render / proxy)">
+                <ComponentRef Id="cmpHost" />
+                <ComponentRef Id="cmpRender" />
+                <ComponentRef Id="cmpProxy" />
+                <ComponentRef Id="cmpDocs" />
+            </Feature>
+            <Feature Id="FeaturePlugins" Level="1" Title="VST3 plugins (install dir configurable)">
+                <ComponentRef Id="cmpProxyVst" />
+                <ComponentRef Id="cmpSmokeVst" />
+                <ComponentRef Id="cmpBridgeVst" />
+                <ComponentRef Id="cmpProbeVst" />
+            </Feature>
+            <Feature Id="FeatureMenu" Level="1" Title="Start menu links">
+                <ComponentRef Id="cmpMenu" />
+            </Feature>
+            <Feature Id="FeatureLoader" Level="1" Title="VST3 test loader (drag-and-drop harness)">
+                <ComponentRef Id="cmpLoaderExe" />
+                <ComponentRef Id="cmpLoaderBat" />
+                <ComponentRef Id="cmpLoaderReadme" />
+                <ComponentRef Id="cmpLoaderProxyVst" />
+                <ComponentRef Id="cmpLoaderBridgeVst" />
+            </Feature>
+        </Feature>
+        <Icon Id="hosticon" SourceFile="FILE NOT EXPORTED, USE THE dark.exe -x OPTION TO EXPORT BINARIES" />
+        <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of Heddle is already installed." Schedule="afterInstallValidate" />
+        <Media Id="1" Cabinet="cab1.cab" EmbedCab="yes" />
+        <Property Id="VST3PLUGINSDIR" Value="VST3DIR" />
+        <Property Id="ALLUSERS" Value="1" />
+        <Property Id="WixUILicenseRtf" Value="D:\Hermes\MV\projects\heddle\dist\ship-0.1.21\HeddleLicense.rtf" />
+        <Property Id="WIX_DOWNGRADE_DETECTED" Secure="yes" />
+        <Property Id="WIX_UPGRADE_DETECTED" Secure="yes" />
+        <Property Id="PREV_INSTALLDIR">
+            <RegistrySearch Id="HeddlePrevInstallDir" Root="HKCU" Key="Software\Heddle\Remembered" Name="InstallDir" Type="raw" Win64="yes" />
+        </Property>
+        <Property Id="PREV_VST3DIR">
+            <RegistrySearch Id="HeddlePrevVst3Dir" Root="HKCU" Key="Software\Heddle\Remembered" Name="Vst3Dir" Type="raw" Win64="yes" />
+        </Property>
+        <UI>
+            <Dialog Id="HeddleInstallDirDlg" X="50" Y="50" Width="370" Height="270" Title="[ProductName] Setup">
+                <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Text="&amp;Next" TabSkip="no" Default="yes">
+                    <Publish Event="SetTargetPath" Value="[WIXUI_INSTALLDIR]">1</Publish>
+                    <Publish Event="SetTargetPath" Value="[VST3PLUGINSDIR]">1</Publish>
+                    <Publish Event="DoAction" Value="WixUIValidatePath">NOT WIXUI_DONTVALIDATEPATH</Publish>
+                    <Publish Event="SpawnDialog" Value="InvalidDirDlg">NOT WIXUI_DONTVALIDATEPATH AND WIXUI_INSTALLDIR_VALID&lt;&gt;"1"</Publish>
+                    <Publish Event="NewDialog" Value="VerifyReadyDlg">WIXUI_DONTVALIDATEPATH OR WIXUI_INSTALLDIR_VALID="1"</Publish>
+                </Control>
+                <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back" TabSkip="no">
+                    <Publish Event="NewDialog" Value="LicenseAgreementDlg">1</Publish>
+                </Control>
+                <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Text="Cancel" TabSkip="no" Cancel="yes">
+                    <Publish Event="SpawnDialog" Value="CancelDlg">1</Publish>
+                </Control>
+                <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" Text="WixUI_Bmp_Banner" TabSkip="no" Disabled="yes" />
+                <Control Id="Folder" Type="PathEdit" X="20" Y="80" Width="320" Height="18" Property="WIXUI_INSTALLDIR" TabSkip="no" Indirect="yes" />
+                <Control Id="ChangeFolder" Type="PushButton" X="20" Y="100" Width="56" Height="17" Text="&amp;Change..." TabSkip="no">
+                    <Publish Property="_BrowseProperty" Value="[WIXUI_INSTALLDIR]">1</Publish>
+                    <Publish Event="SpawnDialog" Value="BrowseDlg">1</Publish>
+                </Control>
+                <Control Id="VST3Folder" Type="PathEdit" X="20" Y="155" Width="320" Height="18" Property="VST3PLUGINSDIR" TabSkip="no" Indirect="yes" />
+                <Control Id="ChangeVST3" Type="PushButton" X="20" Y="175" Width="56" Height="17" Text="&amp;Change..." ToolTip="Browse for the VST3 plugin folder" TabSkip="no">
+                    <Publish Property="_BrowseProperty" Value="[VST3PLUGINSDIR]">1</Publish>
+                    <Publish Event="SpawnDialog" Value="BrowseDlg">1</Publish>
+                </Control>
+                <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Text="Click Next to install to the default folder or click Change to choose another." TabSkip="yes" Transparent="yes" NoPrefix="yes" />
+                <Control Id="Title" Type="Text" X="15" Y="6" Width="200" Height="15" Text="{\WixUI_Font_Title}Destination Folder" TabSkip="yes" Transparent="yes" NoPrefix="yes" />
+                <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" TabSkip="yes" Disabled="yes" />
+                <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" TabSkip="yes" Disabled="yes" />
+                <Control Id="FolderLabel" Type="Text" X="20" Y="60" Width="290" Height="18" Text="Install [ProductName] to:" TabSkip="yes" NoPrefix="yes" />
+                <Control Id="VST3Label" Type="Text" X="20" Y="135" Width="290" Height="18" Text="VST3 plugin folder (browse or type your own path; 32-bit DAWs need a path inside Program Files (x86)):" TabSkip="yes" NoPrefix="yes" />
+            </Dialog>
+        </UI>
+        <UIRef Id="WixUI_InstallDir" />
+        <InstallExecuteSequence>
+            <Custom Action="SetINSTALLDIR" After="CostInitialize">PREV_INSTALLDIR</Custom>
+            <Custom Action="SetVST3DIR" After="SetINSTALLDIR">PREV_VST3DIR</Custom>
+            <Custom Action="HeddleRememberPaths" After="InstallFiles">NOT REMOVE</Custom>
+        </InstallExecuteSequence>
+        <InstallUISequence>
+            <Custom Action="SetINSTALLDIR" After="CostInitialize">PREV_INSTALLDIR</Custom>
+            <Custom Action="SetVST3DIR" After="SetINSTALLDIR">PREV_VST3DIR</Custom>
+        </InstallUISequence>
+    </Product>
+</Wix>

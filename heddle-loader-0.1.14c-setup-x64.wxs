@@ -1,0 +1,50 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+    <Product Id="{1F98F16B-6AE1-43AE-8BF0-A7D62957B59A}" Codepage="1252" Language="1033" Manufacturer="Heddle" Name="Heddle VST3 Loader (test)" UpgradeCode="{2F8C4A1D-6B3E-4D7A-9C51-8E2B0F4D6A93}" Version="0.1.14.1">
+        <Package Comments="This installer database contains the logic and data required to install Heddle VST3 Loader (test)." Compressed="yes" Description="HeddleProxy standalone VST3 loader — reproduce the drag-and-drop crash without Ableton." InstallerVersion="200" Languages="1033" Manufacturer="Heddle" Platform="x64" />
+        <Directory Id="TARGETDIR" Name="SourceDir">
+            <Directory Id="ProgramFiles64Folder">
+                <Directory Id="INSTALLDIR" Name="Heddle">
+                    <Directory Id="LoaderBindir" Name="loader">
+                        <Component Id="cmpLoaderExe" Guid="{102101C0-A032-5242-AFBE-BDBD4416C97E}" Win64="yes">
+                            <File Id="fLoaderExe" Name="heddle_loader.exe" KeyPath="yes" ShortName="o19g267h.exe" Checksum="yes" DiskId="1" Source="D:\Hermes\MV\projects\heddle\dist\loader-0.1.14c\.dark\File\fLoaderExe" />
+                        </Component>
+                        <Component Id="cmpLoaderBat" Guid="{D47367DC-056E-5754-9920-2E43BAF0A2C7}" Win64="yes">
+                            <File Id="fLoaderBat" Name="run-loader-test.bat" KeyPath="yes" ShortName="pichu3lx.bat" DiskId="1" Source="D:\Hermes\MV\projects\heddle\dist\loader-0.1.14c\.dark\File\fLoaderBat" />
+                        </Component>
+                        <Component Id="cmpLoaderDocs" Guid="{09A19C11-5B0A-4B59-9569-4647556874F8}" Win64="yes">
+                            <File Id="fLoaderReadme" Name="README.txt" KeyPath="yes" DiskId="1" Source="D:\Hermes\MV\projects\heddle\dist\loader-0.1.14c\.dark\File\fLoaderReadme" />
+                            <File Id="fLoaderLicense" Name="LICENSE" DiskId="1" Source="D:\Hermes\MV\projects\heddle\dist\loader-0.1.14c\.dark\File\fLoaderLicense" />
+                            <RemoveFolder Id="CleanLoaderVst" Directory="LoaderVstDir" On="uninstall" />
+                            <RemoveFolder Id="CleanLoaderBindir" Directory="LoaderBindir" On="uninstall" />
+                        </Component>
+                        <Directory Id="LoaderVstDir" Name="vst3">
+                            <Directory Id="LoaderVstBundle" Name="HeddleProxy.vst3" ShortName="nllfifyv">
+                                <Directory Id="LoaderVstContents" Name="Contents">
+                                    <Directory Id="LoaderVstWin" Name="x86_64-win" ShortName="spkfry1d">
+                                        <Component Id="cmpLoaderVst" Guid="{A10BED9E-8EA3-5120-8A0A-BAF0AB738C6F}" Win64="yes">
+                                            <File Id="fLoaderVst" Name="HeddleProxy.vst3" KeyPath="yes" ShortName="2ummgrd8.vst" Checksum="yes" DiskId="1" Source="D:\Hermes\MV\projects\heddle\dist\loader-0.1.14c\.dark\File\fLoaderVst" />
+                                        </Component>
+                                    </Directory>
+                                </Directory>
+                            </Directory>
+                        </Directory>
+                    </Directory>
+                </Directory>
+            </Directory>
+        </Directory>
+        <Feature Id="FeatureLoader" Absent="disallow" Description="Loader exe, fallback VST3 bundle, test script, README." Level="1" Title="VST3 Loader (test)">
+            <ComponentRef Id="cmpLoaderVst" />
+            <ComponentRef Id="cmpLoaderExe" />
+            <ComponentRef Id="cmpLoaderBat" />
+            <ComponentRef Id="cmpLoaderDocs" />
+        </Feature>
+        <MajorUpgrade DowngradeErrorMessage="A newer version of the Heddle VST3 Loader is already installed." Schedule="afterInstallValidate" />
+        <Media Id="1" Cabinet="cab1.cab" EmbedCab="yes" />
+        <Property Id="ALLUSERS" Value="1" />
+        <Property Id="WixUILicenseRtf" Value="D:\Hermes\MV\projects\heddle\dist\loader-0.1.14c\..\installer\HeddleLicense.rtf" />
+        <Property Id="WIX_DOWNGRADE_DETECTED" Secure="yes" />
+        <Property Id="WIX_UPGRADE_DETECTED" Secure="yes" />
+        <UIRef Id="WixUI_InstallDir" />
+    </Product>
+</Wix>

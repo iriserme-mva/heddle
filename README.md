@@ -255,6 +255,30 @@ block, re-scaled when the device reports its real block size) and only ever
 pushes params whose curve still has an upcoming keyframe — a rig full of
 hundreds of static params costs nothing.
 
+## User data home (0.1.32+)
+
+Every component (host, HeddleControl, HeddleRack, loader) reads and writes
+exactly one root:
+
+```
+%HEDDLE_HOME%            (if set)  else  %USERPROFILE%\Heddle
+├── logs\        host-<pid>.log   control.log   rack.log   loader.log
+├── dumps\       crash-*.dmp
+└── configs\
+    ├── settings_rack.json        (key=value; was ~\HeddleBridge\settings.json)
+    ├── settings_control.json     (was ~\HeddleControl\settings.json)
+    ├── slot-<N>.json             (per-CONFIG-SLOT tables)
+    └── host\                     chain-<prefix>.json (+ .values.json sidecars)
+```
+
+`HEDDLE_HOME` is the **only** env override — the former `HEDDLE_LOGDIR` /
+`HEDDLE_LOGNAME` and the per-component directories (`~\HeddleControl`,
+`~\HeddleBridge`, `~\HeddleProxy`, `~\Documents\Heddle`) are gone. Upgrading
+from ≤0.1.31: run `scripts/dev/migrate_to_heddle_home.ps1` (COPY-only,
+skips existing destinations, prints a report), verify the new home, then
+delete the old locations yourself. Editor-window values (0.1.31+) persist
+per chain as `configs\host\<chain>.values.json`, restored at host start.
+
 ## Layout
 
 ```

@@ -119,6 +119,9 @@ target_link_libraries(heddle_loader
         juce::juce_gui_basics
         juce::juce_audio_processors
 )
+# 0.1.32 (task 00029): header-only heddle/paths.hpp -- include dir only,
+# still NO heddle_core link (the raw-OSC design above stays intact).
+target_include_directories(heddle_loader PRIVATE ${PROJECT_SOURCE_DIR}/core/include)
 target_compile_definitions(heddle_loader PRIVATE JUCE_WEB_BROWSER=0)
 target_compile_definitions(heddle_loader PRIVATE JUCE_USE_CURL=0)
 target_compile_definitions(heddle_loader PRIVATE JUCE_PLUGINHOST_VST3=1)

@@ -171,6 +171,7 @@
 #include "heddle/osc_io.hpp"
 #include "heddle/ring.hpp"
 #include "heddle/cpustats.hpp"
+#include "heddle/paths.hpp"   // 0.1.32 (task 00029): single user-data home
 
 // Stamped by CMake (configure_file -> heddle_version.hpp on this target's
 // include path), same as heddle_smoke / heddle-render.
@@ -205,30 +206,14 @@ static long currentPid() {
 // double-click runs leave NO stderr, so field errors ("OSC bind failed"
 // especially -- a port clash makes the host exit instantly and silently)
 // were unrecoverable. Every logInfo/logErr line ALSO appends to
-// <HEDDLE_LOGDIR or ~/Heddle>/host-<pid>.log (per-pid file: no unbounded
-// growth, no rotation needed).
+// <HEDDLE_HOME or %USERPROFILE%\Heddle>\logs\host-<pid>.log (per-pid file:
+// no unbounded growth, no rotation needed). 0.1.32 (task 00029): the
+// HEDDLE_LOGDIR override is GONE -- the single-home resolver is
+// heddle::paths (header-only).
 static std::string hostLogPath() {
     static std::string cached;
     if (!cached.empty()) return cached;
-    std::string dir;
-#if JUCE_WINDOWS
-    char buf[1024] = {};
-    if (::GetEnvironmentVariableA("HEDDLE_LOGDIR", buf, (DWORD)sizeof buf) > 0 &&
-        buf[0])
-        dir = buf;
-    if (dir.empty()) {
-        const char* up = ::getenv("USERPROFILE");
-        dir = up ? (std::string(up) + "\\Heddle") : std::string("Heddle");
-    }
-    ::CreateDirectoryA(dir.c_str(), nullptr);  // no-op when it exists
-#else
-    const char* home = ::getenv("HOME");
-    dir = home ? (std::string(home) + "/Heddle") : std::string("/tmp");
-    ::mkdir(dir.c_str(), 0755);
-#endif
-    if (!dir.empty() && dir.back() != '\\' && dir.back() != '/')
-        dir += (dir.find('\\') != std::string::npos) ? "\\" : "/";
-    cached = dir + "host-" + std::to_string(currentPid()) + ".log";
+    cached = heddle::paths::hostLogFile(currentPid());
     return cached;
 }
 
@@ -372,7 +357,7 @@ bool stdinIsConsole() {
 // 0.1.17 build token (product version 0.1.17 -- the rename round: HeddleRack
 // -> HeddleControl, HeddleLink -> HeddleRack; letters tracked fix rounds
 // before the version bump -- same convention as the plugin's kBuildRevision).
-static const char kBuildTag[] = "0.1.31";
+static const char kBuildTag[] = "0.1.32";
 
 // 0.1.17: host registry table -- HKCU\Software\Heddle\Hosts, value name =
 // this host's --ring prefix, data = "<boundPort>,<pid>". The bridge launcher

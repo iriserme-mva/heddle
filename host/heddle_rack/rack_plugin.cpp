@@ -71,6 +71,7 @@
 #include "heddle/osc.hpp"
 #include "heddle/osc_io.hpp"
 #include "heddle/cpustats.hpp"
+#include "heddle/paths.hpp"   // 0.1.32 (task 00029): single user-data home
 #include "JuceHeader.h"
 
 #if JUCE_WINDOWS
@@ -139,13 +140,11 @@ static const int kHostChannels = 2;  // ring + host-chain channel count
 // rate, so a mismatch is a real audio-rate disagreement the user should see.
 static const int    kDefaultSampleRate = 48000;
 static const int    kDefaultOscPort    = 9001;
-// 0.1.16 rename: the PLUGIN is HeddleRack now, but this name doubles as the
-// log/settings DIRECTORY (~\HeddleBridge\debug.log, settings.json) and the
-// warning-dialog title. Kept on the legacy value so field logs stay where
-// every past instruction pointed (rename map: docs/README.txt).
-static const char*  kAppName           = "HeddleBridge";
-static const char*  kSettingsFileName  = "settings.json";
-static const char*  kDefaultConfigDir  = "Heddle";
+// 0.1.32 (task 00029): the legacy kAppName/kSettingsFileName/
+// kDefaultConfigDir constants are GONE -- settings, logs and chain configs
+// resolve through heddle::paths (single home, %USERPROFILE%\Heddle).
+// Warning dialogs are titled "HeddleRack" (the real plugin name since the
+// 0.1.16 rename).
 
 // The host exe name, per platform.
 #if JUCE_WINDOWS
@@ -287,11 +286,10 @@ static LaunchResult launchChainHost(const std::string& configText,
     if (lastConfigPath.isNotEmpty()
         && juce::File(lastConfigPath).getParentDirectory().exists())
         dir = juce::File(lastConfigPath).getParentDirectory();
-    else {
-        dir = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
-                  .getChildFile(kDefaultConfigDir);
-        if (!dir.exists()) dir.createDirectory();
-    }
+    else
+        // 0.1.32 (task 00029): <root>\configs\host\ (was ~\Documents\Heddle;
+        // the ps1 migration script copies the old chain files here).
+        dir = juce::File(juce::String(heddle::paths::chainConfigsDir().c_str()));
     const juce::File cfgFile = dir.getChildFile(juce::String("chain-")
                                                 + r.prefix.c_str() + ".json");
     if (!cfgFile.replaceWithText(
@@ -861,27 +859,17 @@ static juce::File locateHostExe() {
 }
 
 // ---------------------------------------------------------------------------
-// Field-forensics log (0.1.14): same discipline as the proxy plugin.
-// Location: the HEDDLE_LOGDIR env var (set by the test harness so a whole
-// run's logs land in temp\run_v.X.Y.Z\logs\debug.log; the DAW inherits it
-// and so do both plugins), else ~\HeddleBridge\debug.log (the settings dir,
-// next to settings.json — where the load/store lines always went). Appended
-// across runs; each instance writes RUN-START / RUN-END banners (PID +
-// version) that split one file into runs — the last RUN-START before a crash
-// line is the run that died. Every line is ms-epoch + wall-clock.
+// Field-forensics log (0.1.14): same discipline as the control plugin.
+// 0.1.32 (task 00029): <root>\logs\rack.log via heddle::paths (the
+// HEDDLE_LOGDIR override and the ~\HeddleBridge\debug.log default are GONE;
+// per-component log names remove the collision the harness used to work
+// around with HEDDLE_LOGNAME). Appended across runs; each instance writes
+// RUN-START / RUN-END banners (PID + version) that split one file into runs
+// — the last RUN-START before a crash line is the run that died. Every line
+// is ms-epoch + wall-clock.
 // ---------------------------------------------------------------------------
 static juce::File bridgeLogFile() {
-    const juce::String dir =
-        juce::SystemStats::getEnvironmentVariable("HEDDLE_LOGDIR", "");
-    if (!dir.isEmpty()) {
-        juce::File d(dir);
-        if (d.isDirectory())
-            return d.getChildFile("debug.log");   // bridge keeps debug.log;
-                                                  // HEDDLE_LOGNAME is the
-                                                  // harness's for the proxy
-    }
-    return juce::File::getSpecialLocation(juce::File::userHomeDirectory)
-        .getChildFile(kAppName).getChildFile("debug.log");
+    return juce::File(juce::String(heddle::paths::rackLogFile().c_str()));
 }
 
 void bridgeLog(const juce::String& what) {
@@ -937,8 +925,9 @@ struct BridgeSettings {
     mutable bool dirty_ = false;
 
     static juce::File file() {
-        return juce::File::getSpecialLocation(juce::File::userHomeDirectory)
-            .getChildFile(kAppName).getChildFile(kSettingsFileName);
+        // 0.1.32 (task 00029): <root>\configs\settings_rack.json
+        // (key=value CONTENTS unchanged -- only the location moved).
+        return juce::File(juce::String(heddle::paths::rackSettingsFile().c_str()));
     }
     void load() {
         const juce::File f = file();
@@ -1598,7 +1587,7 @@ private:
     }
     void showWarn(const juce::String& msg) {
         juce::AlertWindow::showMessageBox(juce::MessageBoxIconType::WarningIcon,
-                                          kAppName, msg);
+                                          "HeddleRack", msg);
     }
     int selectedRow() const { return list_.getSelectedRow(); }
     bool idInUse(const juce::String& id) const {
@@ -1772,11 +1761,10 @@ private:
             && juce::File(settings_.lastConfig).getParentDirectory().exists()) {
             workDir = juce::File(settings_.lastConfig).getParentDirectory();
         } else {
-            juce::File docs =
-                juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
-                    .getChildFile(kDefaultConfigDir);
-            if (!docs.exists()) docs.createDirectory();
-            workDir = docs;
+            // 0.1.32 (task 00029): default browse dir = <root>\configs\host\
+            // (was ~\Documents\Heddle).
+            workDir = juce::File(
+                juce::String(heddle::paths::chainConfigsDir().c_str()));
         }
         juce::FileChooser chooser("Save Heddle chain config", workDir, "*.json");
         if (!chooser.showDialog(juce::FileBrowserComponent::saveMode

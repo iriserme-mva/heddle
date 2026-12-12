@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(heddle_core VERSION 0.1.31 LANGUAGES C CXX)
+project(heddle_core VERSION 0.1.32 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -43,6 +43,7 @@ add_executable(heddle_core_tests
   core/tests/test_osc_udp.cpp
   core/tests/test_ring.cpp
   core/tests/test_proxy.cpp
+  core/tests/test_paths.cpp
 )
 target_link_libraries(heddle_core_tests PRIVATE heddle_core)
 target_include_directories(heddle_core_tests PRIVATE third_party/doctest)

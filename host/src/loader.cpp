@@ -81,25 +81,20 @@
 #include <juce_graphics/juce_graphics.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <juce_audio_processors/juce_audio_processors.h>
+#include "heddle/paths.hpp"   // 0.1.32 (task 00029): single user-data home
+                              // (header-only; the loader still links NO core)
 
 // ===========================================================================
 // Field log (ported from plugin.cpp) — one coherent log per run. The loader
 // hosts the plugin in-process, so the loader's and the plugin's log lines
 // share the same file + PID and interleave; the LOADER- prefix keeps them
-// distinguishable. Dump + log dir resolution is identical to the plugin so a
-// crash lands where the harness looks (HEDDLE_LOGDIR, else ~\HeddleProxy).
+// distinguishable. 0.1.32 (task 00029): dump + log dirs come from the single
+// home (heddle::paths): <root>\logs\loader.log and <root>\dumps\ -- the
+// HEDDLE_LOGDIR/HEDDLE_LOGNAME overrides and the ~\HeddleProxy default are
+// GONE (user decision 2026-12-12).
 // ===========================================================================
 static juce::File fieldLogFile() {
-    const juce::String dir =
-        juce::SystemStats::getEnvironmentVariable("HEDDLE_LOGDIR", "");
-    if (!dir.isEmpty()) {
-        juce::File d(dir);
-        if (d.isDirectory())
-            return d.getChildFile(juce::SystemStats::getEnvironmentVariable(
-                "HEDDLE_LOGNAME", "debug.log"));
-    }
-    return juce::File::getSpecialLocation(juce::File::userHomeDirectory)
-        .getChildFile("HeddleProxy").getChildFile("debug.log");
+    return juce::File(juce::String(heddle::paths::loaderLogFile().c_str()));
 }
 
 #if JUCE_WINDOWS
@@ -131,10 +126,8 @@ static void fieldLog(const juce::String& what) {
 // ===========================================================================
 #if JUCE_WINDOWS
 static juce::File crashDumpFile() {
-    juce::File dir = fieldLogFile().getParentDirectory();
-    if (!dir.exists())
-        dir = juce::File::getSpecialLocation(juce::File::userHomeDirectory)
-                .getChildFile("HeddleProxy");
+    // 0.1.32 (task 00029): <root>\dumps\ (not "next to the log").
+    juce::File dir(juce::String(heddle::paths::dumpsDir().c_str()));
     return dir.getChildFile("crash-host-" + juce::String(fieldPid()) + "-" +
                             juce::String(juce::Time::currentTimeMillis()) + ".dmp");
 }
