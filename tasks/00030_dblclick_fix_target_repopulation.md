@@ -1,8 +1,8 @@
 # 00030 — double-click fix + same-name target auto-repopulation
 
-Status: **PLANNED — do NOT build yet** (user 2026-12-13: "plan don't build
-yet before other tests" — he is field-testing 0.1.31 editor windows and
-0.1.32 new home first).
+Status: **IMPLEMENTED + VERIFIED in 0.1.33** (built after the user's
+"go on!" 2026-12-13 — his field tests of 0.1.31/0.1.32 had run in
+parallel; F2 fully E2E-verified headless, F1 needs his field test).
 
 ## F1 — FIX: rack double-click opens nothing (0.1.31 feature dead on arrival)
 
@@ -93,3 +93,30 @@ truth. New code is the name-match + update loop only.
   0.1.31 feature actually works), with self-diagnosing logs when it can't.
 - After an Ableton restart, control's targets point at the live hosts by
   name without pressing DISCOVER, with zero background polling.
+
+## Implementation log (0.1.33)
+
+- F1: DblClickListBox DELETED; `SlotListModel` gained
+  `onItemDoubleClicked` + `listBoxItemDoubleClicked` override (the fork's
+  Row child component routes the event to the MODEL); editor wires
+  row -> getNameForRow -> sendUiRequest. `sendUiRequest` now resolves the
+  port registry-first for `ringPrefix_` (fallback: cached hostOscPort_)
+  and logs every outcome (bind failure, send failure, resolved port +
+  source) to rack.log.
+- F2: `repopulateNamedTargets(why)` in the control processor — name-match
+  against LIVE registry entries (first wins), updates target port under
+  cfgMtx_, logs `targets: repopulated '<name>' port X -> Y (why)`.
+  Call sites: constructor (startup, before the first engine start),
+  timerCallback bounded retries (+3 s / +8 s, early-stop on success, then
+  commitConfig rebind + persist), switchSlot (before applyStateToEditor +
+  commitConfig). NO polling loop — max 3 passes per load/slot-switch.
+- VERIFIED (scratch/repop_test_0133.py, E2E, ALL PASS):
+  run1 publisher-first -> "repopulated 'RepopTest1' port 1 -> 51380
+  (startup)"; run2 control-first -> retry pass "port 2 -> 51385 (retry)"
+  + commitConfig + settings file persisted with the new port. Registry +
+  scratch cleaned afterwards.
+- Build green, 84/84 tests (3150 assertions), version 0.1.33 at all 8
+  locations via bump_version.py.
+- F1 field-test pending (double-click needs a real rack window): the
+  rack.log now self-diagnoses ("ui: requested editor for slot 'X' -> port
+  N (registry|cached)" / "no host for prefix ..." / bind+send failures).

@@ -68,7 +68,7 @@ inline juce::String jstr(const std::string& x) { return juce::String::fromUTF8(x
 // banner version, the PE version resource and the MSI product version all
 // carry the same number (0.1.14/.b/.c used to share one product version,
 // so the banner was the only way to tell builds apart - kept as history).
-static const char* kBuildRevision = "0.1.32";
+static const char* kBuildRevision = "0.1.33";
 
 // ---------------------------------------------------------------------------
 // Field-forensics log (0.1.12): the 0.1.11 drag guard was falsified in the
@@ -444,6 +444,11 @@ public:
                 }
             }
         }
+        // 0.1.33 (task 00030 F2): startup repopulate pass (the bounded
+        // +3 s/+8 s retries live in timerCallback -- the rack's host
+        // publishes ~1 s after this constructor runs, so this pass alone
+        // usually sees only stale entries).
+        repopulateNamedTargets("startup");
         startTimerHz(200);  // pump OSC ~5ms (non-blocking) on the msg thread
         installCrashDumpHandlers();  // 0.1.14c: minidump on fatal exception
         // 0.1.14: instance-level run banner (the DAW may create processors
@@ -502,6 +507,24 @@ public:
             const int want = juce::jlimit(0, 99,
                                           (int) std::lround(slotParam_->get()));
             if (want != slotLoaded_) switchSlot(want);
+        }
+        // 0.1.33 (task 00030 F2): bounded repopulate retries -- the rack's
+        // host publishes to the registry ~1 s AFTER this plugin loads, so
+        // the startup pass usually sees only stale entries. Exactly two
+        // more one-shot passes at +3 s / +8 s (NOT a polling loop); stops
+        // as soon as one pass repopulates something.
+        if (!repopDone_ && repopRetriesLeft_ > 0) {
+            const int64_t nowMs = juce::Time::getMillisecondCounter();
+            if (nextRepopMs_ == 0)
+                nextRepopMs_ = nowMs + (repopRetriesLeft_ == 2 ? 3000 : 8000);
+            else if (nowMs >= nextRepopMs_) {
+                --repopRetriesLeft_;
+                nextRepopMs_ = 0;
+                if (repopulateNamedTargets("retry") > 0) {
+                    repopDone_ = true;
+                    commitConfig("repopulated targets");
+                }
+            }
         }
         if (!engine_.running())
             ensureStarted();
@@ -613,6 +636,39 @@ public:
                  + juce::String(cfg_.listenPort));
     }
 
+    // 0.1.33 (task 00030 F2): same-name target auto-repopulation. A fresh
+    // rack launch = new ring prefix + new port but the SAME chain name; a
+    // saved target whose name matches a LIVE registry entry (pid check
+    // inside enumerateHostEntries) adopts that entry's port in place.
+    // Called one-shot: startup, bounded retries in timerCallback (+3 s/+8 s
+    // -- the rack's host publishes ~1 s after this plugin loads), and slot
+    // switches. NEVER a polling loop. Unnamed targets and targets without a
+    // live namesake are untouched (manual hosts stay valid); the first live
+    // match wins when several entries share a name.
+    int repopulateNamedTargets(const char* why) {
+        const std::vector<RegHost> hosts = enumerateHostEntries();
+        int updated = 0;
+        {
+            std::lock_guard<std::mutex> g(cfgMtx_);
+            for (auto& t : cfg_.targets) {
+                if (t.name.empty()) continue;
+                for (const auto& h : hosts) {
+                    if (!h.alive || h.name != t.name) continue;
+                    if (h.port != t.port) {
+                        fieldLog(juce::String("targets: repopulated '")
+                                 + juce::String(t.name.c_str()) + "' port "
+                                 + juce::String(t.port) + " -> "
+                                 + juce::String(h.port) + " (" + why + ")");
+                        t.port = h.port;
+                        ++updated;
+                    }
+                    break;   // first live namesake wins
+                }
+            }
+        }
+        return updated;
+    }
+
     void storeSettingsFile() {
         heddle::CpScope _cpSave(cpctl::S.save);
         // 0.1.29: dump under the lock, write outside it.
@@ -634,6 +690,9 @@ public:
         fieldLog("slot -> " + juce::String(k));
         slotLoaded_ = k;
         loadSettingsFile(k, true);
+        // 0.1.33 (task 00030 F2): a slot switch usually follows an Ableton
+        // restart -- the live namesakes in the registry are the fresh hosts.
+        repopulateNamedTargets("slot switch");
         applyStateToEditor();
         commitConfig("slot " + juce::String(k));
     }
@@ -668,6 +727,10 @@ public:
     ProxyConfig cfg_;
     juce::String statusMsg_ = "not started";
     ProxyEngine engine_;
+    // 0.1.33 (task 00030 F2): bounded repopulate retries (see timerCallback).
+    int  repopRetriesLeft_ = 2;
+    int64_t nextRepopMs_ = 0;
+    bool repopDone_ = false;
 
     // ensureStarted() backoff state (see ensureStarted for the contract).
     bool startFailed_ = false;

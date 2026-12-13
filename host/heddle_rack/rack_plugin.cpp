@@ -63,6 +63,7 @@
 // could flip the status line is future work.
 
 #include <cmath>
+#include <functional>   // 0.1.33 (task 00030): SlotListModel double-click hook
 #include <string>
 #include <vector>
 
@@ -606,10 +607,22 @@ public:
 
     // 0.1.31 (task 00028): ask this chain's host to open (or focus) the
     // plugin editor window of a slot -- same fire-and-forget UDP shape as
-    // the vst-down bye. Port unknown (host not launched yet) -> log + no-op.
+    // the vst-down bye.
+    // 0.1.33 (task 00030 F1): resolve the port from the REGISTRY first (the
+    // authoritative record for THIS rack's ring prefix; hostOscPort_'s
+    // default 9001 was a silent black hole when never learned) and log
+    // every outcome to rack.log so field reports self-diagnose.
     void sendUiRequest(const std::string& slotId) {
-        if (hostOscPort_ <= 0) {
-            bridgeLog("ui: host port unknown - cannot open the editor window");
+        int port = 0;
+        long pid = 0;
+        const bool fromReg = registryHostEntry(ringPrefix_, port, pid);
+        if (!fromReg || port <= 0)
+            port = hostOscPort_;   // fall back to the launch-time cache
+        if (port <= 0) {
+            bridgeLog(juce::String("ui: no host for prefix '")
+                      + juce::String(ringPrefix_.c_str()) + "' (registry "
+                      + (fromReg ? "miss" : "unreadable") + ", cached port "
+                      + juce::String(hostOscPort_) + ") -- start the chain");
             return;
         }
         heddle::OscMsg m = heddle::OscMsg::make("/heddle/ui");
@@ -618,13 +631,19 @@ public:
         m.ints.push_back(1);   // open / focus
         heddle::OscUdp u;
         std::string err;
-        if (!u.bind("127.0.0.1", 0, &err)) return;
-        if (u.openOut("127.0.0.1", hostOscPort_, &err))
+        if (!u.bind("127.0.0.1", 0, &err)) {
+            bridgeLog("ui: bind failed: " + juce::String(err.c_str()));
+            return;
+        }
+        if (u.openOut("127.0.0.1", port, &err))
             u.sendRaw(heddle::oscEncode(m));
+        else
+            bridgeLog("ui: send failed: " + juce::String(err.c_str()));
         u.close();
         bridgeLog(juce::String("ui: requested editor for slot '")
-                  + juce::String(slotId.c_str())
-                  + "' -> host port " + juce::String(hostOscPort_));
+                  + juce::String(slotId.c_str()) + "' -> port "
+                  + juce::String(port)
+                  + (fromReg ? " (registry)" : " (cached)"));
     }
 
     void releaseResources() override {
@@ -1125,26 +1144,26 @@ static bool parseConfigText(const juce::String& text,
 }
 
 // ---------------------------------------------------------------------------
-// 0.1.31 (task 00028): a ListBox that reports double-clicks (JUCE's ListBox
-// has no public double-click callback). Row index -> the editor asks the
-// chain's host to open that plugin's own editor window (/heddle/ui).
-class DblClickListBox : public juce::ListBox {
-public:
-    std::function<void(int)> onDoubleClick;
-    void mouseDoubleClick(const juce::MouseEvent& e) override {
-        juce::ListBox::mouseDoubleClick(e);
-        if (onDoubleClick) {
-            const int row = getRowContainingPosition(e.getPosition().x,
-                                                     e.getPosition().y);
-            if (row >= 0) onDoubleClick(row);
-        }
-    }
-};
+// 0.1.33 (task 00030 F1): the 0.1.31 DblClickListBox is DELETED. This
+// fork's ListBox rows are internal CHILD components: a double-click is
+// delivered to the Row, whose mouseDoubleClick calls the MODEL's
+// listBoxItemDoubleClicked (base impl = no-op). A mouseDoubleClick override
+// on the ListBox itself never fires -- the field-reported "double-click on
+// a vst does nothing" was exactly this dead hook. SlotListModel carries
+// the hook now.
 
 // ListBoxModel: renders the ordered module list (chain order).
 class SlotListModel : public juce::ListBoxModel {
 public:
     explicit SlotListModel(juce::Array<SlotEntry>* slots) : slots_(slots) {}
+    // 0.1.33 (task 00030 F1): row double-click hook. The fork's ListBox
+    // rows are child components; Row::mouseDoubleClick calls THIS model's
+    // listBoxItemDoubleClicked (base = no-op). The editor wires the
+    // callback to sendUiRequest (open the plugin's own editor window).
+    std::function<void(int)> onItemDoubleClicked;
+    void listBoxItemDoubleClicked(int row, const juce::MouseEvent&) override {
+        if (onItemDoubleClicked) onItemDoubleClicked(row);
+    }
     int getNumRows() override {
         return slots_ ? static_cast<int>(slots_->size()) : 0;
     }
@@ -1276,9 +1295,11 @@ public:
         list_.setColour(juce::ListBox::backgroundColourId, juce::Colour(0xff161616));
         list_.setColour(juce::ListBox::textColourId, juce::Colours::white);
         addAndMakeVisible(list_);
-        // 0.1.31 (task 00028): double-click a module -> the host opens that
-        // plugin's own editor window (watch its params move / preconfigure).
-        list_.onDoubleClick = [this](int row) {
+        // 0.1.33 (task 00030 F1): the fork routes row double-clicks to the
+        // MODEL (listBoxItemDoubleClicked) -- wire the hook there. The old
+        // ListBox-level override (0.1.31) was dead code: rows are child
+        // components and consume the event before the ListBox sees it.
+        model_.onItemDoubleClicked = [this](int row) {
             const juce::String id = model_.getNameForRow(row);
             if (id.isEmpty()) return;
             proc_.sendUiRequest(id.toStdString());
@@ -1973,7 +1994,7 @@ private:
     BridgeProcessor& proc_;
     juce::Array<SlotEntry> slots_;
     SlotListModel model_;
-    DblClickListBox list_;   // 0.1.31: double-click opens the plugin editor
+    juce::ListBox list_;
     BridgeSettings settings_;
     juce::String hostExe_;
     bool dragOver_ = false;
