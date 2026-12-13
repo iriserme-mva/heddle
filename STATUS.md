@@ -3,6 +3,37 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.33 shipped: double-click fixed + same-name target repopulation (2026-12-13)
+
+- ✅ **0.1.33 (`a35c236`) shipped** — 7z 20,327,728 B sha
+  `f3e4d068453bcebb…`, emailed (probe→IMAP→Sent). Record:
+  `tasks/00030_dblclick_fix_target_repopulation.md`.
+- **F1 (user field report: "double click on vst nothing happens")**: the
+  0.1.31 hook was dead code — this fork's ListBox rows are internal CHILD
+  components; `Row::mouseDoubleClick` forwards to the MODEL's
+  `listBoxItemDoubleClicked` (base = no-op). Fix: `SlotListModel` carries
+  the hook; editor wires row → `sendUiRequest`. `DblClickListBox` deleted.
+  Plus: `/heddle/ui` port resolution is now REGISTRY-first per ring prefix
+  (the cached 9001 default was a silent black hole) and every outcome logs
+  to rack.log — future field reports self-diagnose.
+- **F2 (user ask: same-name targets re-populated from registry, "not just
+  in a loop")**: `repopulateNamedTargets()` — targets whose name matches a
+  LIVE registry entry adopt that entry's port. One-shot passes only:
+  startup (before first engine start), bounded +3 s/+8 s retries (host
+  publishes ~1 s after control loads; retry hit → commitConfig rebind +
+  persist), slot switch. No polling loop. Unnamed/manual targets untouched.
+- **VERIFIED**: E2E headless both orders (publisher-first = startup pass;
+  control-first = retry pass + rebind + persisted file with the new port);
+  84/84 tests (3150); dark 0; preserve 30/30 (test18); self-heal healed
+  smoke's stale rc again.
+- F1 needs the user's hands: double-click a rack module in Ableton;
+  rack.log will show `ui: requested editor for slot ... -> port N
+  (registry)` when it fires.
+- **CI note**: run 49133076010 (0.1.32 docs) hit the documented macOS
+  infra flake (all real jobs green, core-macos `cancelled`) →
+  `rerun-failed-jobs` (HTTP 201) → attempt 2 full success. The skill's
+  flake procedure works; no code involved.
+
 ## 0.1.32 shipped: ONE user-data home %USERPROFILE%\Heddle (2026-12-12)
 
 - ✅ **0.1.32 (`678eaa0`) shipped** — 7z 20,334,485 B sha
