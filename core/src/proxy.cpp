@@ -272,6 +272,8 @@ bool ProxyEngine::start(const ProxyConfig& cfg, std::string* err) {
         impl_->dests.push_back({t.ip, t.port});
     }
     received_ = forwarded_ = dropped_ = 0;
+    replies_ = 0;                                 // 0.1.34 (task 00032)
+    repliesRecent_.clear();
     started_ = true;
     return true;
 }
@@ -285,6 +287,7 @@ void ProxyEngine::stop() {
         impl_->dests.clear();
     }
     recent_.clear();
+    repliesRecent_.clear();                       // 0.1.34 (task 00032)
     started_ = false;
 }
 
@@ -401,6 +404,22 @@ int ProxyEngine::pump() {
         }
         if (sent) ++forwarded_;
         else ++dropped_;
+    }
+    // 0.1.34 (task 00032 D1): drain the per-target OUTPUT sockets -- targets
+    // reply to forwarded sets there. pump() never read them before, so host-
+    // side errors ("error: param not found") were invisible. Counted; newest
+    // kMaxReplies kept for the control plugin's logs.
+    for (auto& o : impl_->out) {
+        OscMsg rm;
+        while (o.poll(rm, nullptr)) {
+            ++replies_;
+            ReplyMsg rep;
+            rep.addr = rm.addr;
+            if (!rm.strs.empty()) rep.text = rm.strs[0];
+            repliesRecent_.insert(repliesRecent_.begin(), std::move(rep));
+            if ((int)repliesRecent_.size() > kMaxReplies)
+                repliesRecent_.resize(kMaxReplies);
+        }
     }
     return got;
 }

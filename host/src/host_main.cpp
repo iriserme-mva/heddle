@@ -129,6 +129,7 @@
 #include <unistd.h>
 #endif
 #include <map>
+#include <set>        // 0.1.34 (task 00032): once-per-key OSC diagnostics
 #include <memory>
 #include <string>
 #include <thread>
@@ -291,6 +292,10 @@ static bool procCpuMs(double& userMs, double& kernMs) {
 }
 #endif
 
+// 0.1.34 (task 00032 D4): OSC sets that reached the curve scheduler.
+// Namespace scope: cpFlushHost is a free function defined before HeddleHost.
+static std::atomic<unsigned long> g_curveSets{0};
+
 static void cpFlushHost() {
     using namespace cphost;
     if (intervalSec < 0) {
@@ -329,6 +334,11 @@ static void cpFlushHost() {
     add("audio", S.audio);
     add("automation", S.automation);
     add("model", S.model);
+    {   // 0.1.34 (task 00032 D4): OSC sets that reached the curve scheduler.
+        const unsigned long cs = g_curveSets.load(std::memory_order_relaxed);
+        len += std::snprintf(line + len, sizeof line - (size_t) len,
+                             " curveSets=%lu", cs);
+    }
     double u = 0.0, k = 0.0;
     if (procCpuMs(u, k)) {
         const double tot = (u + k) / wall;   // ms per wall-second
@@ -357,7 +367,7 @@ bool stdinIsConsole() {
 // 0.1.17 build token (product version 0.1.17 -- the rename round: HeddleRack
 // -> HeddleControl, HeddleLink -> HeddleRack; letters tracked fix rounds
 // before the version bump -- same convention as the plugin's kBuildRevision).
-static const char kBuildTag[] = "0.1.33";
+static const char kBuildTag[] = "0.1.34";
 
 // 0.1.17: host registry table -- HKCU\Software\Heddle\Hosts, value name =
 // this host's --ring prefix, data = "<boundPort>,<pid>". The bridge launcher
@@ -1612,6 +1622,7 @@ private:
         if (slotIdx < 0 || slotIdx >= (int)cfg_.slots.size()) return;
         const auto it = curveIndex_.find(std::make_pair(slotIdx, paramId));
         if (it == curveIndex_.end()) return;
+        g_curveSets.fetch_add(1, std::memory_order_relaxed);  // 0.1.34 (D4)
         CurveEntry& e = curveSlots_[it->second];
         const float v = Param::clamp01(v01);
         const uint32_t curBlock = audioBlock_.load(std::memory_order_acquire);
@@ -1786,6 +1797,11 @@ private:
             onVstDown(msg);   // 0.1.16f: a VST of this chain went away
         } else if (msg.addr == "/heddle/ui") {
             onUiRequest(msg); // 0.1.31 (task 00028): rack double-click
+        } else if (warnedUnknownAddr_.insert(msg.addr).second) {
+            // 0.1.34 (task 00032 D4): unknown addresses were dropped silently.
+            // (A "full"/"raw" mode misconfig lands here: raw /fader1 etc.)
+            logInfo("osc: unknown address '" + msg.addr
+                    + "' ignored (once per address)");
         }
     }
 
@@ -2116,6 +2132,10 @@ private:
         const int idx = chain.resolveSlot(a.slotToken);
         const ParamSet* ps = idx >= 0 ? chain.slot(idx) : nullptr;
         if (ps == nullptr) {
+            // 0.1.34 (task 00032 D4): once per slot token.
+            if (warnedParamMisses_.insert("slot|" + a.slotToken).second)
+                logInfo("osc: no such slot '" + a.slotToken
+                        + "' -- replying to sender; check the route's slot id");
             reply("/reply/" + a.slotToken, "error: param not found", src);
             return;
         }
@@ -2123,6 +2143,12 @@ private:
                              ? ps->findByName(a.param)
                              : ps->find(a.paramId);
         if (p == nullptr) {
+            // 0.1.34 (task 00032 D4): once per (slot, param) -- the field
+            // case: route param name vs the plugin's real title.
+            if (warnedParamMisses_.insert(a.slotToken + "|" + a.param).second)
+                logInfo("osc: param not found: slot '" + a.slotToken + "' param '"
+                        + a.param + "' -- replying to sender; compare the "
+                        "route's param name with the DISCOVER list");
             reply("/reply/" + a.slotToken, "error: param not found", src);
             return;
         }
@@ -2133,8 +2159,10 @@ private:
             // a.duration (ramp, blocks; 0 = hard snap, <0 = default) ride
             // straight through to the curve scheduler.
             scheduleCurveSet(idx, p->id, v, a.delay, a.duration);
-        } else {
-            chain.setParamById(a.slotToken, p->id, v);
+        } else if (chain.setParamById(a.slotToken, p->id, v) < 0.f) {
+            // 0.1.34 (task 00032 D4): the legacy latch failed -- visible now.
+            if (warnedParamMisses_.insert("latch|" + a.slotToken).second)
+                logInfo("osc: setParamById FAILED for slot '" + a.slotToken + "'");
         }
         // Manual control outranks curve automation for this param.
         userLocked_[std::make_pair(idx, name)] = true;
@@ -2396,6 +2424,11 @@ private:
     // without running destructors. 0 = watch off (manual launches).
     std::atomic<long> parentPid_{0};
     std::int64_t lastParentCheckMs_ = 0;
+    // 0.1.34 (task 00032 D4): once-per-key diagnostics for the OSC path
+    // (all were silent drops before -- the field round of 2026-12-14 could
+    // not tell "never arrived" from "arrived, name mismatch").
+    std::set<std::string> warnedParamMisses_;   // "slot|<tok>" / "<slot>|<param>"
+    std::set<std::string> warnedUnknownAddr_;   // unknown OSC addresses
 
     // ---- 0.1.31 (task 00028): per-slot plugin editor windows -------------
     struct UiWin { std::string slotId; std::unique_ptr<UiWindow> win; };

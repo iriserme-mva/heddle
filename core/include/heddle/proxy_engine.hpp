@@ -59,6 +59,15 @@ public:
     long long rawReceived() const;
     long long forwarded() const { return forwarded_; }
     long long dropped() const { return dropped_; }
+    // 0.1.34 (task 00032 D1): targets REPLY to forwarded sets (/reply/<slot>
+    // "error: param not found", query results) -- the replies land on the
+    // per-target OUTPUT sockets, which pump() never read before: host-side
+    // errors were invisible. Counted + newest-first capture below; the
+    // control plugin logs every unique reply and shows the counters.
+    long long replies() const { return replies_; }
+    struct ReplyMsg { std::string addr; std::string text; };
+    static constexpr int kMaxReplies = 12;
+    const std::vector<ReplyMsg>& recentReplies() const { return repliesRecent_; }
 
     // Learn list: the most recently RECEIVED surface messages (newest first),
     // kept so the editor can show "what is the surface actually sending?" —
@@ -102,6 +111,8 @@ private:
     long long received_ = 0;
     long long forwarded_ = 0;
     long long dropped_ = 0;
+    long long replies_ = 0;                       // 0.1.34 (task 00032)
+    std::vector<ReplyMsg> repliesRecent_;         // newest first
 
     // Learn list (newest first). pump() is the sole writer; the editor polls
     // recent() on its own timer. Bounded to kMaxRecent.

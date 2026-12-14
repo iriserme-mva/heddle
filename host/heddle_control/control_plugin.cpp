@@ -28,6 +28,7 @@
 #include <cctype>
 #include <cmath>
 #include <functional>
+#include <set>        // 0.1.34 (task 00032): logged reply keys
 #include <string>
 
 #if defined(WIN32) || defined(_WIN32)
@@ -68,7 +69,7 @@ inline juce::String jstr(const std::string& x) { return juce::String::fromUTF8(x
 // banner version, the PE version resource and the MSI product version all
 // carry the same number (0.1.14/.b/.c used to share one product version,
 // so the banner was the only way to tell builds apart - kept as history).
-static const char* kBuildRevision = "0.1.33";
+static const char* kBuildRevision = "0.1.34";
 
 // ---------------------------------------------------------------------------
 // Field-forensics log (0.1.12): the 0.1.11 drag guard was falsified in the
@@ -227,6 +228,10 @@ static void fieldLog(const juce::String& what);   // 0.1.26 fwd (defined below)
 // (default 10 s). Flushed from the 200 Hz processor tick (runs even with
 // the editor closed).
 namespace cpctl {
+// 0.1.34 (task 00032 D2): engine counter MIRRORS for cpFlushCtl -- a free
+// function, it cannot see the processor's engine_. The class-side timer
+// (same thread) refreshes them every tick.
+inline std::atomic<long long> fwdSeen{0}, dropSeen{0}, replySeen{0};
 struct Slots {
     heddle::CpSlot timer;     // 200 Hz processor tick (whole body)
     heddle::CpSlot pump;      // engine_.pump -- OSC forwarding hot path
@@ -292,6 +297,12 @@ static void cpFlushCtl() {
         line += " oscRecv=0 raw=" + juce::String(cpctl::rawSeen)
                 + " (NO OSC ever received on the listen socket)";
     }
+    // 0.1.34 (task 00032 D2): forwarding counters + reply visibility --
+    // "fwd= drop= reply=" tells at a glance whether mapped sets left and
+    // whether targets answered (answers are logged as "osc reply: ..." lines).
+    line += " fwd=" + juce::String(cpctl::fwdSeen.load())
+            + " drop=" + juce::String(cpctl::dropSeen.load())
+            + " reply=" + juce::String(cpctl::replySeen.load());
     fieldLog(line);
 }
 
@@ -532,6 +543,21 @@ public:
             heddle::CpScope _cpPump(cpctl::S.pump);
             engine_.pump();
         }
+        // 0.1.34 (task 00032 D2): mirror the engine counters for cpFlushCtl
+        // (200 Hz; same thread -- the engine counters are owner-thread plain).
+        cpctl::fwdSeen   = engine_.forwarded();
+        cpctl::dropSeen  = engine_.dropped();
+        cpctl::replySeen = engine_.replies();
+        // 0.1.34 (task 00032 D3): log target replies to forwarded sets, each
+        // unique addr+text once ("error: param not found" from the host used
+        // to vanish into the never-read output socket).
+        for (const auto& rep : engine_.recentReplies()) {
+            const std::string key = rep.addr + " " + rep.text;
+            if (!loggedReplies_.insert(key).second) continue;
+            fieldLog("osc reply: " + juce::String(rep.addr.c_str())
+                     + (rep.text.empty() ? juce::String()
+                                         : " \"" + juce::String(rep.text.c_str()) + "\""));
+        }
         // 0.1.27: OSC arrival probe. Field report 2026-12-11: TouchOSC on
         // the same machine, destination 127.0.0.1:9100, engine listening --
         // yet ZERO learn rows. The probe makes arrival (or silence) visible:
@@ -731,6 +757,8 @@ public:
     int  repopRetriesLeft_ = 2;
     int64_t nextRepopMs_ = 0;
     bool repopDone_ = false;
+    // 0.1.34 (task 00032 D3): unique target replies already logged.
+    std::set<std::string> loggedReplies_;
 
     // ensureStarted() backoff state (see ensureStarted for the contract).
     bool startFailed_ = false;
