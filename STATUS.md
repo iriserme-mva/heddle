@@ -3,6 +3,44 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.38 shipped: signed VST3 ParamIDs — the FabFilter hunt's last link (2026-12-14)
+
+- ✅ **0.1.38 (`b33eab2`) shipped** — MSI 27,287,552 B, 7z 20,351,005 B
+  sha `9b9c33bc6068…` (the file hash in the mail), emailed
+  (probe→IMAP→Sent verified), dark 0, preserve 30/30 (test24), 84/84
+  tests, repro + sidecar + apply ALL PASS.
+- **Trigger**: his 0.1.36 session — `curveSets=486`, `raw=244/0`,
+  control `fwd=486 drop=0 reply=486` + float ACKs for all four Pro-Q3
+  params, zero name errors — and STILL no movement. The multi-point-
+  queue hypothesis died with these logs.
+- **`apply_test_0137.py` (new permanent harness) PROVED the host
+  pipeline end to end**: HEDDLE_DBG_WIN trace shows the one-point queue
+  ramping exactly (0.0→0.45→0.9→hold, correct retirement) and a live
+  OSC param readback returns 0.9 after the set. Harness gotchas
+  recorded: host reply datagrams carry a **4-byte big-endian length
+  prefix**; QueryAll is the **bare `/chain/<slot>`** address
+  (`/chain/query/<slot>` classifies as slot "query"); paramSetToOsc
+  lines are `id<TAB>title<TAB>norm<TAB>…`.
+- **Last unproven link → prime suspect → fix**: `paramIdFromJuce`
+  accepted DIGITS ONLY; VST3 ParamID is int32 and plugins MAY use
+  negative ids — such an id fell back to the parameter INDEX (fine for
+  every JUCE set/query path, so all counters looked perfect) but the
+  raw queue then carried INDEXES as VST3 ids, which a strict processor
+  silently ignores while rendering audio and returning kResultOk.
+  JUCE-made plugins never hit it (positive hash ids — every repro
+  passed). **0.1.38 parses the sign** (int32 wrap); enumeration,
+  matching and the queue all agree on real ids.
+- **Settling probe**: load-time per-slot line `params: slot 'X'
+  N param(s), ids min..max (u32; first u32/int32: …)` — the next field
+  host log reveals FabFilter's real id space. If ids are small
+  positives and it STILL fails → 0.1.39 lever is prepped: switch the
+  apply path to JUCE `processChannels` (legacy immediate latch — the
+  most battle-proven parameter path), raw queue behind a flag.
+- License RTF note: git autocrlf rewrote the RTF in the working tree
+  (4997 B LF → 5217 B CRLF); RTF is newline-agnostic, content verified
+  in the shipped MSI (LicenseText has MV+DSL / NO RIGHTS / DSL Bern,
+  no old grant).
+
 ## 0.1.37 shipped: collision-free sidecar keys + the RTF font leak fixed (2026-12-14)
 
 - ✅ **0.1.37 (`7f38420`) shipped** — MSI 27,283,456 B, 7z 20,348,719 B
