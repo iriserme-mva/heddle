@@ -3,6 +3,46 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.37 shipped: collision-free sidecar keys + the RTF font leak fixed (2026-12-14)
+
+- ✅ **0.1.37 (`7f38420`) shipped** — MSI 27,283,456 B, 7z 20,348,719 B
+  sha `01114098a111…`, emailed (probe→IMAP→Sent verified), dark 0,
+  preserve 30/30 (test23), 84/84 tests (3150), `sidecar_test_0137.py`
+  ALL PASS (4 scenarios), `repro_diag_0134.py` ALL PASS.
+- **Sidecar keys `<paramId>:<title>`** (user greenlit "key"): FabFilter
+  exposes duplicate param TITLES — title-only keys collapsed the user's
+  517 saved values to 387. Id-primary keys are collision-free; legacy
+  title-keyed files still restore (name path); bogus ids parse-and-skip.
+  Verified: real probed id applies (A), mixed (B), bogus skipped (C),
+  legacy (D).
+- **Id-space alignment**: `setParam`/`paramValue` computed ids with
+  fallback **0** while `mapParam` (enumeration, what gets SAVED) uses
+  fallback **index** — latent mismatch for non-numeric-id plugins. All
+  three now mirror one computation. New `HEDDLE_DBG_PARAMS=1` probe
+  logged the ground truth: HeddleControl's params have big hashed VST3
+  ids (2137559145, 1652125811) — JUCE derives them from the
+  ParameterID strings; the first sidecar test's id guesses (0-5) missed
+  them, which is how the alignment gap surfaced.
+- **RTF header fix (user-reported: "ConsolasHeddle License - MV & DSL
+  only...")**: the header read `\f0 Consolas` with NO `{\fonttbl}`
+  declaration → RichEdit rendered the font NAME as literal text glued to
+  the title. Header now declares `{\fonttbl{\f0\fmodern Consolas;}}`.
+  Latent since 0.1.14 — visible only from 0.1.36, the first release
+  whose dialog actually displayed our RTF (WixVariable fix). Shipped MSI
+  verified: LicenseText len=4997 = the file byte-for-byte.
+- **std::string trap (cost one debug cycle)**:
+  `find_first_not_of(str, pos, count)` — `count` constrains the ARGUMENT
+  set, not `this` (MSVC-verified: `"9999:Bogus".find_first_not_of(
+  "0123456789", 0, 4)` → 0, not npos). The first id-key detection used
+  it → every id key fell to the legacy path, where `setParams`'
+  slot-exists-returns-true contract made bogus ids look applied. Fixed
+  with an explicit digit loop; recorded in the skill.
+- **TTL: not added** — the user's "key + ttl" stayed ambiguous (clarifier
+  timed out); values persist until overwritten. Offered as a small
+  add-on if he confirms expiry semantics.
+- **Next**: 00031 UX batch (slot dropdown, raw rename, name-based chain
+  configs) → 0.1.38.
+
 ## 0.1.36 shipped: one-point VST3 queues (the Pro-Q3 fix) + license dialog actually works (2026-12-14)
 
 - ✅ **0.1.36 (`ca6c13a`) shipped** — MSI 27,295,744 B, 7z 20,364,367 B
