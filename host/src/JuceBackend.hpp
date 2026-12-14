@@ -182,4 +182,7 @@ private:
     std::int64_t rawFrames_ = 0;
 };
 
+// 0.1.39: cumulative plugin-reported parameter changes relayed (CPU-STATS relay=).
+unsigned long long heddle_relayCount();
+
 }  // namespace heddle

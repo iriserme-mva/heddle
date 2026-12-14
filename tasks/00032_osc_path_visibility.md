@@ -200,3 +200,63 @@ JUCE-made plugins never hit it (their ids are positive hashes).
 
 Verified: 84/84 core, repro_diag_0134 ALL PASS, sidecar_test_0137 ALL
 PASS, apply_test_0137 APPLIED (0.0 -> 0.9 readback).
+
+## THE PLOT TWIST (user, 2026-12-15): audio DOES follow the faders
+
+Field verdict on 0.1.38: "The Params modified by the touch osc via the
+control routed to the host do indeed control the proq3 as I hear when I
+play a tune. However, they are not at all reflected live inside of the
+proq3 UI."
+
+=> The ENTIRE multi-version "no control" saga was a UI-observation
+problem. FabFilter applies the queues (the ears are the proof); only the
+editor's feedback loop is missing. This also retro-explains every
+confusing field round: counters perfect, ACKs perfect, raw kResultOk,
+audio fine -- because the parameters WERE moving all along (in the
+versions with the ProcessContext fix), and the only visible symptom was
+the frozen editor.
+
+Prime suspect: ProcessData.outputParameterChanges -- the VST3
+processor->host parameter channel. JUCE's wrapper passes a real object
+and reads it back via forEach after EVERY call (juce_VST3PluginFormat.cpp
+~L2981: outputParameterChanges->forEach -> setValueWithoutUpdatingProcessor
+-> dispatcher). Our raw call passed nullptr since 0.1.22: the host was
+deaf to plugin-side reports. SDK check: there is NO paramChanged on any
+VST3 interface (grep of pluginterfaces = empty) -- outputParameterChanges
+is the ONLY standardized processor->host channel. A plugin whose GUI
+refresh or state reporting rides that channel (or defensively gates on
+it being non-null) sees a frozen UI / stale host state.
+
+Second real bug this fixes: saveEditorValues reads backend_.paramValue =
+the JUCE parameter mirrors -- which the raw path NEVER updated (no
+output relay). So values sidecars were saving LOAD-TIME values for
+everything the plugin changed via queues, not live state.
+
+## 0.1.39: the spec-complete raw call
+
+1. RawVst3.hpp: RawOutQueue + OutputCollector -- a WRITABLE
+   IParameterChanges/IParamValueQueue pair (ComBase pattern, same as the
+   input side) that the plugin fills during process(); lastPoint() =
+   current value per queue.
+2. JuceBackend::rawProcess: stack collector per call, passed as
+   pd.outputParameterChanges; after kResultOk, forEach relays each
+   (id, value) into the matching JUCE parameter via
+   setValueNotifyingHost (the JUCE-sanctioned public setter: updates the
+   mirror + dispatcher; the cachedParamValues echo is harmless -- raw
+   slots never go through JUCE processAudio, and on fallback-latch the
+   echoed value equals what the plugin already has).
+3. Perf answer (user: "would also affect perf if streamed all the time?"):
+   cost is proportional to what the PLUGIN reports, not the param count
+   -- a static EQ reports nothing -> forEach is a no-op. Cumulative
+   g_relay counter exposed as CPU-STATS relay= so field logs make the
+   actual cost visible instead of theoretical.
+4. Audio-thread safety: JUCE's own processAudio sends these listener
+   messages from the audio thread (setValueWithoutUpdatingProcessor ->
+   sendValueChangedMessageToListeners) -- same thread discipline.
+
+If the editor STILL freezes after 0.1.39, the remaining hypotheses are:
+(a) FabFilter's GUI refresh is purely internal and gated on something
+else in the call (then: compare against a minimal known-good raw host
+call), or (b) a repaint issue in our UiWindow child hosting (test:
+resize the editor window in the field -- if values snap to current on
+resize, it's repaint, not data).

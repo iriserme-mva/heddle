@@ -338,8 +338,126 @@ private:
 };
 
 // --------------------------------------------------------------------------
-// rawProcess - one IAudioProcessor::process() call carrying a multi-point
-// parameter queue for one audio block.
+// Output-side collector (0.1.39): the VST3 processor->host parameter channel.
+// ProcessData.outputParameterChanges is where a plugin reports parameter
+// values it changed during process() (JUCE's own wrapper passes a real
+// object and reads it back via forEach after every call). Our raw call
+// passed nullptr -- the host was deaf to plugin-side reports: field-proven
+// shape -- the audio DID follow the OSC faders (the user's ears), while the
+// Pro-Q3 editor stayed visually frozen and the host-side parameter mirrors
+// (paramValue readback, values sidecar) kept load-time values.
+// --------------------------------------------------------------------------
+class RawOutQueue final : public Vst::IParamValueQueue, private ComBase
+{
+public:
+    explicit RawOutQueue (ParamID id) : paramId_ (id) {}
+
+    tresult PLUGIN_API queryInterface (const TUID iid, void** object) override
+    {
+        return ComBase::queryInterface (
+            static_cast<FUnknown*> (static_cast<Vst::IParamValueQueue*> (this)),
+            iid, object);
+    }
+    uint32 PLUGIN_API addRef () override { return ComBase::addRef (); }
+    uint32 PLUGIN_API release () override { return ComBase::release (); }
+
+    ParamID PLUGIN_API getParameterId () override { return paramId_; }
+    int32 PLUGIN_API getPointCount () override
+    { return static_cast<int32> (offsets_.size ()); }
+    tresult PLUGIN_API getPoint (int32 index, int32& sampleOffset,
+                                 ParamValue& value) override
+    {
+        if (index < 0 || index >= static_cast<int32> (offsets_.size ()))
+            return kResultFalse;
+        sampleOffset = offsets_ [index];
+        value        = values_ [index];
+        return kResultTrue;
+    }
+    tresult PLUGIN_API addPoint (int32 sampleOffset, ParamValue value,
+                                 int32& index) override
+    {
+        offsets_.push_back (sampleOffset);
+        values_.push_back (value);
+        index = static_cast<int32> (offsets_.size ()) - 1;
+        return kResultTrue;
+    }
+
+    // Host-side readback helper: the LAST point is the current value.
+    bool lastPoint (int32& off, ParamValue& v) const
+    {
+        if (offsets_.empty ()) return false;
+        off = offsets_.back ();
+        v   = values_.back ();
+        return true;
+    }
+    void clear () { offsets_.clear (); values_.clear (); }
+
+private:
+    const FUID& ownIid () const override { return Vst::IParamValueQueue::iid; }
+    ParamID                paramId_;
+    std::vector<int32>     offsets_;
+    std::vector<ParamValue> values_;
+};
+
+class OutputCollector final : public Vst::IParameterChanges, private ComBase
+{
+public:
+    ~OutputCollector () override { clear (); }
+
+    void clear ()
+    {
+        for (auto* q : queues_) q->release ();
+        queues_.clear ();
+    }
+
+    tresult PLUGIN_API queryInterface (const TUID iid, void** object) override
+    {
+        return ComBase::queryInterface (
+            static_cast<FUnknown*> (static_cast<Vst::IParameterChanges*> (this)),
+            iid, object);
+    }
+    uint32 PLUGIN_API addRef () override { return ComBase::addRef (); }
+    uint32 PLUGIN_API release () override { return ComBase::release (); }
+
+    int32 PLUGIN_API getParameterCount () override
+    { return static_cast<int32> (queues_.size ()); }
+    IParamValueQueue* PLUGIN_API getParameterData (int32 index) override
+    {
+        return (index >= 0 && index < static_cast<int32> (queues_.size ()))
+            ? queues_ [index] : nullptr;
+    }
+    IParamValueQueue* PLUGIN_API addParameterData (const ParamID& id,
+                                                   int32& index) override
+    {
+        for (int32 i = 0; i < static_cast<int32> (queues_.size ()); ++i)
+            if (queues_ [i]->getParameterId () == id) { index = i; return queues_ [i]; }
+        queues_.push_back (new RawOutQueue (id));
+        index = static_cast<int32> (queues_.size ()) - 1;
+        return queues_.back ();
+    }
+
+    // Host-side readback: every reported queue's last point (id, value).
+    // Cost is proportional to what the PLUGIN reports -- a static EQ
+    // reports nothing and this is a no-op; a heavy streamer shows up in
+    // the relay counter (host CPU-STATS), never silently.
+    template <typename Fn>
+    void forEach (Fn fn)
+    {
+        for (auto* q : queues_) {
+            int32 off; ParamValue v;
+            if (q->lastPoint (off, v))
+                fn (static_cast<uint32_t> (q->getParameterId ()), v);
+        }
+    }
+
+private:
+    const FUID& ownIid () const override { return Vst::IParameterChanges::iid; }
+    std::vector<RawOutQueue*> queues_;
+};
+
+// --------------------------------------------------------------------------
+// rawProcess - one IAudioProcessor::process() call carrying the block's
+// one-point parameter queue (plus a real outputParameterChanges collector).
 //
 // Mirrors VST3PluginInstance::processAudio (juce_VST3PluginFormat.cpp):
 // single input + output bus, 32-bit float, realtime mode, the block size in
@@ -357,7 +475,8 @@ inline tresult rawProcess (Vst::IAudioProcessor* component,
                            float**               outCh,
                            uint32                outNumCh,
                            RawParamChanges*      changes,
-                           std::int64_t          projectTimeSamples)
+                           std::int64_t          projectTimeSamples,
+                           OutputCollector*      outChanges = nullptr)
 {
     if (component == nullptr || numSamples == 0)
         return kResultFalse;
@@ -403,7 +522,12 @@ inline tresult rawProcess (Vst::IAudioProcessor* component,
         (changes != nullptr && changes->count () > 0)
             ? static_cast<IParameterChanges*> (changes)
             : nullptr;
-    pd.outputParameterChanges = nullptr;
+    // 0.1.39: the plugin->host parameter channel (JUCE's wrapper passes a
+    // real object and reads it back after every call; we passed nullptr).
+    pd.outputParameterChanges =
+        outChanges != nullptr
+            ? static_cast<IParameterChanges*> (outChanges)
+            : nullptr;
 
     // 0.1.35: a real ProcessContext, mirroring JUCE's updateTimingInformation.
     // kPlaying: the host only runs audio blocks while the rack feeds it (i.e.

@@ -1,6 +1,7 @@
 #include "JuceBackend.hpp"
 
 #include <algorithm>
+#include <atomic>   // 0.1.39: g_relay
 #include <cstring>
 #include <cstdio>   // 0.1.37: HEDDLE_DBG_PARAMS
 #include <cstdlib>  // std::getenv
@@ -155,6 +156,13 @@ Steinberg::Vst::IAudioProcessor* rawAudioProcessorOf(juce::AudioPluginInstance& 
 }
 
 }  // namespace
+
+// 0.1.39: cumulative count of plugin-reported parameter changes relayed
+// into the host-side mirrors (CPU-STATS relay=). Answers the perf question
+// from the field: cost is proportional to what the PLUGIN reports, and the
+// counter makes that visible instead of theoretical.
+static std::atomic<unsigned long long> g_relay{0};
+unsigned long long heddle_relayCount() { return g_relay.load(std::memory_order_relaxed); }
 
 JuceBackend::JuceBackend() = default;
 JuceBackend::~JuceBackend() = default;
@@ -445,6 +453,7 @@ int JuceBackend::rawProcess(const std::string& slotId, float** in,
         // FabFilter parameter-automation break.
         const double sr = slot.instance
                               ? slot.instance->getSampleRate() : 0.0;
+        heddle::rawv::OutputCollector outChanges;   // 0.1.39
         const auto r = heddle::rawv::rawProcess(
             slot.audioProcessor_,
             sr > 0.0 ? (uint32_t) sr : 0u,
@@ -454,8 +463,44 @@ int JuceBackend::rawProcess(const std::string& slotId, float** in,
             out,
             (uint32_t) slot.rawOutCh,
             changes,
-            rawFrames_);
+            rawFrames_,
+            &outChanges);
         rawFrames_ += frames;
+        if (r == Steinberg::kResultOk) {
+            // 0.1.39: relay the plugin's reported parameter changes (the
+            // VST3 processor->host channel; JUCE's own wrapper does the same
+            // via outputParameterChanges->forEach). This refreshes the
+            // host-side parameter mirrors, so paramValue readback -- and the
+            // values sidecar built from it -- see the plugin's ACTUAL state
+            // instead of load-time values. Audio-thread-only, no locks:
+            // JUCE's own processAudio sends these listener messages from the
+            // audio thread too. Cost is proportional to reported changes
+            // (a static EQ reports nothing -> no-op); g_relay makes it
+            // visible in CPU-STATS.
+            outChanges.forEach([&] (uint32_t pid, float v) {
+                g_relay.fetch_add(1, std::memory_order_relaxed);
+                for (auto& s2 : slots_) {
+                    if (s2.id != slotId || s2.instance == nullptr) continue;
+                    const auto& plist = s2.instance->getParameters();
+                    for (int i = 0; i < plist.size(); ++i) {
+                        const auto* hosted =
+                            dynamic_cast<const juce::HostedAudioProcessorParameter*>(
+                                plist[i]);
+                        const uint32_t qid = hosted != nullptr
+                            ? paramIdFromJuce(hosted->getParameterID(),
+                                              (uint32_t) i)
+                            : (uint32_t) i;
+                        if (qid == pid) {
+                            const float cv = heddle::Param::clamp01(v);
+                            const_cast<juce::AudioProcessorParameter*>(plist[i])
+                                ->setValueNotifyingHost(cv);
+                            break;
+                        }
+                    }
+                    break;   // slot processed (found or not)
+                }
+            });
+        }
         return (r == Steinberg::kResultOk) ? frames : -1;
     }
     return -1;

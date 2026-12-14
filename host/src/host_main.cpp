@@ -351,6 +351,12 @@ static void cpFlushHost() {
         len += std::snprintf(line + len, sizeof line - (size_t) len,
                              " raw=%llu/%llu", rok, rfl);
     }
+    {   // 0.1.39: plugin-reported parameter changes relayed into the mirrors
+        // (perf question answered from field logs, not theory).
+        const unsigned long long rly = heddle::heddle_relayCount();
+        len += std::snprintf(line + len, sizeof line - (size_t) len,
+                             " relay=%llu", rly);
+    }
     double u = 0.0, k = 0.0;
     if (procCpuMs(u, k)) {
         const double tot = (u + k) / wall;   // ms per wall-second
@@ -379,7 +385,7 @@ bool stdinIsConsole() {
 // 0.1.17 build token (product version 0.1.17 -- the rename round: HeddleRack
 // -> HeddleControl, HeddleLink -> HeddleRack; letters tracked fix rounds
 // before the version bump -- same convention as the plugin's kBuildRevision).
-static const char kBuildTag[] = "0.1.38";
+static const char kBuildTag[] = "0.1.39";
 
 // 0.1.17: host registry table -- HKCU\Software\Heddle\Hosts, value name =
 // this host's --ring prefix, data = "<boundPort>,<pid>". The bridge launcher
