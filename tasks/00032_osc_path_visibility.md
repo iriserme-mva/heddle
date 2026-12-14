@@ -76,3 +76,54 @@ socket). Build green, 84/84 tests (3150 assertions).
 - host `curveSets=N` climbing but VST still still -> raw-queue path vs
   FabFilter; next lever: `--no-inblock` comparison run (legacy immediate
   latch) to isolate the staircase.
+
+
+## RESOLVED 2026-12-14 (his 0.1.34 field logs) — decision tree branch 3 hit
+
+His wiggle-round logs (control.log + host-10464.log, 13:11–13:13) pinned it:
+
+- **Control**: `fwd=1243 drop=0 reply=1243` + `osc reply:
+  /reply/ProQ3/Band 1 Enabled|Shape|Gain|Frequency` — these are the FLOAT
+  ACK addresses (not `error: param not found`), so every set was forwarded,
+  matched by name, and ACKed by the host. Repopulate fired (`60390 -> 60574`).
+- **Host**: `curveSets=29 -> 863 -> 1243` climbing with his wiggles;
+  zero `param not found` / `unknown address` lines — names all matched.
+- **Symptom**: Pro-Q3 neither moved values nor toggled the band.
+
+=> The set dies AFTER the scheduler: the in-block RAW VST3 path delivers
+waypoints, but the plugin never applies them.
+
+### Root cause (found by code reading, RawVst3.hpp vs JUCE's processAudio)
+
+JUCE's `VST3PluginInstance::processAudio` fills
+`data.processContext = &timingInfo` (updateTimingInformation — sampleRate
+"always valid", projectTimeSamples, state flags) AND sets
+`AudioBusBuffers.numSamples`. Our `rawv::rawProcess` left BOTH at
+zero-init: `ProcessData pd{}` -> `processContext = nullptr`, bus
+`numSamples = 0`. JUCE's own plugin-side wrapper (every headless repro
+target, all releases' tests) tolerates a null context — but a strict
+third-party processor (FabFilter) can treat a context-less call as
+non-realtime and silently ignore the parameter queues while still
+rendering audio: ACKs fine, curves scheduled, plugin never moves. Exactly
+the observed symptom. (Event lists are also null in ours vs empty objects
+in JUCE's, but the host never crashed on his audio-rendering session, so
+FabFilter tolerates null events — not the break.)
+
+### Fix shipped as 0.1.35
+
+1. `rawv::rawProcess` now builds a `Vst::ProcessContext` (sampleRate from
+   `slot.instance->getSampleRate()`, projectTimeSamples = new backend
+   cumulative `rawFrames_` counter, state = kPlaying) and assigns
+   `pd.processContext`; fills bus `numSamples` on both buffers.
+2. Visibility that was missing: host CPU-STATS `raw=OK/FAIL` counters +
+   once-per-slot `raw: VST3 raw process failed ... JUCE fallback latch`
+   log (the silent fallback hid this for three releases).
+3. **Sidecar identity fix** (his second report: "settings set from Pro-Q3
+   UI aren't restored after Ableton restart"): the values sidecar was keyed
+   to the per-launch chain config (`chain-<random>.values.json`), so every
+   restart orphaned it. Now keyed by CHAIN NAME
+   (`<configDir>/<name>.values.json`, stable), with a one-shot legacy
+   bootstrap: if the name-keyed file is missing, adopt the newest
+   `chain-*.values.json` whose chain config carries the same `name` — his
+   existing 517-param save survives; next editor close re-saves under the
+   stable name. Empty chain name -> legacy per-launch keying (unchanged).

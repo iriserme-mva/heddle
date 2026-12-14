@@ -400,15 +400,22 @@ int JuceBackend::rawProcess(const std::string& slotId, float** in,
         (void) channels;
         heddle::rawv::RawParamChanges* changes =
             static_cast<heddle::rawv::RawParamChanges*>(rawParamChanges);
+        // 0.1.35: the sample rate now feeds ProcessContext.sampleRate
+        // ("always valid" per the SDK) -- the null-context call was the
+        // FabFilter parameter-automation break.
+        const double sr = slot.instance
+                              ? slot.instance->getSampleRate() : 0.0;
         const auto r = heddle::rawv::rawProcess(
             slot.audioProcessor_,
-            0u,                                   // sample rate: no-op (not a ProcessData field)
+            sr > 0.0 ? (uint32_t) sr : 0u,
             (uint32_t) frames,
             in,
             (uint32_t) slot.rawInCh,
             out,
             (uint32_t) slot.rawOutCh,
-            changes);
+            changes,
+            rawFrames_);
+        rawFrames_ += frames;
         return (r == Steinberg::kResultOk) ? frames : -1;
     }
     return -1;

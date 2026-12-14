@@ -168,6 +168,7 @@
 #include "heddle/config.hpp"
 #include "nlohmann/json.hpp"   // 0.1.31: values sidecar (task 00028)
 #include <fstream>
+#include <set>                 // 0.1.35: once-per-slot raw-failure logging
 #include "heddle/osc.hpp"
 #include "heddle/osc_io.hpp"
 #include "heddle/ring.hpp"
@@ -295,6 +296,11 @@ static bool procCpuMs(double& userMs, double& kernMs) {
 // 0.1.34 (task 00032 D4): OSC sets that reached the curve scheduler.
 // Namespace scope: cpFlushHost is a free function defined before HeddleHost.
 static std::atomic<unsigned long> g_curveSets{0};
+// 0.1.35 (task 00032): raw VST3 process outcomes. The silent
+// raw-fail-then-JUCE-fallback hid the FabFilter break for three releases;
+// these counters + the once-per-slot log make it visible in CPU-STATS.
+static std::atomic<unsigned long long> g_rawOk{0};
+static std::atomic<unsigned long long> g_rawFail{0};
 
 static void cpFlushHost() {
     using namespace cphost;
@@ -339,6 +345,12 @@ static void cpFlushHost() {
         len += std::snprintf(line + len, sizeof line - (size_t) len,
                              " curveSets=%lu", cs);
     }
+    {   // 0.1.35: raw VST3 process outcomes (ok/fail) for the in-block path.
+        const unsigned long long rok = g_rawOk.load(std::memory_order_relaxed);
+        const unsigned long long rfl = g_rawFail.load(std::memory_order_relaxed);
+        len += std::snprintf(line + len, sizeof line - (size_t) len,
+                             " raw=%llu/%llu", rok, rfl);
+    }
     double u = 0.0, k = 0.0;
     if (procCpuMs(u, k)) {
         const double tot = (u + k) / wall;   // ms per wall-second
@@ -367,7 +379,7 @@ bool stdinIsConsole() {
 // 0.1.17 build token (product version 0.1.17 -- the rename round: HeddleRack
 // -> HeddleControl, HeddleLink -> HeddleRack; letters tracked fix rounds
 // before the version bump -- same convention as the plugin's kBuildRevision).
-static const char kBuildTag[] = "0.1.34";
+static const char kBuildTag[] = "0.1.35";
 
 // 0.1.17: host registry table -- HKCU\Software\Heddle\Hosts, value name =
 // this host's --ring prefix, data = "<boundPort>,<pid>". The bridge launcher
@@ -1373,8 +1385,21 @@ private:
                     static_cast<int>(S),
                     changes.count() > 0 ? static_cast<void*>(&changes) : nullptr);
                 if (processed == static_cast<int>(S)) {
+                    g_rawOk.fetch_add(1, std::memory_order_relaxed);  // 0.1.35
                     for (const Pt& p : pts)
                         curveSlots_[p.idx].carry = p.v1;  // plugin latches v1
+                } else {
+                    g_rawFail.fetch_add(1, std::memory_order_relaxed); // 0.1.35
+                    // 0.1.35: one log per slot. The silent fallback hid the
+                    // FabFilter break for three releases -- never again.
+                    // (Audio thread only; no lock needed.)
+                    static std::set<std::string> rawFailLogged;
+                    if (rawFailLogged.insert(sc.id).second)
+                        logInfo("raw: VST3 raw process failed for slot '"
+                                + sc.id + "' (processed="
+                                + std::to_string(processed) + ", want "
+                                + std::to_string(S)
+                                + ") -- JUCE fallback latch for this block");
                 }
                 if (processed != static_cast<int>(S)) {
                     // No raw interface (non-VST3) or raw call failed: latch the
@@ -1809,13 +1834,75 @@ private:
     // Wire: "/heddle/ui" [slotToken:string] [action:int]  (action 1/absent =
     // open-or-focus, 0 = close). Fire-and-forget from the rack's slot-list
     // double-click; same send shape as the vst-down bye.
+    // 0.1.35: the sidecar is keyed by the CHAIN NAME, not by the per-launch
+    // config file. Every rack launch writes a fresh chain-<prefix>.json, so a
+    // sidecar beside it was orphaned on every restart -- the exact
+    // "settings I set in the Pro-Q3 UI are not restored" report. With a name
+    // the path is stable across launches (and follows the config dir after
+    // the HEDDLE_HOME migration). Empty name -> legacy per-launch keying.
+    static std::string sanitizeFileName(std::string s) {
+        std::string out;
+        for (const char c : s)
+            if (c >= 32 && std::string("<>:\"/\\|?*").find(c) == std::string::npos)
+                out += c;
+        while (!out.empty() && (out.back() == ' ' || out.back() == '.'))
+            out.pop_back();
+        return out;
+    }
+
+    std::string configDir() const {
+        const std::string p = args_.configPath;
+        const size_t slash = p.find_last_of("/\\");
+        return slash == std::string::npos ? std::string(".")
+                                          : p.substr(0, slash);
+    }
+
     std::string valuesFilePath() const {
-        std::string p = args_.configPath;
-        const std::string ext = ".json";
-        if (p.size() > ext.size()
-            && p.compare(p.size() - ext.size(), ext.size(), ext) == 0)
-            p.erase(p.size() - ext.size());
-        return p + ".values.json";
+        const std::string name = sanitizeFileName(cfg_.name);
+        if (name.empty()) {
+            std::string p = args_.configPath;   // legacy: per-launch keying
+            const std::string ext = ".json";
+            if (p.size() > ext.size()
+                && p.compare(p.size() - ext.size(), ext.size(), ext) == 0)
+                p.erase(p.size() - ext.size());
+            return p + ".values.json";
+        }
+        std::string p = configDir();
+        if (!p.empty() && p.back() != '/' && p.back() != '\\')
+            p += '/';
+        return p + name + ".values.json";
+    }
+
+    // 0.1.35 one-shot bootstrap: before name-keyed sidecars existed, values
+    // lived beside the per-launch chain config. If the name-keyed file is
+    // missing, adopt the NEWEST legacy sidecar whose chain config carries
+    // this exact chain name -- the user's saved settings survive the upgrade,
+    // and the next editor close re-saves under the stable name.
+    std::string legacySidecarForChainName() const {
+        const juce::File dir(configDir());
+        const juce::Array<juce::File> files =
+            dir.findChildFiles(juce::File::findFiles, false, "chain-*.values.json");
+        juce::File best;
+        bool haveBest = false;
+        for (const juce::File& f : files) {
+            const juce::String fn = f.getFileName();
+            if (!fn.endsWith(".values.json")) continue;
+            const juce::String cfgName =
+                fn.substring(0, fn.length() - 12) + ".json";   // strip suffix
+            const juce::File cfgFile = dir.getChildFile(cfgName);
+            if (!cfgFile.existsAsFile()) continue;
+            std::ifstream cf(cfgFile.getFullPathName().toStdString());
+            nlohmann::json j;
+            try { cf >> j; } catch (const std::exception&) { continue; }
+            if (!j.contains("name") || !j["name"].is_string()) continue;
+            if (j["name"].get<std::string>() != cfg_.name) continue;
+            if (!haveBest
+                || f.getLastModificationTime() > best.getLastModificationTime()) {
+                best = f;
+                haveBest = true;
+            }
+        }
+        return haveBest ? best.getFullPathName().toStdString() : std::string();
     }
 
     void onUiRequest(const OscMsg& msg) {
@@ -1918,7 +2005,17 @@ private:
     // setParams path (before audio starts). Unknown names are skipped by the
     // backend contract (e.g. after a plugin swap).
     void restoreSavedValues() {
-        const std::string path = valuesFilePath();
+        std::string path = valuesFilePath();
+        if (!juce::File(path).existsAsFile()) {
+            // 0.1.35: pre-name-keying sidecar bootstrap (see helper).
+            const std::string legacy = legacySidecarForChainName();
+            if (!legacy.empty()) {
+                logInfo("values: adopting legacy sidecar " + legacy
+                        + " (chain '" + cfg_.name + "'; re-saved on next "
+                          "editor close under the stable name)");
+                path = legacy;
+            }
+        }
         std::ifstream f(path);
         if (!f) return;   // no sidecar -> plugin defaults (the old behaviour)
         nlohmann::json j;

@@ -42,6 +42,7 @@
 
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
+#include "pluginterfaces/vst/ivstprocesscontext.h"
 #include "pluginterfaces/vst/vsttypes.h"
 
 namespace heddle
@@ -335,7 +336,8 @@ inline tresult rawProcess (Vst::IAudioProcessor* component,
                            uint32                inNumCh,
                            float**               outCh,
                            uint32                outNumCh,
-                           RawParamChanges*      changes)
+                           RawParamChanges*      changes,
+                           std::int64_t          projectTimeSamples)
 {
     if (component == nullptr || numSamples == 0)
         return kResultFalse;
@@ -344,10 +346,18 @@ inline tresult rawProcess (Vst::IAudioProcessor* component,
     // exactly the (single-bus, width=max(in,out)) layout JUCE builds for
     // processBlock in VST3PluginInstance::processAudio - JUCE fills the
     // same planar (width, samples) buffer, zero-padding channels beyond the
-    // plugin's real width. (The sample rate is not a ProcessData field in the
-    // VST3 SDK; the component learns it from setupProcessing, which JUCE's
-    // prepareToPlay already issued for us.)
-    (void)sampleRate;
+    // plugin's real width.
+    //
+    // 0.1.35 (task 00032): the sample rate DOES matter -- not as a ProcessData
+    // field, but as ProcessContext.sampleRate ("always valid" per the SDK).
+    // JUCE's own processAudio fills a ProcessContext (updateTimingInformation);
+    // we left it null. A lenient wrapper (JUCE's own plugins) tolerates that,
+    // but a strict third-party processor (FabFilter) can treat a context-less
+    // call as non-realtime and silently ignore the parameter queues while
+    // still rendering audio -- exactly the field symptom: ACKs fine, curves
+    // scheduled, plugin never moves. (This SDK's AudioBusBuffers has no
+    // numSamples field -- the block size travels in ProcessData::numSamples,
+    // which we already set.)
 
     AudioBusBuffers inBuffers  {};
     // The caller hands the host's own live work buffers (float** from
@@ -374,6 +384,17 @@ inline tresult rawProcess (Vst::IAudioProcessor* component,
             ? static_cast<IParameterChanges*> (changes)
             : nullptr;
     pd.outputParameterChanges = nullptr;
+
+    // 0.1.35: a real ProcessContext, mirroring JUCE's updateTimingInformation.
+    // kPlaying: the host only runs audio blocks while the rack feeds it (i.e.
+    // the DAW is playing/running), so claiming transport-play is accurate.
+    // projectTimeSamples: the caller passes its cumulative processed-frame
+    // count -- monotonic, which is all a plugin may rely on between blocks.
+    Vst::ProcessContext ctx {};
+    ctx.sampleRate         = (double) sampleRate;
+    ctx.projectTimeSamples = (Vst::TSamples) projectTimeSamples;
+    ctx.state              = (uint32) Vst::ProcessContext::kPlaying;
+    pd.processContext      = &ctx;
 
     return component->process (pd);
 }

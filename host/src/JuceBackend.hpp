@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <cstdint>   // 0.1.35: std::int64_t member
 #include <string>
 #include <vector>
 
@@ -176,6 +177,9 @@ private:
     };
 
     std::vector<Slot> slots_;
+    // 0.1.35: cumulative frames handed to rawProcess -- the ProcessContext
+    // projectTimeSamples source (monotonic per backend).
+    std::int64_t rawFrames_ = 0;
 };
 
 }  // namespace heddle
