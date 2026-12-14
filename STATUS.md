@@ -3,6 +3,55 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.36 shipped: one-point VST3 queues (the Pro-Q3 fix) + license dialog actually works (2026-12-14)
+
+- ✅ **0.1.36 (`ca6c13a`) shipped** — MSI 27,295,744 B, 7z 20,364,367 B
+  sha `9b11067f2958…`, emailed (probe→IMAP→Sent verified), dark 0,
+  preserve 30/30 (test22), 84/84 tests (3150), `repro_diag_0134.py`
+  ALL PASS with one-point queues.
+- **Trigger**: the user's 0.1.35 field logs — `raw=401/0→3848/0` (every
+  raw call SUCCEEDED, zero fallbacks) and `curveSets=338` plateau while
+  `raw=` kept counting EVERY BLOCK for the full session, yet Pro-Q3
+  still never moved. The 0.1.35 ProcessContext fix was necessary but
+  NOT sufficient. Sidecar fixes field-verified: legacy bootstrap adopted
+  the old save ("restored 387 value(s)" — 387<517 because FabFilter
+  exposes duplicate param TITLES that collapse in the JSON object; open
+  question logged for 0.1.37), name-keyed save landed at
+  `test 1.values.json`.
+- **Root cause (2nd)**: FabFilter silently IGNORES multi-point parameter
+  queues (start + in-block kinks + end@S-1) while returning kResultOk —
+  JUCE-made plugins consume them (every repro passed), the strict
+  third-party processor does not. JUCE's own host wrapper — the only
+  shape proven in the field against FabFilter across every DAW — sends
+  ONE point per param per block (`set(id, value, 0)`, held for the
+  block). **Fix**: `RawParamQueue(id, v)` one-point ctor +
+  `RawParamChanges::appendOne`; the raw branch now evaluates the
+  block-start chord once per param and sends a single offset-0 point.
+  Block-rate staircase (~23 ms steps) — DAW-typical; smoothness was the
+  bonus, correctness first.
+- **Also fixed**: curve RETIREMENT — `prepareCurvesForBlock` now
+  deactivates an entry once its whole waypoint window lies in the past
+  (the 0.1.35 log's endless `raw=` spin was this bug). Re-activation on
+  the next `scheduleCurveSet` unchanged.
+- **License dialog (task 00033)**: the MSI install dialog had NEVER
+  shown our license — MSI Control-table introspection proved `LicenseText`
+  carried WiX's 652-byte placeholder in every build since 0.1.14. The
+  WixUIExtension binding `!(wix.WixUILicenseRtf=default)` resolves a
+  **`<WixVariable>`**, not a `<Property>` (docs' "WiX variable" is
+  literal). One-line wxs fix; verified in the shipped MSI: `LicenseText`
+  = our 4941-byte RTF byte-for-byte ("MV & DSL only" / "NO RIGHTS" /
+  "DSL, University of Bern" present, old grant gone). New dialog text:
+  Licensed Parties = MV + DSL (any purpose); everyone else NO RIGHTS,
+  grant revoked, all available legal remedies (civil), stop-use/delete
+  on notice; Sections 4-7 + tail untouched per user scope; repo LICENSE
+  untouched per user scope ("this is not repo licence").
+- **Field test pending**: wiggle → Pro-Q3 should move + band toggles
+  (jerky = the staircase, by design this round); close editor once;
+  restart Ableton → "values: restored". `raw=` must now STOP climbing
+  after each ramp (retirement fix). First install will show the real
+  license dialog.
+- **Next**: 00031 UX batch + sidecar title-collision question → 0.1.37.
+
 ## 0.1.35 shipped: ProcessContext fix (the FabFilter break) + name-keyed values sidecar (2026-12-14)
 
 - ✅ **0.1.35 (`48b934d`) shipped** — MSI 27,283,456 B, 7z 20,354,423 B
