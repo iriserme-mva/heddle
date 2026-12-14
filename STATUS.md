@@ -3,6 +3,46 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.35 shipped: ProcessContext fix (the FabFilter break) + name-keyed values sidecar (2026-12-14)
+
+- ✅ **0.1.35 (`48b934d`) shipped** — MSI 27,283,456 B, 7z 20,354,423 B
+  sha `18e9869d6edd…`, emailed (probe→IMAP→Sent verified), dark 0,
+  preserve 30/30 (test20), 84/84 tests (3150), `repro_diag_0134.py`
+  ALL PASS (raw-path regression clean with the new context).
+- **Trigger**: the user's 0.1.34 field logs closed task 00032's decision
+  tree at branch 3 — control `fwd=1243 drop=0 reply=1243` with FLOAT ACKs
+  (not "param not found"), host `curveSets=29→863→1243` climbing with his
+  wiggles, zero name errors — yet Pro-Q3 never moved. Plus his second
+  report: settings set from the Pro-Q3 UI are not restored after an
+  Ableton restart.
+- **Root cause (code-level, found by reading RawVst3.hpp against JUCE's
+  `processAudio`)**: our raw VST3 call left `ProcessData.processContext`
+  **null** (JUCE fills it — `updateTimingInformation`). JUCE's own
+  plugin-side wrapper tolerates a null context (every test target ever —
+  all JUCE-made); a strict third-party processor (FabFilter) can treat a
+  context-less call as non-realtime and silently ignore the parameter
+  queues while still rendering audio. Fix: a real `Vst::ProcessContext`
+  (sampleRate from the plugin instance, `projectTimeSamples` = new
+  backend cumulative `rawFrames_` counter, state kPlaying).
+- **No more silent fallbacks**: host CPU-STATS gains `raw=OK/FAIL` +
+  once-per-slot `raw: VST3 raw process failed ... JUCE fallback latch`
+  log — the silent raw→JUCE fallback hid this break for three releases.
+- **Sidecar identity**: values sidecars were keyed to the per-launch
+  chain config (`chain-<random>.values.json`) → orphaned on every
+  restart. Now keyed by CHAIN NAME (`<configDir>/<name>.values.json`,
+  stable), with a one-shot legacy bootstrap: missing name-keyed file →
+  adopt the newest `chain-*.values.json` whose chain config carries the
+  same `name` (his existing 517-param save survives; next editor close
+  re-saves under the stable name). Empty chain name → legacy per-launch
+  keying.
+- **Field test pending**: one session — wiggle → Pro-Q3 should move +
+  band toggles; close editor once; restart Ableton → "values: restored"
+  at host start. If it still misbehaves, `raw=OK/FAIL` localises any
+  remaining gap in one glance.
+- **Next**: 00031 UX batch (slot dropdown with ●/○ in-use icon,
+  full→raw rename + unknown-address logging, name-based chain configs)
+  → 0.1.36.
+
 ## 0.1.34 shipped: OSC path visibility (2026-12-14)
 
 - ✅ **0.1.34 (`3d8e2f1`) shipped** — 7z 20,359,909 B sha
