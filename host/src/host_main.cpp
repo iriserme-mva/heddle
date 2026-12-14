@@ -379,7 +379,7 @@ bool stdinIsConsole() {
 // 0.1.17 build token (product version 0.1.17 -- the rename round: HeddleRack
 // -> HeddleControl, HeddleLink -> HeddleRack; letters tracked fix rounds
 // before the version bump -- same convention as the plugin's kBuildRevision).
-static const char kBuildTag[] = "0.1.35";
+static const char kBuildTag[] = "0.1.36";
 
 // 0.1.17: host registry table -- HKCU\Software\Heddle\Hosts, value name =
 // this host's --ring prefix, data = "<boundPort>,<pid>". The bridge launcher
@@ -1273,12 +1273,12 @@ private:
 
         // ---- curve_resolution == 0 : whole-queue in-block path -------------
         // Instead of latching one value and stepping the block in sub-slices
-        // (the staircase), hand each slot a single IParameterChanges holding a
-        // two-point queue per active param (start @ offset 0, end @ offset
-        // S-1) and drive its raw Vst::IAudioProcessor once for the whole block.
-        // The plugin linearly interpolates between the two queue points
-        // per-sample, so the rendered parameter follows the true chord -- smooth,
-        // not a staircase. This is the DEFAULT in-block behaviour. A slot whose
+        // (the staircase), hand each slot a single IParameterChanges holding
+        // a ONE-point queue per active param (offset 0, the block-start chord
+        // value held across the block -- the JUCE-identical shape, 0.1.36) and
+        // drive its raw Vst::IAudioProcessor once for the whole block. The
+        // parameter steps per block (a staircase at the pace rate). This is
+        // the DEFAULT in-block behaviour. A slot whose
         // plugin is not a VST3 (no raw IAudioProcessor) latches the block-start
         // chord and runs the block through the JUCE path (its best we can do).
         if (curveSubstep_ == 0) {
@@ -1301,69 +1301,27 @@ private:
                     inPtrs[c]  = cur->getWritePointer(c);
                     outPtrs[c] = next->getWritePointer(c);
                 }
-                // Queue for THIS slot's active params. The block's value is the
-                // piecewise-linear chord through the (fractional-block) waypoint
-                // window; every slope change (KINK) inside this block becomes its
-                // own queue point so a compliant plugin renders the true curve
-                // per-sample:
-                //   * integer stamps only -> no in-block kinks, the queue degrades
-                //     to exactly the old two points (start + end);
-                //   * sub-block stamps (delay/duration sets) -> in-block kinks
-                //     carry the 0.5-block offsets the user asked for.
-                // evalCurve handles hold / chord / hold-past-last for us, so the
-                // start (offset 0) and end (offset S-1) values are just the chord
-                // at the block's first and last sample.
-                struct QPts { std::vector<int32> off; std::vector<ParamValue> v; };
-                auto buildQueuePts = [&](const CurveEntry& e, uint32_t S) {
-                    const double b = static_cast<double>(curBlock);
-                    const double epos = b + 1.0;
-                    const Wp* w = e.window.data();
-                    const size_t nw = e.window.size();
-                    const auto valAt = [&](double pos) {
-                        return heddle_InBlockCurve::evalCurve(w, nw, pos, e.carry);
-                    };
-                    std::vector<std::pair<int32, ParamValue>> raw;
-                    raw.emplace_back(0, (ParamValue) valAt(b));          // block start
-                    for (size_t i = 0; i < nw; ++i)
-                        if (w[i].block > b + 1e-9 && w[i].block < epos - 1e-9)
-                            raw.emplace_back(   // in-block kink: the curve bends
-                                                // here; value = the EVALUATED
-                                                // curve (not the wp's stored
-                                                // value -- superseded wps are
-                                                // collinear and must not leak)
-                                (int32) std::lround((w[i].block - b) * (double) S),
-                                (ParamValue) valAt(w[i].block));
-                    raw.emplace_back((int32)(S - 1),                      // block end
-                        (ParamValue) valAt(b + (S - 1) / (double) S));
-                    std::sort(raw.begin(), raw.end(),
-                              [](const auto& a, const auto& c) { return a.first < c.first; });
-                    QPts q;
-                    q.off.reserve(raw.size());
-                    q.v.reserve(raw.size());
-                    for (const auto& kv : raw) {
-                        int32 off = kv.first;
-                        if (off < 0) off = 0;
-                        if (off > (int32)(S - 1)) off = (int32)(S - 1);
-                        if (!q.off.empty() && q.off.back() == off)
-                            q.v.back() = kv.second;      // merge duplicates (last wins)
-                        else {
-                            q.off.push_back(off);
-                            q.v.push_back(kv.second);
-                        }
-                    }
-                    return q;
-                };
                 changes.clear();
                 pts.clear();
                 for (const auto& scv : slotsCurve_) {
                     if (scv.first != (int) s) continue;
                     for (const auto& c : scv.second) {
                         CurveEntry& e = curveSlots_[c.idx];
-                        const QPts q = buildQueuePts(e, S);
-                        changes.append(c.paramId, (int32) S, q.off, q.v);
-                        const float v1 = q.v.empty() ? e.carry
-                                                     : (float) q.v.back();
-                        pts.push_back({c.paramId, c.idx, v1});
+                        // 0.1.36: ONE-point queue (offset 0, the block-start
+                        // chord value held across the block) -- the exact
+                        // shape JUCE's own host wrapper sends to every VST3
+                        // plugin in every DAW. The previous multi-point
+                        // (2-point + in-block kinks) queues rendered
+                        // kResultOk yet were silently ignored by FabFilter
+                        // (0.1.35 field logs: raw=OK/0, curveSets climbing,
+                        // plugin never moved). Block-quantised staircase at
+                        // the pace rate; smooth per-sample interpolation was
+                        // the bonus, correctness first.
+                        const double b = static_cast<double>(curBlock);
+                        const float v0 = heddle_InBlockCurve::evalCurve(
+                            e.window.data(), e.window.size(), b, e.carry);
+                        changes.appendOne(c.paramId, (ParamValue) v0);
+                        pts.push_back({c.paramId, c.idx, v0});
                         // Debug window: per-block SEND log. The env-gated
                         // dbgWinFile_ is nullptr in normal (non-debug) runs,
                         // so EVERY write in this block must be guarded -- the
@@ -1371,12 +1329,9 @@ private:
                         // and dereferenced a null FILE* on the first curve
                         // block, killing the host (0xC0000409) in non-debug.
                         if (dbgWin_ && dbgWinFile_) {
-                            std::fprintf(dbgWinFile_, "SEND blk=%u p=%u npts=%zu",
-                                         curBlock, c.paramId, q.off.size());
-                            for (size_t i = 0; i < q.off.size(); ++i)
-                                std::fprintf(dbgWinFile_, " (%d,%.6f)", q.off[i],
-                                             (double) q.v[i]);
-                            std::fprintf(dbgWinFile_, "\n");
+                            std::fprintf(dbgWinFile_, "SEND blk=%u p=%u npts=1"
+                                         " (0,%.6f)\n",
+                                         curBlock, c.paramId, (double) v0);
                         }
                     }
                 }
@@ -1714,8 +1669,9 @@ private:
     // value (the earlier set's in-flight target is superseded, not chained
     // to). Superseded targets are left in the window harmlessly: evalCurve's
     // nearest-left scan can only pick a later-arrived wp at the same or an
-    // earlier position, and buildQueuePts takes kink values from evalCurve
-    // (collinear for the dead ones).
+    // earlier position, and the block's queue value (0.1.36: the single
+    // offset-0 point) comes from evalCurve, which only ever picks a later-
+    // arrived waypoint at the same or an earlier position.
     void prepareCurvesForBlock(uint32_t block) {
         slotsCurve_.clear();
         for (size_t i = 0; i < curveSlots_.size(); ++i) {
@@ -1754,6 +1710,17 @@ private:
                     std::fprintf(dbgWinFile_, "%s(%.1f,%.4f)",
                         j ? " " : "", (double)e.window[j].block, e.window[j].value);
                 std::fprintf(dbgWinFile_, "] carry=%.6f model=%.6f\n", e.carry, modelVal);
+            }
+            // 0.1.36: retire the curve once its whole waypoint window lies in
+            // the past -- the ramp is complete and the plugin holds the final
+            // value via carry. Without this, active entries never retired: the
+            // 0.1.35 field log showed raw= counting EVERY block for minutes
+            // after curveSets plateaued (pointless raw spins at block rate).
+            // A new scheduleCurveSet re-activates the entry.
+            if (!e.window.empty()
+                && (double) e.window.back().block + 1.0 < (double) block) {
+                e.active.store(false, std::memory_order_release);
+                continue;
             }
             slotsCurve_.push_back(
                 {e.slotIdx, {{e.paramId, i}}});

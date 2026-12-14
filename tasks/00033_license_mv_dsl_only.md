@@ -1,6 +1,12 @@
 # 00033 — License: MV + DSL only, all other rights reserved
 
-Status: PLANNED (queued for the next build, 0.1.36, together with 00031).
+Status: IMPLEMENTED in 0.1.36 (pending field verification of the dialog).
+SCOPE CONFIRMED by Mykhailo (Telegram 2026-12-14, verbatim): "this is not
+repo licence but licene in the msi build" + "rest of licence should stay as
+it way [was]" -> ONLY the MSI license dialog (installer/HeddleLicense.rtf,
+shown by LicenseAgreementDlg via WixUILicenseRtf) changes its grant
+sections; the repo LICENSE / core/LICENSE stay UNCHANGED; within the RTF,
+Sections 4-7 + tail note stay as they were.
 User request (Telegram, 2026-12-14, verbatim): "please que for next build
 updationg the licence to something like 'Only me (MV) and DSL are licences
 to use this for anything, anyone else should stop the installation or face
@@ -123,23 +129,41 @@ this instrument on [DATE]. The GNU GPL/AGPL texts referenced in
 Section 5 are available at gnu.org/licenses (GPL-3.0, AGPL-3.0).
 ```
 
-## Files to change in 0.1.36
+## What was actually changed (0.1.36)
 
-1. `LICENSE` (root) — replace Sections 1-7 + drop the full GPL appendix
-   (see draft; keep dependency disclosure).
-2. `core/LICENSE` — byte-identical copy of root (keep the sync habit).
-3. `installer/HeddleLicense.rtf` — regenerate from the new LICENSE
-   (same RTF conventions: `{\rtf1\ansi\deff0\f0 Consolas\fs18`, `\par`
-   line ends). This is what the installer's License Agreement dialog
-   shows (WixUILicenseRtf in heddle.msi.wxs) — the acceptance gate.
-4. `README.md` "## License" section (line ~330) — rewrite: MV+DSL only,
-   all others no rights, legal consequences, dependency/AGPL disclosure
-   sentence, contact for licensing.
-5. Any rendered copies shipped in the MSI (README.txt in the ship
-   manifest — check `scripts/make_ship_pkg.py` for which README file it
-   embeds) and `docs/` license references (grep for "non-commercial"
-   after the rewrite — the old grant language must not linger).
-6. `tasks/00033` marked complete in STATUS with the verification log.
+1. `installer/HeddleLicense.rtf` — surgical edit, original RTF line units
+   preserved (`LINE` + LF + `\par` + LF):
+   - title -> "Heddle License - MV & DSL only; ALL OTHER RIGHTS RESERVED";
+   - intro -> "governs the Heddle software you are installing";
+   - Section 1 -> "Definition of the Licensed Parties" (MV + DSL,
+     University of Bern; ANY purpose);
+   - Section 2 -> "Rights granted to the Licensed Parties" (Owner grant
+     kept verbatim; DSL grant paragraph appended: same irrevocable/
+     perpetual/worldwide/royalty-free rights, no sublicensing unless the
+     Owner authorizes in writing);
+   - Section 3 -> "Everyone else: NO RIGHTS - all rights reserved": no
+     rights for anyone else (use/copy/modify/distribute/install/execute/
+     derivative, any purpose), former non-commercial grant REVOKED,
+     ALL AVAILABLE LEGAL REMEDIES incl. civil action for injunction and
+     damages, stop-use + delete/uninstall on notice, licensing contact.
+     ("Prosecution" deliberately rendered as civil legal remedies -
+     license violations are civil, and the stronger-sounding word would
+     be the weaker clause.)
+   - Sections 4-7 + tail note UNTOUCHED (user: "rest of licence should
+     stay as it was").
+2. Repo LICENSE / core/LICENSE: UNCHANGED per user scope decision.
+   KNOWN CONSEQUENCE (flagged, accepted): the MSI dialog now grants
+   strictly less than the installed LICENSE file does; the dialog is the
+   acceptance gate at install time.
+3. README "## License": UNCHANGED (still describes the repo license).
+
+## Verification
+
+- RTF integrity: brace balance, every `\par` LF-delimited, sections
+  4-7 + tail intact (script-checked at write time).
+- dark.exe validates the MSI (RTF rides in the License table) - ship gate.
+- FIELD: the install dialog must show the new MV+DSL text - Mykhailo
+  confirms on next install.
 
 ## Verification (ship gate additions)
 

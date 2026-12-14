@@ -153,6 +153,19 @@ public:
         values_.push_back (b);
     }
 
+    // ONE-point form (0.1.36): a single point at offset 0 -- the value holds
+    // for the whole block. This is exactly the shape JUCE's own host-side
+    // wrapper sends (ParameterChanges::set(id, value, 0) in processAudio),
+    // and the only shape proven in the field against strict third-party
+    // processors (FabFilter ignored our multi-point queues while returning
+    // kResultOk -- 0.1.35 field logs).
+    RawParamQueue (ParamID id, ParamValue v)
+        : paramId_ (id), samples_ (1)
+    {
+        offsets_.push_back (0);
+        values_.push_back (v);
+    }
+
     // N-point form: the host builds a full (offset, value) list, sorted
     // non-decreasing in offset, first offset 0, last offset samples-1.
     RawParamQueue (ParamID id, int32 s,
@@ -242,6 +255,13 @@ public:
     void append (ParamID id, ParamValue v0, ParamValue v1, int32 samples)
     {
         queues_.push_back (new RawParamQueue (id, v0, v1, samples));
+    }
+
+    // One-point append (0.1.36): offset 0, value held for the block --
+    // the JUCE-identical shape (see RawParamQueue's one-point ctor).
+    void appendOne (ParamID id, ParamValue v)
+    {
+        queues_.push_back (new RawParamQueue (id, v));
     }
 
     // N-point form: one queue per active param built from a sorted

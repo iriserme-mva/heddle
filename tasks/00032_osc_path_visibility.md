@@ -127,3 +127,35 @@ FabFilter tolerates null events — not the break.)
    `chain-*.values.json` whose chain config carries the same `name` — his
    existing 517-param save survives; next editor close re-saves under the
    stable name. Empty chain name -> legacy per-launch keying (unchanged).
+
+## 0.1.35 FIELD RESULT (his logs, 14:01-14:03 session): context fix insufficient
+
+- raw=401/0 -> 3848/0: every raw call SUCCEEDS (kResultOk), zero fallbacks.
+- curveSets=338 during the wiggle, then PLATEAUS while raw= keeps counting
+  EVERY BLOCK for the full 2-minute session -> curve entries NEVER retire.
+- Sidecar fixes VERIFIED in the field: legacy bootstrap adopted
+  (chain-heddle.693b59f5.values.json, "restored 387 value(s)" - 387 < 517
+  saved because duplicate param TITLES collapse in the JSON object; noted,
+  not yet addressed), name-keyed save landed at
+  Documents\Heddle/test 1.values.json.
+- Yet Pro-Q3 still does not move => the ProcessContext hypothesis is dead
+  (or not the whole story): FabFilter returns kResultOk while ignoring our
+  MULTI-POINT parameter queues.
+
+## 0.1.36 fix: ONE-point queues (the JUCE-identical shape)
+
+JUCE's own host-side wrapper - the only shape proven in the field against
+FabFilter across every DAW - sends ONE point per param per block:
+`inputParameterChanges->set(id, value, 0)`, value held for the block. Our
+raw path sent multi-point queues (start@0 + in-block kinks + end@S-1);
+JUCE-made plugins consume them (every repro passed), FabFilter apparently
+silently ignores them. 0.1.36: `RawParamQueue(id, v)` one-point ctor +
+`RawParamChanges::appendOne`; the raw branch now evaluates the block-start
+chord ONCE per param (evalCurve at curBlock) and appends a single
+offset-0 point. Staircase at block rate (~23 ms steps) - DAW-typical;
+smooth per-sample interpolation was the bonus, correctness first.
+Also fixed: curve retirement - prepareCurvesForBlock now deactivates an
+entry once its whole waypoint window lies in the past (block > last wp +
+1), so raw calls stop after the ramp instead of spinning at block rate
+forever (the 0.1.35 field log's raw= plateau was this bug). A new
+scheduleCurveSet re-activates the entry.
