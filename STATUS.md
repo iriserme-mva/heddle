@@ -26,9 +26,13 @@ current after every session** — last section first.
   control-first = retry pass + rebind + persisted file with the new port);
   84/84 tests (3150); dark 0; preserve 30/30 (test18); self-heal healed
   smoke's stale rc again.
-- F1 needs the user's hands: double-click a rack module in Ableton;
-  rack.log will show `ui: requested editor for slot ... -> port N
-  (registry)` when it fires.
+- ~~F1 needs the user's hands~~ **FIELD-CONFIRMED 2026-12-14**: his logs
+  show double-click -> `ui: requested editor ... (registry)` -> host
+  `opened editor window for 'ProQ3'`; the values sidecar saved 517 params
+  on editor close; repopulation fired twice (`56285 -> 54687`,
+  `54687 -> 60390` (retry)); after switching MODE to "only-control" the
+  OSC chain ran end-to-end (host oscHandle bursts + 16-33% process =
+  Pro-Q3 applying params). The "full" confusion itself became 00031.
 - **CI note**: run 49133076010 (0.1.32 docs) hit the documented macOS
   infra flake (all real jobs green, core-macos `cancelled`) →
   `rerun-failed-jobs` (HTTP 201) → attempt 2 full success. The skill's

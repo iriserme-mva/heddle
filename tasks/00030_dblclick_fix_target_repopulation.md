@@ -117,6 +117,16 @@ truth. New code is the name-match + update loop only.
   scratch cleaned afterwards.
 - Build green, 84/84 tests (3150 assertions), version 0.1.33 at all 8
   locations via bump_version.py.
-- F1 field-test pending (double-click needs a real rack window): the
-  rack.log now self-diagnoses ("ui: requested editor for slot 'X' -> port
-  N (registry|cached)" / "no host for prefix ..." / bind+send failures).
+- F1 FIELD-CONFIRMED 2026-12-14 (his logs): rack.log
+  `ui: requested editor for slot 'ProQ3' -> port 60390 (registry)` +
+  host `ui: opened editor window for 'ProQ3' (720x335)` — double-click ->
+  window end-to-end. ALSO 0.1.31's values sidecar confirmed in the field:
+  `values: saved 517 param(s) across 1 slot(s)` on editor close.
+- F2 FIELD-CONFIRMED twice: `targets: repopulated 'test 1' port 56285 ->
+  54687 (retry)` and `54687 -> 60390 (retry)`.
+- OSC routing field-confirmed after the user switched MODE to
+  "only-control" (his config had "full" = raw passthrough the host
+  silently drops): control `oscRecv=218 last=/xy1`, host `oscHandle
+  n=229/106` + process 16-33% spikes = FabFilter Pro-Q3 applying params.
+  The confusion itself became task 00031 (raw rename + unknown-address
+  logging + status text).
