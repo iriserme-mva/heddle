@@ -3,6 +3,50 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.39 shipped: outputParameterChanges — the audio already worked; the feedback channel was missing (2026-12-15)
+
+- ✅ **0.1.39 (`cbdbd8b`) shipped** — MSI 27,279,360 B, 7z 20,353,808 B
+  sha `4a1c5624d00e…`, emailed (probe→IMAP→Sent verified), dark 0,
+  preserve 30/30, 84/84 tests, repro+sidecar+apply ALL PASS.
+- **Trigger — the user's field verdict**: "the params … do indeed control
+  the proq3 as I hear when I play a tune. However, they are not at all
+  reflected live inside of the proq3 UI." The ears proved the queues were
+  being APPLIED in the ProcessContext-fixed builds — the multi-version
+  "no control" mystery was a UI-FEEDBACK problem, not a dead control path.
+- **Root cause (prime suspect, spec-level)**: `ProcessData.outputParameterChanges`
+  — the VST3 processor→host parameter channel — was **nullptr** in the raw
+  call since 0.1.22. JUCE's wrapper passes a real object and reads it back
+  via forEach after every call; the SDK has no `paramChanged` on any
+  interface (grep-verified) — this channel is the ONLY standardized way
+  back. A plugin that gates its reporting (or GUI refresh) on it being
+  non-null shows exactly the field shape: audio moves, editor frozen,
+  host mirrors stale.
+- **Fix**: `RawOutQueue`+`OutputCollector` in RawVst3.hpp (writable,
+  ComBase pattern); `JuceBackend::rawProcess` passes a per-call collector
+  and relays reported (id, value) into the JUCE parameters via
+  `setValueNotifyingHost` (audio-thread-safe — JUCE's own processAudio
+  sends these listener messages from the audio thread). **Second bug
+  fixed by the same relay**: values sidecars saved LOAD-TIME values for
+  everything the plugin changed via queues (paramValue read mirrors that
+  were never updated) — now they capture live plugin state.
+- **Perf (user's ask, evaluated with the update-rate bench)**: same-machine
+  A/B (heddle-osc-perf-host; 0.1.39 vs 45126fc baseline, back-to-back):
+  blocks/s 46.5 vs 46.9, max reliable rate 1000=1000/s, set→ack RTT ~23 ms
+  both, loss + backlog identical — **NEUTRAL**. Plus CPU-STATS now carries
+  `relay=` (cost ∝ what the plugin reports; static EQ → zero).
+- **Machine-state caveat (open item)**: this host is in a slower
+  environmental state today — core bench ~2x yesterday's numbers with
+  git-diff-EMPTY core code, host RTT ~4x yesterday's, clock verified at
+  full 3.5 GHz during runs, load 2%. All absolute numbers today are
+  shifted; verdicts must come from same-machine A/B. Identify the
+  environmental factor (AV/Docker/Windows state) before trusting any
+  cross-day perf comparison.
+- perf_reports/cbdbd8b/ committed (core+host JSONs, infographic.svg in
+  BASELINE mode — deliberately no cross-day delta verdicts).
+- If the editor still freezes on 0.1.39: the resize test splits the last
+  hypothesis (values snap on resize → repaint issue in our UiWindow
+  child hosting, not data).
+
 ## 0.1.38 shipped: signed VST3 ParamIDs — the FabFilter hunt's last link (2026-12-14)
 
 - ✅ **0.1.38 (`b33eab2`) shipped** — MSI 27,287,552 B, 7z 20,351,005 B
