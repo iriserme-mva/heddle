@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cstring>
+#include <cstdio>   // 0.1.37: HEDDLE_DBG_PARAMS
+#include <cstdlib>  // std::getenv
 #include <string>
 #include <utility>
 
@@ -33,15 +35,30 @@ uint32_t paramIdFromJuce(const juce::String& id, uint32_t fallbackId) {
 }
 
 // Map a single JUCE parameter onto the heddle::Param model.
+// 0.1.37 diagnostics (HEDDLE_DBG_PARAMS=1): log the id-space facts that the
+// sidecar id keys depend on -- whether the hosted cast succeeded, the raw
+// JUCE parameter-id string, and the id actually assigned. This is what
+// settles "does setParam(id) agree with the enumeration that SAVED the id".
+static bool g_dbgParams = (std::getenv("HEDDLE_DBG_PARAMS") != nullptr);
+
 heddle::Param mapParam(const juce::AudioProcessorParameter* p, uint32_t fallbackId) {
     heddle::Param param;
 
     const auto* hosted =
         dynamic_cast<const juce::HostedAudioProcessorParameter*>(p);
+    if (g_dbgParams) {
+        std::fprintf(stderr, "DBG-PARAM idx=%u hosted=%d juceId='%s' -> ",
+                     fallbackId, hosted != nullptr,
+                     hosted ? hosted->getParameterID().toUTF8().getAddress() : "?");
+    }
+    // (0.1.37: braces -- the debug insert initially left a dangling else.)
     if (hosted != nullptr)
         param.id = paramIdFromJuce(hosted->getParameterID(), fallbackId);
     else
         param.id = fallbackId;
+    if (g_dbgParams)
+        std::fprintf(stderr, "id=%u title='%s'\n",
+                     param.id, p->getName(128).toUTF8().getAddress());
 
     param.title = p->getName(128).toStdString();
     param.units = p->getLabel().toStdString();
@@ -241,8 +258,15 @@ bool JuceBackend::setParam(const std::string& slotId, uint32_t id,
         for (int i = 0; i < params.size(); ++i) {
             const auto* hosted =
                 dynamic_cast<const juce::HostedAudioProcessorParameter*>(params[i]);
-            if (hosted != nullptr &&
-                paramIdFromJuce(hosted->getParameterID(), 0) == id) {
+            // 0.1.37: mirror mapParam's id computation EXACTLY (fallback =
+            // the parameter INDEX, not 0) so the id the enumeration saved
+            // into a sidecar is always the id this matches. Numeric VST3-id
+            // plugins never reach the fallback; the alignment covers plugins
+            // whose JUCE ids are non-numeric.
+            const uint32_t pid = hosted != nullptr
+                ? paramIdFromJuce(hosted->getParameterID(), (uint32_t) i)
+                : (uint32_t) i;
+            if (pid == id) {
                 const_cast<juce::AudioProcessorParameter*>(params[i])
                     ->setValueNotifyingHost(normValue);
                 return true;
@@ -455,9 +479,12 @@ float JuceBackend::paramValue(const std::string& slotId, uint32_t id) const {
         for (int i = 0; i < params.size(); ++i) {
             const auto* hosted =
                 dynamic_cast<const juce::HostedAudioProcessorParameter*>(params[i]);
-            if (hosted == nullptr)
-                continue;
-            if (paramIdFromJuce(hosted->getParameterID(), 0) == id)
+            // 0.1.37: mirror mapParam (fallback = index) -- one id space for
+            // enumeration, save, set and query.
+            const uint32_t pid = hosted != nullptr
+                ? paramIdFromJuce(hosted->getParameterID(), (uint32_t) i)
+                : (uint32_t) i;
+            if (pid == id)
                 return params[i]->getValue();
         }
         return -1.f;  // slot found but param id unknown

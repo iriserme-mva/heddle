@@ -379,7 +379,7 @@ bool stdinIsConsole() {
 // 0.1.17 build token (product version 0.1.17 -- the rename round: HeddleRack
 // -> HeddleControl, HeddleLink -> HeddleRack; letters tracked fix rounds
 // before the version bump -- same convention as the plugin's kBuildRevision).
-static const char kBuildTag[] = "0.1.36";
+static const char kBuildTag[] = "0.1.37";
 
 // 0.1.17: host registry table -- HKCU\Software\Heddle\Hosts, value name =
 // this host's --ring prefix, data = "<boundPort>,<pid>". The bridge launcher
@@ -1951,7 +1951,13 @@ private:
             for (const auto& p : ps->params) {
                 const float v = backend_.paramValue(sid, p.id);
                 if (v < 0.f) continue;
-                j["values"][sid][p.title] = (double) v;
+                // 0.1.37: key = "<paramId>:<title>" -- the VST3 ParamID is
+                // collision-free by construction; the title stays for humans
+                // and for the legacy fallback on restore. Title-only keys
+                // collapsed FabFilter's duplicate titles (517 saved values
+                // -> 387 distinct keys in the user's field sidecar).
+                j["values"][sid][std::to_string(p.id) + ":" + p.title]
+                    = (double) v;
                 ++n;
                 any = true;
             }
@@ -1968,8 +1974,10 @@ private:
                 + std::to_string(slotCount) + " slot(s) -> " + path);
     }
 
-    // Startup restore: apply the sidecar through the backend's EXISTING
-    // setParams path (before audio starts). Unknown names are skipped by the
+    // Startup restore: apply the sidecar BEFORE audio starts. 0.1.37:
+    // two key formats -- "<paramId>:<title>" (current, applied by ID,
+    // collision-free) and bare title (legacy files, applied by name via the
+    // backend's setParams path). Unknown ids/names are skipped by the
     // backend contract (e.g. after a plugin swap).
     void restoreSavedValues() {
         std::string path = valuesFilePath();
@@ -1996,13 +2004,35 @@ private:
         if (!j.contains("values") || !j["values"].is_object()) return;
         int n = 0, slotCount = 0;
         for (auto& [sid, vals] : j["values"].items()) {
-            std::vector<std::pair<std::string, float>> named;
+            std::vector<std::pair<std::string, float>> named;   // legacy titles
+            int byId = 0;                                       // "<id>:<title>"
             for (auto& [pname, v] : vals.items()) {
                 if (!v.is_number()) continue;
-                named.emplace_back(pname, (float) v.get<double>());
+                const float fv = (float) v.get<double>();
+                const size_t colon = pname.find(':');
+                // Explicit digit scan -- do NOT use find_first_not_of(str,
+                // pos, count) here: its `count` constrains the ARGUMENT set,
+                // not `this` (the 0.1.37 first cut read it the other way,
+                // every id-key fell to the legacy path, and setParams'
+                // slot-exists-true contract made bogus ids "apply").
+                bool idKey = colon != std::string::npos && colon > 0;
+                for (size_t k = 0; idKey && k < colon; ++k)
+                    if (pname[k] < '0' || pname[k] > '9') idKey = false;
+                if (idKey) {
+                    // 0.1.37 format: apply by ParamID (collision-free); the
+                    // title after the colon is informational.
+                    const uint32_t pid =
+                        (uint32_t) std::stoul(pname.substr(0, colon));
+                    if (backend_.setParam(sid, pid, fv)) ++byId;
+                } else {
+                    named.emplace_back(pname, fv);   // legacy title key
+                }
                 ++n;
             }
-            if (!named.empty() && backend_.setParams(sid, named)) ++slotCount;
+            bool applied = false;
+            if (!named.empty() && backend_.setParams(sid, named)) applied = true;
+            if (byId > 0) applied = true;
+            if (applied) ++slotCount;
         }
         logInfo("values: restored " + std::to_string(n) + " value(s) to "
                 + std::to_string(slotCount) + " slot(s) from " + path);
