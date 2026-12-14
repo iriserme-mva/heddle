@@ -159,3 +159,44 @@ entry once its whole waypoint window lies in the past (block > last wp +
 1), so raw calls stop after the ramp instead of spinning at block rate
 forever (the 0.1.35 field log's raw= plateau was this bug). A new
 scheduleCurveSet re-activates the entry.
+
+## 0.1.36 field round (his logs 14:56) + headless proof: host side is CORRECT
+
+His 0.1.36 session (host-15324.log, control.log): curveSets=486, raw=244/0
+(one-point queues, every raw call kResultOk), control fwd=486 drop=0
+reply=486 with float ACKs for all four Pro-Q3 params -- and STILL no
+movement. => the multi-point-queue hypothesis is dead too.
+
+apply_test_0137.py (new, permanent) then PROVED the host pipeline end to
+end on 0.1.38: HEDDLE_DBG_WIN trace shows the exact per-block one-point
+queue (ramp 0.0 -> 0.45 -> 0.9 -> hold, correct retirement), and the
+live param query reads back 0.0 BEFORE / 0.9 AFTER the set -- the queue
+MOVES the plugin (JUCE target). Harness gotchas recorded: host reply
+datagrams carry a 4-byte big-endian length prefix; QueryAll is the BARE
+/chain/<slot> address (/chain/query/<slot> classifies as slot "query",
+param "<slot>"); paramSetToOsc lines are id<TAB>title<TAB>norm<TAB>...
+
+## 0.1.38: the remaining suspect + its fix + the probe that settles it
+
+With the host side proven, the only untested link is the ID the raw queue
+carries for FABFILTER specifically. paramIdFromJuce accepted DIGITS ONLY:
+a negative VST3 ParamID (legal - ParamID is int32) fell back to the
+parameter INDEX. That is internally consistent for the JUCE set/query
+paths (which is why everything else works) but the raw queue then
+carries INDEXES as VST3 ids - a strict third-party processor silently
+ignores unknown ids while rendering audio and returning kResultOk.
+JUCE-made plugins never hit it (their ids are positive hashes).
+
+0.1.38:
+1. paramIdFromJuce parses the sign (int32 wrap) - enumeration, matching
+   and the raw queue all agree on real ids for negative-id plugins.
+2. Load-time one-liner per slot: "params: slot 'X' N param(s), ids
+   min..max (u32; first u32/int32: ...)" - the user's next host log
+   reveals FabFilter's real id space. If ids are small positives and it
+   STILL does not move, the next lever is switching the apply path to
+   JUCE processChannels (legacy immediate latch - the most battle-
+   proven parameter path there is), raw queue behind a flag.
+3. (carried) HEDDLE_DBG_PARAMS stderr probe from 0.1.37.
+
+Verified: 84/84 core, repro_diag_0134 ALL PASS, sidecar_test_0137 ALL
+PASS, apply_test_0137 APPLIED (0.0 -> 0.9 readback).

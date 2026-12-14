@@ -29,8 +29,24 @@ namespace {
 // exposes the raw Vst::ParamID (a uint32) as a *decimal* string, so this
 // round-trips exactly. Non-numeric identifiers fall back to the slot index.
 uint32_t paramIdFromJuce(const juce::String& id, uint32_t fallbackId) {
-    if (id.isNotEmpty() && id.containsOnly("0123456789"))
-        return static_cast<uint32_t>(id.getLargeIntValue());
+    // 0.1.38: VST3 ParamID is int32 and plugins MAY use negative ids. The
+    // old digits-only check sent every non-digit id (incl. "-12345") to the
+    // index fallback -- internally consistent for the JUCE set/query paths,
+    // but the raw in-block queue then carried INDEXES as VST3 ids, which a
+    // strict third-party processor silently ignores while returning
+    // kResultOk (the FabFilter field break: ACKs fine, curves scheduled,
+    // raw kResultOk, plugin never moves). Parse the sign; wrap to int32
+    // bits so enumeration, set/query matching and the raw queue all agree.
+    if (id.isNotEmpty()) {
+        size_t i = (id[0] == '-') ? 1 : 0;
+        if (i > 0 && i >= (size_t) id.length()) i = 0;   // lone "-" -> fallback
+        bool allDigits = i < (size_t) id.length();
+        for (size_t k = i; allDigits && k < (size_t) id.length(); ++k)
+            if (!juce::CharacterFunctions::isDigit(id[k])) allDigits = false;
+        if (allDigits)
+            return static_cast<uint32_t>(
+                static_cast<int32_t>(id.getLargeIntValue()));
+    }
     return fallbackId;
 }
 

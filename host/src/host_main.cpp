@@ -379,7 +379,7 @@ bool stdinIsConsole() {
 // 0.1.17 build token (product version 0.1.17 -- the rename round: HeddleRack
 // -> HeddleControl, HeddleLink -> HeddleRack; letters tracked fix rounds
 // before the version bump -- same convention as the plugin's kBuildRevision).
-static const char kBuildTag[] = "0.1.37";
+static const char kBuildTag[] = "0.1.38";
 
 // 0.1.17: host registry table -- HKCU\Software\Heddle\Hosts, value name =
 // this host's --ring prefix, data = "<boundPort>,<pid>". The bridge launcher
@@ -678,6 +678,31 @@ public:
         // 0.1.31 (task 00028): per-chain saved values (sidecar written when
         // an editor window was closed) apply BEFORE audio starts.
         restoreSavedValues();
+        // 0.1.38: one-line param id-space summary per slot. The FabFilter
+        // field break hinges on the ids the enumeration produces (negative
+        // VST3 ids used to fall back to indexes -> the raw queue carried
+        // wrong ids). Seeing the real range in the host log settles it
+        // without another probe round.
+        for (int i = 0; i < chain.numSlots(); ++i) {
+            const ParamSet* ps = chain.slot(i);
+            if (ps == nullptr || ps->params.empty()) continue;
+            uint32_t mn = UINT32_MAX, mx = 0;
+            std::string firsts;
+            for (size_t k = 0; k < ps->params.size(); ++k) {
+                const uint32_t pid = ps->params[k].id;
+                if (pid < mn) mn = pid;
+                if (pid > mx) mx = pid;
+                if (k < 3) {
+                    if (!firsts.empty()) firsts += ", ";
+                    firsts += std::to_string(pid) + "/"
+                            + std::to_string((int32_t) pid);
+                }
+            }
+            logInfo("params: slot '" + chain.slotName(i) + "' "
+                    + std::to_string(ps->params.size()) + " param(s), ids "
+                    + std::to_string(mn) + ".." + std::to_string(mx)
+                    + " (u32; first u32/int32: " + firsts + ")");
+        }
         // Build the in-block curve scheduler's fixed-size entry table (one per
         // enabled slot's param) from the now-loaded chain. Message thread,
         // before the audio side starts, so the vector's layout is stable for
