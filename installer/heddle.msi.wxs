@@ -71,12 +71,18 @@
 
     <Property Id="WIXUI_INSTALLDIR" Value="INSTALLDIR"/>
 
-    <!-- License agreement dialog (0.1.14): WiX's stock WixUI_InstallDir flow
-         opens LicenseAgreementDlg between WelcomeDlg and the directory dialog
-         IFF WixUILicenseRtf is set (the stock UI fragment conditions its
-         Next/Back routing on it). Staged into the ship root by
+    <!-- License agreement dialog (0.1.14; FIXED in 0.1.36): WiX's stock
+         WixUI_InstallDir flow opens LicenseAgreementDlg between WelcomeDlg
+         and the directory dialog. The RTF override is a WIX VARIABLE, not a
+         Property: the extension's LicenseText control binds
+         !(wix.WixUILicenseRtf=<default license.rtf>), which candle resolves
+         from a <WixVariable> entry. With <Property> (the 0.1.14-0.1.35 form)
+         the binding silently never fired and the dialog showed WiX's 652-byte
+         placeholder license - verified by MSI introspection (LicenseText
+         control). WixVariable form verified: LicenseText = the staged RTF
+         byte-for-byte. Staged into the ship root by
          scripts/make_ship_pkg.py (referenced as $(var.HEDDLE_SRC)\file). -->
-    <Property Id="WixUILicenseRtf" Value="$(var.HEDDLE_SRC)\HeddleLicense.rtf"/>
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.HEDDLE_SRC)\HeddleLicense.rtf"/>
 
     <!-- Editable VST3 plugin location. Default = the machine-wide VST3
          discovery folder (C:\Program Files\Common Files\VST3). The user can

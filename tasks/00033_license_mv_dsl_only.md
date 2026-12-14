@@ -157,13 +157,43 @@ Section 5 are available at gnu.org/licenses (GPL-3.0, AGPL-3.0).
    acceptance gate at install time.
 3. README "## License": UNCHANGED (still describes the repo license).
 
+## ROOT CAUSE of "the dialog never showed our license" (found 2026-12-14)
+
+MSI introspection (WindowsInstaller COM, Control table) proved the
+LicenseAgreementDlg's `LicenseText` RichEdit carried **652 bytes of WiX's
+placeholder license** (Tahoma/Riched20 boilerplate) in EVERY build since
+0.1.14 - including 0.1.35/0.1.36 with the `<Property Id="WixUILicenseRtf">`
+form. The WixUIExtension binds the control via
+`!(wix.WixUILicenseRtf=<default license.rtf>)` (found by string-scraping
+WixUIExtension.dll), and that binding resolves only from a **`<WixVariable>`**
+element - NOT a `<Property>` (the docs' "WiX variable" wording is literal:
+WiX variables are `<WixVariable Id=... Value=.../>`). With `<Property>` the
+binding silently never fired -> users clicked through WiX's generic sample
+license for 22 releases.
+
+FIX (in 0.1.36): `<Property Id="WixUILicenseRtf" .../>` ->
+`<WixVariable Id="WixUILicenseRtf" Value="$(var.HEDDLE_SRC)\HeddleLicense.rtf"/>`.
+Verified twice: minimal test MSI (LicenseText len 652 -> 4941 = our RTF
+byte-for-byte, "MV & DSL only" header visible) and the ship rebuild (same
+query on the shipped MSI).
+
+Side notes recorded during the hunt (all benign, no action):
+- A query script that reads `.Length` on a NULL Control-Text field dies
+  mid-row - a truncated control list once LOOKED like a regression
+  (LicenseText/checkbox/Print "missing"). Always guard nulls in COM
+  table dumps.
+- The republished routing row conditions on `LicenseAccepted = "1"` - the
+  checkbox control (present all along) sets it; routing worked.
+
 ## Verification
 
 - RTF integrity: brace balance, every `\par` LF-delimited, sections
   4-7 + tail intact (script-checked at write time).
-- dark.exe validates the MSI (RTF rides in the License table) - ship gate.
-- FIELD: the install dialog must show the new MV+DSL text - Mykhailo
-  confirms on next install.
+- SHIP MSI introspection: LicenseText control Text = the new MV+DSL RTF
+  (byte length matches the staged file), not the 652-byte placeholder.
+- dark.exe validates the MSI - ship gate.
+- FIELD: the install dialog must show the MV+DSL text - Mykhailo confirms
+  on next install (first time anyone has ever seen it).
 
 ## Verification (ship gate additions)
 
