@@ -3,6 +3,39 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.34 shipped: OSC path visibility (2026-12-14)
+
+- ✅ **0.1.34 (`3d8e2f1`) shipped** — 7z 20,359,909 B sha
+  `f020ac55efd296f7…`, emailed (probe→IMAP→Sent). Record:
+  `tasks/00032_osc_path_visibility.md` (investigation + repro + next-step
+  decision tree inside).
+- **Trigger**: user on 0.1.33 + only-control: "i dont get input pto proQ3
+  still". His logs showed upstream healthy (repopulate `(retry)` fired,
+  `oscRecv=218`, host `oscHandle n=229`) but zero visibility into where
+  the set died.
+- **Headless repro PROVED the wiring works** (fake surface → control
+  engine → target host → param moved, ramp midpoint visible = in-block
+  staircase applying; first repro attempt failed on a TEST-side OSC
+  padding bug — host correctly logged DBG-DECODE-FAIL). The user's break
+  sits in structurally blind spots, now closed:
+  1. engine `pump()` never read the per-target OUTPUT sockets → every
+     host reply (error + success acks) vanished; now drained, counted,
+     newest-12 captured;
+  2. control logs each unique reply (`osc reply: /reply/... "error: ..."`);
+  3. host logs `param not found: slot 'X' param 'Y'` / `no such slot` /
+     `unknown address` (once per key) + legacy-latch failure;
+  4. counters: control CPU-STATS `fwd=/drop=/reply=`, host `curveSets=N`.
+- **VERIFIED**: repro_diag_0134.py ALL PASS (engine route + ACK logged at
+  control; direct set + ACK at sender; unknown address; wrong param with
+  names + error reply; all counters). 84/84 tests (3150), dark 0,
+  preserve 30/30 (test19), self-heal healed smoke again.
+- **Next session's logs decide** (decision tree in 00032): fwd=0 → engine
+  routing; param-not-found → route title vs FabFilter mismatch (rebuild
+  routes from DISCOVER); curveSets climbing but still → raw-queue path vs
+  FabFilter (next lever: --no-inblock comparison run).
+- 00031 (slot dropdown, raw rename, name-based chain configs) stays queued
+  for 0.1.35 after this diagnosis.
+
 ## 0.1.33 shipped: double-click fixed + same-name target repopulation (2026-12-13)
 
 - ✅ **0.1.33 (`a35c236`) shipped** — 7z 20,327,728 B sha
