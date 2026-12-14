@@ -1,9 +1,31 @@
-# 00031 — slot dropdown UI + full-mode guard + chain-config retention
+# 00031 — slot dropdown (unified) + raw-mode rename + name-based chain configs
 
-Status: PLANNED (user field round 2026-12-14 after installing 0.1.33;
-items 1+3 are asks, item 2 is a diagnostic hardening born from the
-same round). Build on his go — the OSC routing "bug" from that round
-was CONFIG (mode=full), fixed in the UI, no code needed.
+Status: PLANNED — user design decisions confirmed 2026-12-14 (his reply
+to the field-round analysis): "at least lets rename [full] to raw",
+"slot drop down - why 0 is treated differently? lets unify, used means
+something is saved", "lets maby have one per registered name, so they
+are easy to resolve by name". Build on his go.
+
+## Decisions (user, 2026-12-14)
+
+- D1 mode "full" -> renamed **"raw"** (semantics unchanged: forward every
+  received message as-is to all enabled targets). It stays a mode (it is
+  the mirror/diagnostic path - this very round was diagnosed through it),
+  but the name no longer implies "more than only-control". Config
+  compatibility: parsing accepts legacy "full" as "raw" (old configs and
+  VST3 states keep working; no migration).
+- D2 slots UNIFIED: every slot, 0 included, uses `configs\slot-<N>.json`
+  ("used" = that file exists -> the dropdown glyph). Legacy
+  `settings_control.json` is read as a slot-0 fallback when `slot-0.json`
+  is absent (read-only compat; the first save writes slot-0.json).
+- D3 chain configs are **one per registered name**: the rack writes
+  `configs\host\<sanitized chainName>.json` (e.g. "test 1" ->
+  `test 1.json`), OVERWRITTEN per launch - no more per-launch
+  accumulation, and files resolve by the same name the host publishes to
+  the registry (repopulation matches on it). Empty chainName falls back
+  to `chain-<prefix>.json`. The old retention idea is REPLACED by this
+  (nothing accumulates; legacy chain-<prefix> files stay inert - safe to
+  delete by hand).
 
 ## Field evidence from this round (2026-12-13/14 session, his logs)
 
@@ -29,35 +51,40 @@ was CONFIG (mode=full), fixed in the UI, no code needed.
 
 ## Tasks
 
-- [ ] T1 **Slot dropdown with in-use icons** (user: "not sure how to use
-      slots, mb have instead a dropdown, showing with icon next to id is
-      whether it's already in use"): replace the SLOT TextEditor with a
-      ComboBox 0..99. Item text prefixed with a status glyph:
-      `● <n>` = that slot's table file exists on disk
-      (configs\slot-<n>.json; slot 0 = settings_control.json), `○ <n>` =
-      empty. Refresh on popup open + after any save that creates/removes
-      a file. Selection -> the existing slotParam_ path (VST3-persisted
-      per project). Keep the numeric entry as an "Other..." affordance?
-      (decide at build; default: dropdown only, per his "instead").
-- [ ] T2 **Full-mode guard/diagnosis** (prevents the exact confusion of
-      this round): status line shows `full (RAW passthrough — routes
-      inactive)` when mode=full; and the HOST logs unknown OSC addresses
-      rate-limited (`osc: unknown address '/fader1' (x12)` once per
-      unique address per run) so a full-mode misconfig is visible in the
-      host log instead of silent.
-- [ ] T3 **Chain-config retention** (user: "not sure why so many
-      chain-heddle configs"): every auto-launch writes a fresh
-      chain-<random>.json (by design — unique ring prefix per launch;
-      old files are inert, never re-read). Add retention on write: keep
-      the newest 5 `chain-heddle.*.json` per directory, delete older
-      ones; NEVER touch manually-saved files (pq3.json etc.) or files
-      referenced by lastConfig. Explain-and-offer: he can delete all but
-      the current one safely today.
+- [x] T1 **Slot dropdown, unified naming** (D2): replace the SLOT
+      TextEditor with a ComboBox 0..99; every item prefixed
+      `● <n>` (slot file exists) / `○ <n>` (empty) - UNIFORM, slot 0 is
+      no longer special: `configs\slot-0.json` like all others. Legacy
+      `settings_control.json`: read-only fallback for slot 0 when
+      `slot-0.json` is absent (paths::controlSlotFile(0) gains the
+      fallback; first save writes slot-0.json). Refresh glyphs on popup
+      open + after saves. Selection -> existing slotParam_ path
+      (VST3-persisted per project).
+- [ ] T2 **Raw-mode rename + diagnosis** (D1): mode "full" -> "raw"
+      (UI label + status text; proxy.cpp/parse accept legacy "full" =
+      "raw"; engine behavior unchanged). Status line names the trap:
+      `raw (passthrough - routes inactive)`. HOST logs unknown OSC
+      addresses rate-limited (`osc: unknown address '/fader1' (x12)`,
+      once per unique address per run) so a raw misconfig is visible in
+      the host log instead of silent (this round's exact confusion).
+- [ ] T3 **Name-based chain configs** (D3): launchChainHost + onSave
+      write `configs\host\<sanitized chainName>.json` (sanitized:
+      <>:"/\|*? and control chars -> '_'; spaces kept), overwritten per
+      launch - one file per registered name, resolving by the same name
+      the registry publishes. chainName empty -> `chain-<prefix>.json`
+      fallback. lastConfig reuse logic keeps working (parent dir +
+      existence check). No retention pruning (nothing accumulates);
+      legacy chain-<prefix> files stay inert (user deletes by hand).
+      NOTE: the ring prefix itself stays random per launch (shared-memory
+      ring names + registry value names are the collision-safe part; the
+      config FILENAME is cosmetic/resolvable).
 
 ## Acceptance
-- Slots: dropdown lists 0..99 with ●/○ per file existence; switching
-  works as the text field did (param + file per project).
-- Full mode: status says routes are inactive; host log names unknown
-  OSC addresses once per address.
-- Retention: configs\host keeps <=5 chain-heddle.*.json after launches;
-  pq3.json and lastConfig target survive.
+- Slots: dropdown lists 0..99, uniform ●/○ (slot file exists), slot-0.json
+  is the slot-0 file; a legacy settings_control.json still loads (and is
+  superseded by slot-0.json on first save).
+- Raw mode: UI + status say "raw"; legacy configs with "full" load and
+  behave as raw; host log names unknown OSC addresses once per address.
+- Chain configs: launching a named chain twice yields ONE file
+  (`<name>.json`) with fresh content; unnamed chains still get
+  chain-<prefix>.json; pq3.json-style manual saves untouched.
