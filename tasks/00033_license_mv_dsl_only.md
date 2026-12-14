@@ -1,0 +1,162 @@
+# 00033 — License: MV + DSL only, all other rights reserved
+
+Status: PLANNED (queued for the next build, 0.1.36, together with 00031).
+User request (Telegram, 2026-12-14, verbatim): "please que for next build
+updationg the licence to something like 'Only me (MV) and DSL are licences
+to use this for anything, anyone else should stop the installation or face
+prosecution by ward of law' or whatever"
+
+## What the user wants
+
+- The ONLY licensed parties: Mykhailo (MV) and DSL (University of Bern).
+- Everyone else: no rights at all — stop using / uninstall, under penalty
+  of legal action.
+- "or whatever" = the exact wording is delegated to Iris, intent fixed.
+
+## Legal reality check (read before implementing)
+
+1. SOURCE vs BINARIES differ legally:
+   - The repo SOURCE is Mykhailo's own copyrighted expression. He may
+     license it "MV + DSL only, all other rights reserved" — enforceable
+     (civil copyright). The current grant to third parties (non-commercial
+     use) simply disappears; default = no rights.
+   - The shipped BINARIES link JUCE 8.0.4, which is **AGPL-3.0 /
+     commercial dual-licensed** (verified in `_deps/juce-src/License.md`;
+     no JUCE commercial license in the repo). A binary built against
+     AGPL JUCE is a combined work: **recipients get the rights AGPL-3.0
+     grants, regardless of what this license says.** A restrictive
+     "everyone stop" clause cannot strip AGPL-granted freedoms from the
+     binaries, and enforcing it against AGPL-compliant users would fail.
+   - Clean path to full binary control: buy the JUCE commercial license
+     (per-developer, yearly — pricing not quoted here; juce.com/legal).
+     VST3 SDK likewise has "proprietary (signed agreement) or GPLv3"
+     options (LICENSE Section 6). Until then: the restrictive license is
+     fully enforceable on the SOURCE; on binaries it coexists with the
+     AGPL disclosure (kept in Section 5 below — removing it would be
+     both illegal and self-defeating).
+2. "Prosecution" is the wrong instrument: license violations are CIVIL
+   matters (injunction + damages), not criminal prosecution. Draft uses
+   "all available legal remedies (including civil action)" — same force,
+   actually enforceable.
+3. AGPL network clause (§13) is NOT triggered: Heddle's only networking
+   is local OSC (127.0.0.1); no remote-user service.
+4. "DSL" needs its formal name (Department/Lab of …, University of Bern)
+   for the grant clause to be precise — OPEN QUESTION for Mykhailo.
+
+## Draft license text (replaces LICENSE + core/LICENSE, current lines 1-98;
+## the 600-line GPL-3.0 appendix is REPLACED by a short dependencies note —
+## OPEN QUESTION: keep the full appendix as-is or shorten? Recommendation:
+## shorten, since an all-rights-reserved license with a giant GPL text
+## attached contradicts its own message; the dependency disclosure stays.)
+
+```
+Heddle License — MV & DSL only. ALL OTHER RIGHTS RESERVED.
+===========================================================
+
+Copyright (c) 2026 Mykhailo (MV) and the Heddle contributors.
+All rights reserved, except for the express license below.
+
+This license governs the Heddle source code and binaries distributed by
+the Owner (the "Software"). It does not govern third-party dependencies
+fetched or linked at build time (Section 5); those remain under their
+own licenses.
+
+1. LICENSED PARTIES — the only parties authorized to use the Software
+--------------------------------------------------------------------
+  a) Mykhailo (MV), the Owner (contact: neworldemancer@gmail.com) —
+     for any purpose, including commercial, with the right to
+     sublicense;
+  b) DSL, University of Bern [FORMAL NAME — TBD] — to use the Software
+     for any research, educational, and internal purpose [SCOPE —
+     confirm with Mykhailo: "anything" as requested, or research/edu
+     only].
+
+2. EVERYONE ELSE: NO RIGHTS
+---------------------------
+Any person or organization other than the Licensed Parties has NO right
+to use, copy, modify, merge, publish, distribute, sublicense, install,
+execute, or create derivative works of the Software, in whole or in
+part, for any purpose (commercial or not). All rights not expressly
+granted in Section 1 are RESERVED.
+
+The prior non-commercial grant to third parties is hereby REVOKED for
+all versions distributed on or after this license's adoption date.
+
+3. UNAUTHORIZED USE — LEGAL CONSEQUENCES
+----------------------------------------
+Any use of the Software outside Section 1 is a violation of copyright
+law and of this license. The Owner may pursue ALL AVAILABLE LEGAL
+REMEDIES against unauthorized users, including civil action for
+injunction and damages, to the fullest extent of applicable law.
+Persons who are not Licensed Parties and who hold a copy of the
+Software must STOP USING IT and DELETE/UNINSTALL all copies
+immediately upon notice.
+
+4. NO WARRANTY
+--------------
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+5. THIRD-PARTY DEPENDENCIES (mandatory disclosure)
+--------------------------------------------------
+The Software builds against third-party components that are NOT covered
+by this license:
+  - JUCE 8.0.4 — dual-licensed AGPL-3.0 / commercial (juce.com). The
+    Owner has not [yet] acquired a JUCE commercial license; binaries
+    built from this source therefore remain subject to AGPL-3.0 with
+    respect to the JUCE portions, and recipients of those binaries
+    hold the rights AGPL-3.0 grants them. Nothing in this license
+    withdraws or limits those rights.
+  - VST3 SDK (Steinberg Media Technologies) — proprietary (signed
+    agreement) or GPLv3.
+Heddle neither bundles nor distributes any third-party VST plugin.
+
+6. PROVENANCE
+-------------
+Originally released under MIT-style terms (2026); relicensed under
+this instrument on [DATE]. The GNU GPL/AGPL texts referenced in
+Section 5 are available at gnu.org/licenses (GPL-3.0, AGPL-3.0).
+```
+
+## Files to change in 0.1.36
+
+1. `LICENSE` (root) — replace Sections 1-7 + drop the full GPL appendix
+   (see draft; keep dependency disclosure).
+2. `core/LICENSE` — byte-identical copy of root (keep the sync habit).
+3. `installer/HeddleLicense.rtf` — regenerate from the new LICENSE
+   (same RTF conventions: `{\rtf1\ansi\deff0\f0 Consolas\fs18`, `\par`
+   line ends). This is what the installer's License Agreement dialog
+   shows (WixUILicenseRtf in heddle.msi.wxs) — the acceptance gate.
+4. `README.md` "## License" section (line ~330) — rewrite: MV+DSL only,
+   all others no rights, legal consequences, dependency/AGPL disclosure
+   sentence, contact for licensing.
+5. Any rendered copies shipped in the MSI (README.txt in the ship
+   manifest — check `scripts/make_ship_pkg.py` for which README file it
+   embeds) and `docs/` license references (grep for "non-commercial"
+   after the rewrite — the old grant language must not linger).
+6. `tasks/00033` marked complete in STATUS with the verification log.
+
+## Verification (ship gate additions)
+
+- grep -ri "non-commercial" LICENSE README.md installer/HeddleLicense.rtf
+  -> only the AGPL/dependency context, never as a granted right.
+- RTF opens (dark.exe validates the MSI regardless; eyeball the
+  LicenseAgreementDlg content in the 7z roundtrip).
+- Preserve test unaffected (license files ride the MSI, not the registry).
+
+## Open questions for Mykhailo (blocking ONLY the final text, not the build)
+
+1. DSL's formal name for the grant clause? (and scope: "anything" vs
+   research/education/internal)
+2. Keep the full GPL-3.0 appendix in LICENSE (current 680 lines) or
+   replace with the short dependency note (recommended)?
+3. JUCE commercial license: stay on AGPL (binaries carry AGPL rights —
+   the restrictive license then binds the SOURCE and his own use, while
+   AGPL governs what recipients of the MSI may do), or is buying the
+   JUCE commercial license on the table (then the binaries can be truly
+   all-rights-reserved)?
