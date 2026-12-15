@@ -108,3 +108,50 @@ overnight batch, not interactive.
    agree, or do you want UMAP in v1 despite the inverse problem?
 5. Which parameters are in the 10–100: per-plugin selection UI, or a
    config file listing them? (Proposal: config file first.)
+
+## Revision R1 (user, 2026-12-15): islands - the manifold is disconnected
+
+The valid region is expected to be MULTIPLE DISCONNECTED ISLANDS (distinct
+sound families - e.g. vintage-DI vs modern-extended vs synth-like - each
+valid, separated by invalid ridges). A single global 6D projection smears
+them; the design becomes:
+
+1. **Discover**: multi-seed local walks (X2) naturally land in different
+   basins - seed diversity matters; record walk provenance (which seed
+   basin each sample came from) during sampling.
+2. **Cluster the islands**: density/connectivity clustering of the sample
+   cloud (feature space or whitened combined space), cross-checked against
+   walk provenance. Islands get stable ids + labels.
+3. **Per-island embedding at ~max local dim**: estimate each island's
+   LOCAL intrinsic dimensionality (practical proxy: whitened per-island
+   PCA eigen-spectrum - components above the noise floor / to 95% variance;
+   TwoNN-style estimator as a diagnostic) and embed each island AT that
+   dimension, capped for surface practicality (proposal: cap 6 per island).
+   Per-island UMAP is its sweet spot (dense LOCAL clouds - the global-
+   UMAP objection does not apply here), and per-island inverses are
+   easier (kNN/quadratic on small dense local data).
+4. **Surface**: island selector + that island's local axes. The linearity
+   and constant-volume constraints apply PER ISLAND (whitening is
+   per-island PCA; level-neutral by RMS-normalized features; trim
+   unchanged).
+5. **Island transitions ride 00034 - with a caveat**: direct interpolation
+   between islands crosses the invalid ridge (that is WHAT makes them
+   islands), so a morph would briefly pass through non-genre sound. Two
+   legal options: (a) BRIDGES only where the sampler actually found valid
+   crossings (the walk records them); (b) fast discrete switch (snap via
+   the morph engine) with no intermediate state. No silent invalid
+   traversal - transitions are explicit.
+
+Revised phasing: X1 unchanged; X2 = multi-seed walks + provenance +
+bridge recording; X3 = clustering + per-island dimension estimation +
+per-island embeddings; X4 = island-selector surface + per-island inverse
+maps + transitions (bridges/snap).
+
+### Added open questions (R1)
+
+6. Axis cap per island: 6 (phone-realistic, proposal) or the true local
+   dim when higher?
+7. Transition behavior default: snap (safe) vs bridge-follow (musical)
+   when both exist?
+8. Island naming/labels: auto from cluster centroid sound (nearest seed /
+   user-tagged) or manual only?
