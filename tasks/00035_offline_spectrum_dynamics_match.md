@@ -119,3 +119,32 @@ for offline work - a shell-capable agent drives this mode directly.)
   CONFIRMED.
 - 00033 FOLDED in: this task gains the live capture mode (ring-tap
   window + one-shot fit-and-apply) alongside offline matching.
+
+## Progress (2026-12-15): O2/O3/CLI BUILT - heddle-match v0, E2E proven
+
+- heddle-match (host tool, this task's CLI shape) built on the existing
+  render machinery: chain loaded ONCE, per-evaluation theta push via
+  JuceBackend::setParams, in-memory renders (no plugin reloads), F1
+  measurement (level-normalized band spectra + envelope distances), F2
+  compass search. Outputs: matched.wav (32-bit float) + matched.json
+  (config with the best theta - loads into the live rack directly) +
+  report.md (managed-param table, cost breakdown, per-band deltas,
+  caveats).
+- Level policy: the render is RMS-normalized to the reference before
+  measuring (timbre-only cost; level is the trim's job - family R5).
+  Consequence, by design: level-only params are invisible to the cost.
+- Determinism: 1 s silence warmup per evaluation (plugin state at the
+  window start then depends only on theta for decaying memories;
+  long-memory plugins caveated in the report).
+- Test plugin gained "Tilt" (one-pole lowpass, fc = 40*(12000/40)^x Hz,
+  default 0.0 = EXACT bypass so every CI ratio assertion is unchanged)
+  - the loop proves E2E on a JUCE-made plugin with ZERO commercial
+  plugins (family R7 licensing decision in action).
+- E2E harness (scratch/match_e2e.py), 2026-12-15, ALL PASS: source
+  (110+470 Hz sines + noise, 3 s stereo 44.1k) -> reference rendered at
+  Tilt=0.55 -> matcher recovers 0.5500 from start 0.0 (35 evals, cost
+  19.5808 -> 0.0000) AND from start 0.10 (31 evals, 18.8591 -> 0.0000)
+  - the control proves the search MOVES, not stays; matched.wav frame
+  count exact (132300); report content asserted.
+- Next increments (family order): F3 density + folder/explore mode (R6
+  headline), then the live capture mode (folded 00033), then 00034.

@@ -359,3 +359,19 @@ Every recommended default confirmed in one pass:
    which genre, where the tracks come from.
 10. 0.1.43 field verification (idle CPU-STATS) still pending on the
     user's machine - orthogonal to the family build.
+
+## Progress (2026-12-15): foundation BUILT + first consumer PROVEN
+
+- F1+F2 landed in core (heddle::mo, commit b4fcdce): analysis (log-band
+  spectra, envelopes, gain-vs-level profiles, distances, radix-2 FFT)
+  + fitting (greedy monotone bell-chain fitter, deterministic compass
+  optimizer). Suite 84->107 cases / 3150->3381 assertions, green.
+  First bug (bin-count divided twice -> 24 dB tilt on white noise) was
+  caught by the flatness test before anything consumed it.
+- heddle-match v0 (00035 O2/O3/CLI) built + E2E-proven on this box:
+  recovers a known Tilt=0.55 from two different starts (35/31 evals,
+  cost -> 0.0000), outputs matched.wav + matched.json (live-rack
+  loadable) + report.md. The test plugin gained Tilt (default = exact
+  bypass; CI-safe) - zero commercial plugins needed (R7 licensing).
+- Next: F3 density + folder/explore mode (the R6 headline), then the
+  live capture mode (folded 00033), then 00034.

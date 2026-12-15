@@ -1,25 +1,36 @@
 // Minimal test VST3 plugin for CI smoke + render tests.
 //
-// Two params, both continuous floats normalized 0..1:
+// Three params, all continuous floats normalized 0..1:
 //   "Gain"    (id "gain", default 1.0) — linear gain applied to the output.
 //   "PWM pct" (id "pwmP", default 1.0) — duty cycle of a fixed-period
 //                                         on/off gate (value 0..1, title
 //                                         carries the percent meaning).
+//   "Tilt"    (id "tilt", default 0.0) — one-pole lowpass tilt; 0.0 is an
+//                                         EXACT bypass (CI ratio assertions
+//                                         unchanged), >0 engages fc =
+//                                         40 * (12000/40)^tilt Hz. Added for
+//                                         the offline matcher (task 00035):
+//                                         a smooth spectral-shaping param
+//                                         makes the match cost non-degenerate
+//                                         on this box without commercial
+//                                         plugins (family R7 licensing).
 //
-// DSP: out[n] = in[n] * Gain * gate[n], where the gate is 1.0 for the first
-// round(duty * PERIOD) samples of each PERIOD-sample period and 0.0 for the
-// rest. The gate phase is a member that survives across processBlock calls,
-// so the waveform is continuous across the host's 512-frame blocks (and
-// across prepareToPlay resets the phase restarts at 0, which is what makes
-// the CI render assertions exact: a 2048-sample file at duty 0.5 is exactly
-// two full periods, 512 of the 1024 samples in each ON).
+// DSP: out[n] = LP_tilt( in[n] ) * Gain * gate[n], where the gate is 1.0 for
+// the first round(duty * PERIOD) samples of each PERIOD-sample period and
+// 0.0 for the rest. The gate phase is a member that survives across
+// processBlock calls, so the waveform is continuous across the host's
+// 512-frame blocks (and across prepareToPlay resets the phase restarts at 0,
+// which is what makes the CI render assertions exact: a 2048-sample file at
+// duty 0.5 is exactly two full periods, 512 of the 1024 samples in each ON).
 //
 // For a constant-amplitude input the mean output / mean input ratio is
 // therefore exactly Gain * duty — the CI render job asserts that ratio,
 // which proves BOTH config params reach the live instance (default is
 // 1.0/1.0; if either were ignored the ratio would differ).
 
+#include <algorithm>
 #include <cmath>
+#include <vector>
 #include "JuceHeader.h"
 
 namespace heddle_smoke {
@@ -59,6 +70,13 @@ public:
         pwmParameter = new juce::AudioParameterFloat(
             "pwmP", "PWM pct", juce::NormalisableRange<float>(0.f, 1.f), 1.0f);
         addParameter(pwmParameter);
+
+        // Tilt (task 00035 / matcher E2E): one-pole lowpass; 0.0 is an EXACT
+        // bypass so every existing CI assertion (mean ratio = Gain * duty)
+        // is unchanged. Same ownership rule as the params above.
+        tiltParameter = new juce::AudioParameterFloat(
+            "tilt", "Tilt", juce::NormalisableRange<float>(0.f, 1.f), 0.0f);
+        addParameter(tiltParameter);
     }
 
     static juce::AudioProcessor* createPluginFilter() {
@@ -68,8 +86,10 @@ public:
     const juce::String getName() const override { return "HeddleSmokePlugin"; }
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override {
-        juce::ignoreUnused(sampleRate, samplesPerBlock);
+        juce::ignoreUnused(samplesPerBlock);
+        fs_ = sampleRate;
         phase_ = 0;
+        std::fill(lpState_.begin(), lpState_.end(), 0.f);
     }
 
     void releaseResources() override {}
@@ -85,6 +105,24 @@ public:
         const int numSamples = buffer.getNumSamples();
         const int numChannels = buffer.getNumChannels();
         const int onSamples = (int) std::lround (duty * (double) gatePeriod);
+
+        // Tilt: one-pole lowpass per channel, applied BEFORE the gate so the
+        // gate/gain semantics are unchanged at tilt == 0 (exact bypass).
+        const float tilt = juce::jlimit(0.f, 1.f, tiltParameter->get());
+        if (tilt > 0.f) {
+            if ((int) lpState_.size() != numChannels)
+                lpState_.assign((size_t) numChannels, 0.f);
+            const double fs = (fs_ > 0.0) ? fs_ : 44100.0;
+            const double fc = 40.0 * std::pow(12000.0 / 40.0, tilt);
+            const double alpha = 1.0 - std::exp(-2.0 * 3.14159265358979323846 * fc / fs);
+            for (int s = 0; s < numSamples; ++s) {
+                for (int c = 0; c < numChannels; ++c) {
+                    float& y = lpState_[(size_t) c];
+                    y += (float) (alpha * (buffer.getWritePointer(c)[s] - y));
+                    buffer.getWritePointer(c)[s] = y;
+                }
+            }
+        }
 
         for (int s = 0; s < numSamples; ++s) {
             const float g = (phase_ < onSamples) ? gain : 0.f;
@@ -115,6 +153,12 @@ private:
     // pointer, never delete manually, never hold in a smart pointer.
     juce::AudioParameterFloat* gainParameter = nullptr;
     juce::AudioParameterFloat* pwmParameter = nullptr;
+    juce::AudioParameterFloat* tiltParameter = nullptr;
+
+    // Tilt state: sample rate (from prepareToPlay) + per-channel one-pole
+    // states (zeroed on prepare; resized on channel-count change).
+    double fs_ = 44100.0;
+    std::vector<float> lpState_;
 
     // Gate phase, samples into the current PERIOD. Survives across
     // processBlock calls (the instance persists across render blocks /

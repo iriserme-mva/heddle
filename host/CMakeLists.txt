@@ -185,6 +185,42 @@ if(WIN32)
     heddle_stamp_version(heddle-render)
 endif()
 
+# ---- heddle-match (offline spectrum+dynamics matcher; task 00035) ------------
+# heddle-match --source s.wav --ref r.wav --chain chain.json [--params slot:Name,...]
+#              [--w-spectrum 1.0] [--w-dynamics 1.0] [--max-evals 400]
+#              [--start-step 0.05] [--min-step 0.001] [--warmup-sec 1.0]
+#              [--out matched.wav] [--json matched.json] [--report report.md]
+#
+# Renders the source through the chain once per theta evaluation (the chain
+# loads ONCE; params re-push via JuceBackend::setParams), measures with the
+# core F1 analysis (level-normalized band spectra + envelopes) and searches
+# theta with the F2 compass optimizer. Outputs the final render (WAV), the
+# config with the best theta (loads into the live rack) and a markdown
+# report. See docs/MATCH_FAMILY.md (R6/R7) and tasks/00035. Same module set
+# as heddle-render (JuceBackend + audio_formats; no plugin_client - same ODR
+# reason as smoke/render).
+add_executable(heddle-match
+    src/match.cpp
+    src/JuceBackend.cpp
+)
+target_link_libraries(heddle-match
+    PRIVATE
+        heddle_core
+        juce::juce_core
+        juce::juce_events
+        juce::juce_audio_processors
+        juce::juce_audio_formats
+)
+target_compile_definitions(heddle-match PRIVATE JUCE_WEB_BROWSER=0)
+target_compile_definitions(heddle-match PRIVATE JUCE_USE_CURL=0)
+target_compile_definitions(heddle-match PRIVATE JUCE_PLUGINHOST_VST3=1)
+target_include_directories(heddle-match PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_include_directories(heddle-match PRIVATE ${HEDDLE_VST3_SDK_INCLUDE})
+if(WIN32)
+    target_link_libraries(heddle-match PRIVATE ws2_32 winmm)
+    heddle_stamp_version(heddle-match)
+endif()
+
 # ---- heddle-host (the standalone live host) ---------------------------------
 # heddle-host <chain.json> [--audio null|system] [--device NAME]
 #            [--osc-port N] [--duration SECONDS] [--version]
