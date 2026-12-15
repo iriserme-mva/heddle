@@ -421,3 +421,11 @@ mo_sampler / mo_stats + heddle-match --optimizer cma --seeds
 --rank-samples); the torch layer remains increment 2 (environment check
 2026-12-15: numpy only - torch/scipy/optuna absent; torch install
 deferred until the lab task is scheduled).
+
+### R6 addendum (user, 2026-12-15): "any folder of any sounds"
+
+The folder target is NOT a curated genre corpus - ANY sounds work (the
+00035 folder-mode spec: formats, per-file heterogeneity, junk
+tolerance, small folders, level-invariant density cost). The genre-
+corpus open question (R7 #9) gates only 00036's manifold curation,
+never folder mode.

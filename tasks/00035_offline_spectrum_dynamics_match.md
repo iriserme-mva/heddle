@@ -183,3 +183,53 @@ precedent. Suite: 126 cases / 3858 assertions, green.
   per-seed costs 0.0013/0.0004; sampling rank: best beats 100% of 30
   LHS draws (Wilson 95% CI [88.6, 100.0]) -> SIGNIFICANT verdict in the
   report. Harness: ALL PASS (3 runs, 8 assertions).
+
+## Folder-mode spec (user, 2026-12-15): "any folder of any sounds"
+
+The folder target must NOT presuppose a curated genre corpus - ANY
+sounds work. Semantics (implemented in the F3 density increment):
+- Formats: whatever the JUCE format manager reads natively (WAV/AIFF/
+  FLAC); MP3/AAC/OGG need conversion (documented limitation - no
+  decoder in the product path).
+- Heterogeneity handled per file: own sample rate (Hz-band features are
+  rate-independent; a common fMax = min(20 kHz, 0.49 x lowest rate)
+  keeps features comparable across the folder AND the render), own
+  channel count (all-channel mixdown), own length (spectra are file
+  averages), own level (each file RMS-normalized to -18 dBFS before
+  feature extraction - the density cost is level-invariant by
+  construction, so quiet field recordings and loud masters both fit).
+- Junk tolerance: unreadable/empty files skipped with a warning; silent
+  files (< -80 dBFS) skipped; corpus stats (used/skipped counts, rate +
+  duration spread, k) go into the report.
+- Small folders work: k clamps to the available points; even a 3-file
+  folder yields a (weaker) family model - the corpus stats say so.
+
+## Landscape probe (2026-12-15): the folder cost is genuinely multi-basin
+
+Mapping cost(theta) with fixed-theta0 chains (read the "initial cost"
+line - a reusable probe pattern, scratch/match_e2e/map_landscape.py)
+over the Tilt range, family = one take at 0.55 (k=1):
+
+    theta:  0.0    0.0016  0.01   0.05   0.1    0.2    0.3    0.4    0.5    0.55
+    cost:  47.96   36.32  36.38  36.76  37.35  37.49  32.02  20.52   6.90    0.00
+
+Three findings, all REAL properties (not matcher bugs):
+1. The Tilt mapping has a discontinuous cliff at theta=0 (exact bypass
+   -> fc=40 Hz for any theta>0) which creates a genuine local dip at
+   ~0.0016. Single-start compass provably traps in it (verified: ends
+   at 0.0016 from starts 0.0 and 0.0016 alike).
+2. theta in [0.002, 0.2] is a wide plateau (~36.3-37.5): muffled renders
+   at fc 40-70 Hz are equally "distant" from the family.
+3. The true basin (0.55 -> cost 0) is only reachable downhill from
+   ~0.25; the hump at 0.2 (37.49) separates plateau from basin.
+
+Extraction consistency was proven separately: source=ref.wav vs the
+take1 family gives initial cost 0.0000 (render-path features ==
+file-path features), and a forced big step recovers cost(0.55)=0.0000
+exactly. The remedy is the R7 toolkit working as designed: multi-seed
+CMA (--optimizer cma --seeds 3) crosses the dip and recovers 0.5500;
+the report's locality caveat ("never a global optimum") stays honest.
+Product lesson recorded: folder-mode runs should DEFAULT to multi-start
+when the param set is large; v0 keeps single-start defaults with the
+knobs documented (real chains rarely have bypass cliffs - this one is a
+test-plugin artifact - but the trap class is general).

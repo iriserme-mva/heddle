@@ -1,12 +1,12 @@
 // heddle-match — offline spectrum+dynamics matcher (task 00035, family F2/O3).
 //
-//   heddle-match --source s.wav --ref r.wav --chain chain.json
+//   heddle-match --source s.wav (--ref r.wav | --folder dir | both) --chain chain.json
 //                [--params slot:Name,slot:Name2]
-//                [--w-spectrum 1.0] [--w-dynamics 1.0]
+//                [--w-spectrum 1.0] [--w-dynamics 1.0] [--w-density 1.0]
 //                [--max-evals 400] [--start-step 0.05] [--min-step 0.001]
 //                [--warmup-sec 1.0]
 //                [--optimizer compass|cma] [--seeds 1] [--rng-seed 20261215]
-//                [--rank-samples 0] [--cma-sigma 0.25]
+//                [--rank-samples 0] [--cma-sigma 0.25] [--density-k 5]
 //                [--out matched.wav] [--json matched.json] [--report report.md]
 //                [--version]
 //
@@ -35,8 +35,12 @@
 //  - v0 matches STATIC params only (curve params in the managed set are
 //    rejected); curves elsewhere in the chain follow the render.cpp
 //    timeline path unchanged.
-//  - v0 is single-reference (--ref one file). Folder/distribution targets
-//    (family R6) ride on the F3 density core - a later increment.
+//  - Targets: --ref (one file; spectra + envelopes) and/or --folder (a sound
+//    FAMILY via the F3 density core: kNN mean distance of the render's
+//    -18 dBFS-normalized 24-band spectrum to the family's per-file features;
+//    "any folder of any sounds" spec in tasks/00035 - WAV/AIFF/FLAC native,
+//    per-file rate/channel/length/level handled, junk skipped with a warning,
+//    small folders OK). Both may combine.
 //  - Analysis is a stereo-downmix (mean of all channels) at the source
 //    rate; 24 log bands, 20 Hz..min(20 kHz, 0.49*rate), 4096 FFT.
 //
@@ -62,6 +66,7 @@
 #include "heddle/config.hpp"
 #include "heddle/mo_analysis.hpp"
 #include "heddle/mo_cma.hpp"
+#include "heddle/mo_density.hpp"
 #include "heddle/mo_fitting.hpp"
 #include "heddle/mo_sampler.hpp"
 #include "heddle/mo_stats.hpp"
@@ -80,12 +85,12 @@ int fail(const std::string& msg) {
 
 void usage() {
     std::fprintf(stderr,
-        "usage: heddle-match --source s.wav --ref r.wav --chain chain.json\n"
+        "usage: heddle-match --source s.wav (--ref r.wav | --folder dir | both) --chain chain.json\n"
         "         [--params slot:Name,slot:Name2]  (default: all static params of enabled slots)\n"
-        "         [--w-spectrum 1.0] [--w-dynamics 1.0] [--max-evals 400]\n"
+        "         [--w-spectrum 1.0] [--w-dynamics 1.0] [--w-density 1.0] [--max-evals 400]\n"
         "         [--start-step 0.05] [--min-step 0.001] [--warmup-sec 1.0]\n"
         "         [--optimizer compass|cma] [--seeds 1] [--rng-seed 20261215]\n"
-        "         [--rank-samples 0] [--cma-sigma 0.25]\n"
+        "         [--rank-samples 0] [--cma-sigma 0.25] [--density-k 5]\n"
         "         [--out matched.wav] [--json matched.json] [--report report.md]\n"
         "         [--version]\n");
 }
@@ -95,10 +100,10 @@ void usage() {
 constexpr double kBadCost = 1e9;
 
 struct Args {
-    std::string source, ref, chain;
+    std::string source, ref, chain, folder;
     std::string paramsSpec; // "" = default managed set
     std::string out = "matched.wav", json = "matched.json", report = "report.md";
-    double wSpectrum = 1.0, wDynamics = 1.0;
+    double wSpectrum = 1.0, wDynamics = 1.0, wDensity = 1.0;
     int maxEvals = 400;
     double startStep = 0.05, minStep = 0.001, warmupSec = 1.0;
     std::string optimizer = "compass"; // compass | cma
@@ -106,6 +111,7 @@ struct Args {
     unsigned rngSeed = 20261215u;
     int rankSamples = 0;
     double cmaSigma0 = 0.25;
+    int densityK = 5;
 };
 
 struct Managed {
@@ -114,19 +120,19 @@ struct Managed {
     float theta0 = 0.5f;
 };
 
-// Read a WAV fully into a planar [ch][frames] buffer (reader upmixes mono to
-// the buffer width, matching heddle-render's behavior).
+// Read an audio file fully into a planar [ch][frames] buffer (WAV/AIFF/FLAC
+// via the JUCE format manager; mono is duplicated like heddle-render's reader).
 bool readWavPlanar(const std::string& path, int width, std::vector<float>* out,
                    double* outRate, int* outCh, int64_t* outFrames, std::string* err) {
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     auto reader = std::unique_ptr<juce::AudioFormatReader>(
         formats.createReaderFor(juce::File(path.c_str())));
-    if (reader == nullptr) { *err = "cannot open WAV: " + path; return false; }
+    if (reader == nullptr) { *err = "cannot read audio file: " + path; return false; }
     const double rate = reader->sampleRate;
     const int numCh = (int)reader->numChannels;
     const int64_t total = reader->lengthInSamples;
-    if (rate <= 0.0 || numCh < 1) { *err = "WAV has invalid rate/channels: " + path; return false; }
+    if (rate <= 0.0 || numCh < 1) { *err = "file has invalid rate/channels: " + path; return false; }
     // Keep ALL channels: the analysis downmixes later, and the caller's
     // row indexing uses the true channel counts (truncating here would
     // read out of bounds for >2ch sources once width > 2).
@@ -162,7 +168,7 @@ int main(int argc, char** argv) {
     }
 
     Args a;
-    bool haveSource = false, haveRef = false, haveChain = false;
+    bool haveSource = false, haveRef = false, haveFolder = false, haveChain = false;
     for (int i = 1; i < argc; ++i) {
         auto next = [&](const char* flag) -> const char* {
             if (i + 1 >= argc) { std::fprintf(stderr, "heddle-match: %s needs a value\n", flag); std::exit(2); }
@@ -170,10 +176,12 @@ int main(int argc, char** argv) {
         };
         if (!std::strcmp(argv[i], "--source"))      { a.source = next("--source"); haveSource = true; }
         else if (!std::strcmp(argv[i], "--ref"))    { a.ref = next("--ref"); haveRef = true; }
+        else if (!std::strcmp(argv[i], "--folder")) { a.folder = next("--folder"); haveFolder = true; }
         else if (!std::strcmp(argv[i], "--chain"))  { a.chain = next("--chain"); haveChain = true; }
         else if (!std::strcmp(argv[i], "--params")) a.paramsSpec = next("--params");
         else if (!std::strcmp(argv[i], "--w-spectrum")) a.wSpectrum = std::atof(next("--w-spectrum"));
         else if (!std::strcmp(argv[i], "--w-dynamics")) a.wDynamics = std::atof(next("--w-dynamics"));
+        else if (!std::strcmp(argv[i], "--w-density"))  a.wDensity = std::atof(next("--w-density"));
         else if (!std::strcmp(argv[i], "--max-evals"))  a.maxEvals = std::atoi(next("--max-evals"));
         else if (!std::strcmp(argv[i], "--start-step")) a.startStep = std::atof(next("--start-step"));
         else if (!std::strcmp(argv[i], "--min-step"))   a.minStep = std::atof(next("--min-step"));
@@ -184,31 +192,137 @@ int main(int argc, char** argv) {
             a.rngSeed = (unsigned)std::strtoul(next("--rng-seed"), nullptr, 10);
         else if (!std::strcmp(argv[i], "--rank-samples")) a.rankSamples = std::atoi(next("--rank-samples"));
         else if (!std::strcmp(argv[i], "--cma-sigma")) a.cmaSigma0 = std::atof(next("--cma-sigma"));
+        else if (!std::strcmp(argv[i], "--density-k")) a.densityK = std::atoi(next("--density-k"));
         else if (!std::strcmp(argv[i], "--out"))    a.out = next("--out");
         else if (!std::strcmp(argv[i], "--json"))   a.json = next("--json");
         else if (!std::strcmp(argv[i], "--report")) a.report = next("--report");
         else { std::fprintf(stderr, "heddle-match: unknown option '%s'\n", argv[i]); usage(); return 2; }
     }
-    if (!haveSource || !haveRef || !haveChain) { usage(); return 2; }
-    if (a.maxEvals < 1 || a.startStep <= 0.0 || a.minStep <= 0.0 || a.warmupSec < 0.0) {
+    if (!haveSource || !haveChain) { usage(); return 2; }
+    if (!haveRef && !haveFolder) {
+        std::fprintf(stderr, "heddle-match: a target is required: --ref r.wav and/or --folder dir\n");
+        return 2;
+    }
+    if (a.maxEvals < 1 || a.startStep <= 0.0 || a.minStep <= 0.0 || a.warmupSec < 0.0
+        || a.wDensity < 0.0 || a.densityK < 1) {
         return fail("numeric options out of range");
     }
 
     juce::initialiseJuce_GUI();
 
-    // ---- read source + reference ------------------------------------------
+    // ---- read source (+ optional reference) ---------------------------------
     std::vector<float> srcData, refData;
     double srcRate = 0, refRate = 0;
     int srcCh = 0, refCh = 0;
     int64_t srcTotal = 0, refTotal = 0;
     std::string err;
     if (!readWavPlanar(a.source, 2, &srcData, &srcRate, &srcCh, &srcTotal, &err)) return fail(err);
-    if (!readWavPlanar(a.ref, 2, &refData, &refRate, &refCh, &refTotal, &err)) return fail(err);
     if (srcTotal <= 0) return fail("source is empty: " + a.source);
-    if (std::fabs(srcRate - refRate) > 1e-6)
-        return fail("v0 requires source and reference at the same sample rate (" +
-                    std::to_string(srcRate) + " vs " + std::to_string(refRate) + ")");
-    if (refTotal <= 0) return fail("reference is empty: " + a.ref);
+    if (haveRef) {
+        if (!readWavPlanar(a.ref, 2, &refData, &refRate, &refCh, &refTotal, &err)) return fail(err);
+        if (refTotal <= 0) return fail("reference is empty: " + a.ref);
+        if (std::fabs(srcRate - refRate) > 1e-6)
+            return fail("--ref must be at the source's sample rate (" +
+                        std::to_string(srcRate) + " vs " + std::to_string(refRate) + ")");
+    }
+
+    // ---- analysis helpers (shared by the folder scan and the evaluate loop) --
+    auto mixdown = [](const std::vector<float>& planar, int ch, int64_t frames) {
+        std::vector<float> mix((size_t)frames, 0.0f);
+        const double inv = 1.0 / (double)ch;
+        for (int64_t f = 0; f < frames; ++f) {
+            double s = 0.0;
+            for (int c = 0; c < ch; ++c) s += planar[static_cast<size_t>(c) * (size_t)frames + f];
+            mix[(size_t)f] = float(s * inv);
+        }
+        return mix;
+    };
+    auto rmsOf = [](const std::vector<float>& v) {
+        if (v.empty()) return 0.0;
+        double s = 0.0;
+        for (float x : v) s += double(x) * x;
+        return std::sqrt(s / v.size());
+    };
+
+    // ---- optional folder: sound-family density model --------------------------
+    // (family R6 + 00035 folder-mode spec: "any folder of any sounds".
+    // Two passes: collect mixes first so a COMMON fMax can be chosen across
+    // folder + source (band edges must match for comparable features), then
+    // extract per-file features with each file's OWN rate for the bin->Hz
+    // mapping. v0 holds all mixes in RAM; corpora are small by design.)
+    heddle::mo::DensityModel densityModel;
+    heddle::mo::SpectrumConfig scfgDens; // meaningful only when haveFolder
+    std::vector<std::string> folderUsed, folderSkipped;
+    double folderRateMin = 0.0, folderRateMax = 0.0, folderSeconds = 0.0;
+    if (haveFolder) {
+        const juce::File dir(a.folder.c_str());
+        if (!dir.exists() || !dir.isDirectory())
+            return fail("--folder is not a directory: " + a.folder);
+        std::vector<juce::File> files;
+        for (const auto& f : dir.findChildFiles(juce::File::findFiles, false))
+            files.push_back(f);
+        // deterministic order (filesystem order is not stable across machines)
+        std::sort(files.begin(), files.end(), [](const juce::File& x, const juce::File& y) {
+            return x.getFileName().toStdString() < y.getFileName().toStdString();
+        });
+        struct FolderFile { std::string name; std::vector<float> mix; double rate; int64_t frames; };
+        std::vector<FolderFile> collected;
+        for (const auto& f : files) {
+            const std::string name = f.getFileName().toStdString();
+            const juce::String ext = f.getFileExtension().toLowerCase();
+            // NOTE: JUCE's getFileExtension() returns the dot (".wav") - compared WITH it
+            if (ext != ".wav" && ext != ".aif" && ext != ".aiff" && ext != ".flac") {
+                folderSkipped.push_back(name + " (unsupported extension '" + ext.toStdString() + "')");
+                continue;
+            }
+            std::vector<float> d; double r = 0; int ch = 0; int64_t tot = 0; std::string e2;
+            if (!readWavPlanar(f.getFullPathName().toStdString(), 2, &d, &r, &ch, &tot, &e2)) {
+                folderSkipped.push_back(name + " (" + e2 + ")");
+                continue;
+            }
+            if (tot <= 0) { folderSkipped.push_back(name + " (empty)"); continue; }
+            auto mix = mixdown(d, ch, tot);
+            if (rmsOf(mix) < 1e-4) { folderSkipped.push_back(name + " (silent < -80 dBFS)"); continue; }
+            collected.push_back({name, std::move(mix), r, tot});
+        }
+        for (const auto& s : folderSkipped)
+            std::printf("heddle-match: folder skip: %s\n", s.c_str());
+        if (collected.empty())
+            return fail("--folder yielded no usable audio files (skipped " +
+                        std::to_string(folderSkipped.size()) + "): " + a.folder);
+        // common fMax across folder + source: band edges must be identical
+        double minRate = srcRate;
+        for (const auto& ff : collected) minRate = std::min(minRate, ff.rate);
+        const double densFMax = std::min(20000.0, minRate * 0.49);
+        if (densFMax <= 20.0)
+            return fail("folder sample rates too low for the analysis bands (min " +
+                        std::to_string(minRate) + " Hz)");
+        scfgDens.sampleRate = (int)srcRate; // render-side features
+        scfgDens.fMax = densFMax;
+        std::vector<std::vector<double>> feats;
+        feats.reserve(collected.size());
+        for (const auto& ff : collected) {
+            heddle::mo::SpectrumConfig fc;
+            fc.sampleRate = (int)ff.rate; // own rate for the bin->Hz mapping
+            fc.fMax = densFMax;           // common band edges
+            if (fc.fMax <= fc.fMin) { folderSkipped.push_back(ff.name + " (rate too low for bands)"); continue; }
+            const auto norm = heddle::mo::normalizeRms(ff.mix, -18.0);
+            feats.push_back(heddle::mo::bandSpectrum(norm, fc));
+            folderUsed.push_back(ff.name);
+            folderRateMin = folderRateMin == 0.0 ? ff.rate : std::min(folderRateMin, ff.rate);
+            folderRateMax = std::max(folderRateMax, ff.rate);
+            folderSeconds += double(ff.frames) / ff.rate;
+        }
+        if (feats.empty())
+            return fail("--folder yielded no usable audio files after band setup (skipped " +
+                        std::to_string(folderSkipped.size()) + "): " + a.folder);
+        densityModel = heddle::mo::buildDensityModel(feats, a.densityK);
+        std::printf("heddle-match: folder '%s': %d file(s) used, %d skipped, rates %.0f-%.0f Hz, "
+                    "%.1f s total, k=%d (effective %d)\n",
+                    a.folder.c_str(), (int)folderUsed.size(), (int)folderSkipped.size(),
+                    folderRateMin, folderRateMax, folderSeconds, densityModel.k,
+                    std::min(densityModel.k, (int)folderUsed.size()));
+    }
 
     // ---- load the chain (once) ---------------------------------------------
     heddle::ChainConfig cfg;
@@ -314,27 +428,13 @@ int main(int argc, char** argv) {
     scfg.fMax = std::min(20000.0, srcRate * 0.49);
     if (scfg.fMax <= scfg.fMin) return fail("sample rate too low for the analysis bands");
 
-    auto mixdown = [](const std::vector<float>& planar, int ch, int64_t frames) {
-        std::vector<float> mix((size_t)frames, 0.0f);
-        const double inv = 1.0 / (double)ch;
-        for (int64_t f = 0; f < frames; ++f) {
-            double s = 0.0;
-            for (int c = 0; c < ch; ++c) s += planar[static_cast<size_t>(c) * (size_t)frames + f];
-            mix[(size_t)f] = float(s * inv);
-        }
-        return mix;
-    };
-    auto rmsOf = [](const std::vector<float>& v) {
-        if (v.empty()) return 0.0;
-        double s = 0.0;
-        for (float x : v) s += double(x) * x;
-        return std::sqrt(s / v.size());
-    };
-
-    const std::vector<float> refMix = mixdown(refData, refCh, refTotal);
+    // (mixdown/rmsOf are defined near the top - shared with the folder scan)
+    std::vector<float> refMix;
+    if (haveRef) refMix = mixdown(refData, refCh, refTotal);
+    const double refRms = haveRef ? rmsOf(refMix) : 0.0;
 
     struct EvalOut {
-        double cost = 0.0, cSpectral = 0.0, cDynamics = 0.0;
+        double cost = 0.0, cSpectral = 0.0, cDynamics = 0.0, cDensity = 0.0;
         std::vector<double> specRender, specRef;
         int evals = 0;
     };
@@ -408,22 +508,35 @@ int main(int argc, char** argv) {
                             cur->getReadPointer(c, 0), sizeof(float) * (size_t)n);
             pos += n;
         }
-        // measure: level-normalize the render to the reference's RMS (timbre-only cost)
+        // measure
         std::vector<float> rMix = mixdown(renderOut, width, srcTotal);
-        const double rmsR = rmsOf(rMix), rmsF = rmsOf(refMix);
-        if (rmsR > 1e-9 && rmsF > 1e-9) {
-            const double scale = rmsF / rmsR;
-            for (auto& x : rMix) x = float(double(x) * scale);
+        // density term FIRST, on the UNSCALED render (level-invariant by
+        // construction: both sides are -18 dBFS-normalized 24-band spectra)
+        if (haveFolder) {
+            const auto densNorm = heddle::mo::normalizeRms(rMix, -18.0);
+            const auto specDens = heddle::mo::bandSpectrum(densNorm, scfgDens);
+            out.cDensity = heddle::mo::knnMeanDistance(densityModel, specDens);
         }
-        const auto specR = heddle::mo::bandSpectrum(rMix, scfg);
-        const auto specF = heddle::mo::bandSpectrum(refMix, scfg);
-        const auto envR = heddle::mo::bandEnvelopes(rMix, scfg);
-        const auto envF = heddle::mo::bandEnvelopes(refMix, scfg);
-        out.cSpectral = heddle::mo::spectralDistance(specR, specF);
-        out.cDynamics = heddle::mo::envelopeDistance(envR, envF);
-        out.cost = a.wSpectrum * out.cSpectral + a.wDynamics * out.cDynamics;
-        out.specRender = specR;
-        out.specRef = specF;
+        if (haveRef) {
+            // level-normalize the render to the reference's RMS (timbre-only cost)
+            const double rmsR = rmsOf(rMix);
+            if (rmsR > 1e-9 && refRms > 1e-9) {
+                const double scale = refRms / rmsR;
+                for (auto& x : rMix) x = float(double(x) * scale);
+            }
+            const auto specR = heddle::mo::bandSpectrum(rMix, scfg);
+            const auto specF = heddle::mo::bandSpectrum(refMix, scfg);
+            const auto envR = heddle::mo::bandEnvelopes(rMix, scfg);
+            const auto envF = heddle::mo::bandEnvelopes(refMix, scfg);
+            out.cSpectral = heddle::mo::spectralDistance(specR, specF);
+            out.cDynamics = heddle::mo::envelopeDistance(envR, envF);
+            out.specRender = specR;
+            out.specRef = specF;
+        } else {
+            out.specRender = heddle::mo::bandSpectrum(rMix, scfg); // display-only
+        }
+        out.cost = a.wSpectrum * out.cSpectral + a.wDynamics * out.cDynamics
+                 + a.wDensity * out.cDensity;
         return out;
     };
 
@@ -438,10 +551,11 @@ int main(int argc, char** argv) {
     };
     EvalOut initial = evaluate(theta0);
 
-    std::printf("heddle-match: %d managed param(s), optimizer=%s seeds=%d, "
-                "initial cost %.4f (spectral %.4f, dynamics %.4f)\n",
-                (int)managed.size(), a.optimizer.c_str(), a.seeds,
-                initial.cost, initial.cSpectral, initial.cDynamics);
+    std::printf("heddle-match: %d managed param(s), optimizer=%s seeds=%d, initial cost %.4f",
+                (int)managed.size(), a.optimizer.c_str(), a.seeds, initial.cost);
+    if (haveRef) std::printf(" (spectral %.4f, dynamics %.4f)", initial.cSpectral, initial.cDynamics);
+    if (haveFolder) std::printf(" (density %.4f)", initial.cDensity);
+    std::printf("\n");
 
     if (a.optimizer != "compass" && a.optimizer != "cma")
         return fail("--optimizer must be 'compass' or 'cma'");
@@ -562,27 +676,76 @@ int main(int argc, char** argv) {
         std::time_t now = std::time(nullptr);
         char stamp[64];
         std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", std::localtime(&now));
+        // cost formula line (only the active terms)
+        std::string formula = "- cost = ";
+        bool firstTerm = false;
+        if (haveRef) {
+            formula += std::to_string(a.wSpectrum) + " * spectral + " +
+                       std::to_string(a.wDynamics) + " * dynamics";
+            firstTerm = true;
+        }
+        if (haveFolder) {
+            if (firstTerm) formula += " + ";
+            formula += std::to_string(a.wDensity) + " * density (kNN family membership)";
+        }
         f << "# heddle-match report\n\n"
           << "- generated: " << stamp << " (heddle-match " << HEDDLE_VERSION_STRING << ")\n"
           << "- source: " << a.source << " (" << srcRate << " Hz, " << srcCh << " ch, "
           << srcTotal << " frames)\n"
-          << "- reference: " << a.ref << " (" << refCh << " ch, " << refTotal << " frames)\n"
+          << (haveRef
+                  ? ("- reference: " + a.ref + " (" + std::to_string(refCh) + " ch, " +
+                     std::to_string(refTotal) + " frames)\n")
+                  : std::string("- reference: (none - density-only cost)\n"))
           << "- chain: " << a.chain << " (" << activeSlots.size() << " enabled slot(s))\n"
-          << "- cost = " << a.wSpectrum << " * spectral + " << a.wDynamics << " * dynamics\n"
-          << "- level policy: render RMS-normalized to the reference (timbre-only cost; "
-             "level is the trim's job - family R5)\n"
+          << formula << "\n"
+          << (haveRef
+                  ? std::string("- level policy: render RMS-normalized to the reference "
+                                "(timbre-only cost; level is the trim's job - family R5)\n")
+                  : std::string("- level policy: no reference; the density cost is "
+                                "level-invariant by construction (-18 dBFS both sides)\n"))
           << "- warmup: " << a.warmupSec << " s of silence per evaluation (state determinism "
-             "caveat: plugins with long memories may show evaluation noise)\n\n"
-          << "## Managed parameters\n\n"
+             "caveat: plugins with long memories may show evaluation noise)\n\n";
+        if (haveFolder) {
+            const int effK = std::min(densityModel.k, (int)folderUsed.size());
+            f << "## Sound family (folder mode)\n\n"
+              << "- folder: " << a.folder << "\n"
+              << "- files used: " << folderUsed.size() << ", skipped: " << folderSkipped.size()
+              << ", k requested: " << densityModel.k << ", k effective: " << effK << "\n"
+              << "- sample rates: ";
+            if (folderRateMin > 0.0 && std::fabs(folderRateMin - folderRateMax) > 1e-6)
+                f << folderRateMin << " - " << folderRateMax;
+            else
+                f << folderRateMin;
+            f << " Hz, " << folderSeconds << " s total\n"
+              << "- features: 24 log bands, 20 - " << scfgDens.fMax << " Hz (common fMax = "
+                 "min(20 kHz, 0.49 x lowest rate)); each file RMS-normalized to -18 dBFS\n";
+            for (size_t i = 0; i < folderUsed.size(); ++i) f << "  - used: " << folderUsed[i] << "\n";
+            for (size_t i = 0; i < folderSkipped.size(); ++i) f << "  - skipped: " << folderSkipped[i] << "\n";
+            f << "\n";
+        }
+        f << "## Managed parameters\n\n"
           << "| slot | param | theta0 | theta_best |\n|---|---|---|---|\n";
         for (size_t i = 0; i < managed.size(); ++i)
             f << "| " << managed[i].slotId << " | " << managed[i].name << " | "
               << theta0[i] << " | " << bestTheta[i] << " |\n";
-        f << "\n## Cost\n\n"
-          << "| | spectral | dynamics | total |\n|---|---|---|---|\n"
-          << "| initial | " << initial.cSpectral << " | " << initial.cDynamics << " | " << initial.cost << " |\n"
-          << "| final | " << finalEv.cSpectral << " | " << finalEv.cDynamics << " | " << finalEv.cost << " |\n\n"
-          << "evaluations: " << evalCount << " (budget " << a.maxEvals << " total, "
+        f << "\n## Cost\n\n";
+        if (haveRef && haveFolder)
+            f << "| | spectral | dynamics | density | total |\n|---|---|---|---|---|\n"
+              << "| initial | " << initial.cSpectral << " | " << initial.cDynamics << " | "
+              << initial.cDensity << " | " << initial.cost << " |\n"
+              << "| final | " << finalEv.cSpectral << " | " << finalEv.cDynamics << " | "
+              << finalEv.cDensity << " | " << finalEv.cost << " |\n\n";
+        else if (haveFolder)
+            f << "| | density | total |\n|---|---|---|\n"
+              << "| initial | " << initial.cDensity << " | " << initial.cost << " |\n"
+              << "| final | " << finalEv.cDensity << " | " << finalEv.cost << " |\n\n";
+        else
+            f << "| | spectral | dynamics | total |\n|---|---|---|---|\n"
+              << "| initial | " << initial.cSpectral << " | " << initial.cDynamics << " | "
+              << initial.cost << " |\n"
+              << "| final | " << finalEv.cSpectral << " | " << finalEv.cDynamics << " | "
+              << finalEv.cost << " |\n\n";
+        f << "evaluations: " << evalCount << " (budget " << a.maxEvals << " total, "
           << ocfg.maxEvals << " per seed)\n"
           << "startStep " << a.startStep << ", minStep " << a.minStep << "\n\n"
           << "## Optimization\n\n"
@@ -606,17 +769,28 @@ int main(int argc, char** argv) {
         } else {
             f << "- not computed (--rank-samples 0); the per-seed costs above are the only spread evidence\n";
         }
-        f << "\n## Per-band spectrum (dB, 24 log bands)\n\n"
-          << "| band | reference | rendered | delta |\n|---|---|---|---|\n";
-        for (size_t b = 0; b < finalEv.specRef.size(); ++b)
-            f << "| " << b << " | " << finalEv.specRef[b] << " | " << finalEv.specRender[b]
-              << " | " << (finalEv.specRender[b] - finalEv.specRef[b]) << " |\n";
+        f << "\n## Per-band spectrum (dB, 24 log bands)\n\n";
+        if (haveRef) {
+            f << "| band | reference | rendered | delta |\n|---|---|---|---|\n";
+            for (size_t b = 0; b < finalEv.specRef.size(); ++b)
+                f << "| " << b << " | " << finalEv.specRef[b] << " | " << finalEv.specRender[b]
+                  << " | " << (finalEv.specRender[b] - finalEv.specRef[b]) << " |\n";
+        } else {
+            f << "(no reference - rendered spectrum shown; levels are the render's own)\n\n"
+              << "| band | rendered |\n|---|---|\n";
+            for (size_t b = 0; b < finalEv.specRender.size(); ++b)
+                f << "| " << b << " | " << finalEv.specRender[b] << " |\n";
+        }
         f << "\n## Caveats\n\n"
           << "- Feature-space validity is a PROXY: spectra + envelopes miss saturation, "
              "stereo width and transient character (family risk register).\n"
-          << "- The search is LOCAL (compass descent): the report states starts and "
+          << "- The search is LOCAL (compass descent / CMA-ES): the report states starts and "
              "convergence, never a global optimum.\n"
-          << "- v0: single reference file, static params only, stereo-downmix analysis.\n";
+          << "- v0: static params only, stereo-downmix analysis.\n";
+        if (haveFolder)
+            f << "- family membership is a kNN PROXY on 24-band spectra (F3 v0): folder "
+                 "envelopes/dynamics are not yet in the cost; MP3/AAC/OGG need conversion "
+                 "(no decoder in the product path).\n";
     }
 
     std::printf("heddle-match: wrote %s, %s, %s\n", a.out.c_str(), a.json.c_str(), a.report.c_str());
