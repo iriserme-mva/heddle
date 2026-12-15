@@ -3,6 +3,48 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.41 shipped: display-path relay + UI-edit->DSP relay (2026-12-15)
+
+- ✅ **0.1.41 (`1d06ef3`) shipped** — MSI 27,303,936 B, 7z 20,370,991 B
+  sha `0660415b5ae764c8…`, emailed (probe→IMAP→Sent verified), dark
+  0 errors, preserve 30/30, 3150/3150 assertions, apply+sidecar+repro
+  ALL PASS. User decision: "not sure about parity fields. Lets
+  implement both fixes!" — built without waiting for the 0.1.40 field
+  verdict (0.1.40 content is a superset inside).
+- **Fix 1 — the DISPLAY path** (the user's "there is for sure another
+  mechanism" hunch, SDK-confirmed): queue feeds the DSP; the plugin GUI
+  reads the CONTROLLER store; `setParamNormalized` is the spec'd
+  host→GUI lever ("update the according GUI element(s) only!", no echo).
+  `resolveRaw` QIs the component for `IEditController` (same order as
+  JUCE's fetchController; owned QI reference, released in releaseRaw,
+  moved with the slot). `relayParamDisplay` fires per scheduled set
+  (target value, message thread) + per restored value. Field probes:
+  startup `ctrl: slot '<name>' edit-controller QI=ok/none` per slot,
+  CPU-STATS `dispRelay=`. If FabFilter's controller is a SEPARATE
+  object (QI=none) the relay is a no-op → fallback = tiny JUCE
+  accessor patch (scoped in tasks/00032, not built).
+- **Fix 2 — UI edits reach the DSP**: JUCE's performEdit handler caches
+  edits for its own processAudio, which raw slots bypass → knobs turned
+  in chain editors never moved the sound. refreshModel now detects
+  external change by MIRROR MOVEMENT (`prevMirror_` per slot/param):
+  moved + drift → model catch-up + OSC /change notify + hard-snap
+  queue set. Cleared on reset/apply.
+- **Latent bug fixed en route**: for non-reporting plugins the model
+  was reverted to load-time values after every ramp (the drift-vs-model
+  check clobbered it with the stationary stale mirror) — root cause of
+  sidecars saving load-time values. The movement gate kills it.
+- **Ship tooling**: provenance-guard deadlock fixed — when the rebuild
+  returns rc=0 (cmake's graph satisfied) the guard now refreshes mtimes
+  of graph-true binaries instead of hard-failing (a version bump
+  rewrites control_plugin.cpp, which host/render/proxy/loader never
+  compile; the PE version self-heal remains the content-level
+  guarantee). Commit `1d06ef3`.
+- **Awaiting field verdict**: `ctrl:` QI status, `dispRelay=` climb,
+  `relay=` (does FabFilter report at all?), `params:` id space.
+- **Next batch (0.1.42)**: task 00031 slot dropdown — D1 rename [full]
+  → raw, D2 unified slot dropdown (slot-<N>.json, in-use glyphs),
+  D3 name-based chain configs (`<chainName>.json`).
+
 ## 0.1.40 shipped: JUCE call parity completion + rack config fixes (2026-12-15)
 
 - ✅ **0.1.40 (`03fe289`) shipped** — MSI 27,295,744 B, 7z 20,357,742 B
