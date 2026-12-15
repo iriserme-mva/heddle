@@ -1,6 +1,6 @@
 # 00031 — slot dropdown (unified) + raw-mode rename + name-based chain configs
 
-Status: PLANNED — user design decisions confirmed 2026-12-14 (his reply
+Status: IMPLEMENTED in 0.1.42 (`a4cbd7f`, 2026-12-15) — user design decisions confirmed 2026-12-14 (his reply
 to the field-round analysis): "at least lets rename [full] to raw",
 "slot drop down - why 0 is treated differently? lets unify, used means
 something is saved", "lets maby have one per registered name, so they
@@ -60,14 +60,14 @@ are easy to resolve by name". Build on his go.
       fallback; first save writes slot-0.json). Refresh glyphs on popup
       open + after saves. Selection -> existing slotParam_ path
       (VST3-persisted per project).
-- [ ] T2 **Raw-mode rename + diagnosis** (D1): mode "full" -> "raw"
+- [x] T2 **Raw-mode rename + diagnosis** (host-side unknown-address logging already existed since 0.1.34: `warnedUnknownAddr_`, once per address) (D1): mode "full" -> "raw"
       (UI label + status text; proxy.cpp/parse accept legacy "full" =
       "raw"; engine behavior unchanged). Status line names the trap:
       `raw (passthrough - routes inactive)`. HOST logs unknown OSC
       addresses rate-limited (`osc: unknown address '/fader1' (x12)`,
       once per unique address per run) so a raw misconfig is visible in
       the host log instead of silent (this round's exact confusion).
-- [ ] T3 **Name-based chain configs** (D3): launchChainHost + onSave
+- [x] T3 **Name-based chain configs** (D3): launchChainHost + onSave
       write `configs\host\<sanitized chainName>.json` (sanitized:
       <>:"/\|*? and control chars -> '_'; spaces kept), overwritten per
       launch - one file per registered name, resolving by the same name

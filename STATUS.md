@@ -3,6 +3,51 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.42 shipped: accessor display relay + 4 Hz throttle + 00031 batch (2026-12-15)
+
+- ✅ **0.1.42 (`a4cbd7f`) shipped** — 7z 20371703 B sha `5537b458bff6467c…`,
+  emailed (probe→IMAP→Sent verified), dark 0 errors, preserve 30/30,
+  3150/3150 assertions, apply+sidecar+repro ALL PASS.
+- **Field verdict on 0.1.41** (user's log): `QI=none` for BOTH ProQ3 and
+  MAutoPitch → separate-controller plugins → the scoped fallback became
+  the critical path: **JUCE accessor patch** (`host/juce-heddle-editcontroller.patch`,
+  applied by hand to _deps + via FetchContent PATCH_COMMAND for fresh
+  fetches/CI; round-trip verified byte-identical). Exposes
+  `VST3PluginInstance::editController` — the instance JUCE's initialise()
+  created and the editor is bound to (borrowed; JUCE owns it). **Local
+  proof**: apply harness logs `ctrl: slot 'ctl' edit-controller
+  accessor=ok (JUCE-created, borrowed)` — HeddleControl is in the same
+  separate-controller situation as FabFilter.
+- **4 Hz throttle (user: "gate to 4Hz or smth")**: noteParamDisplay
+  records the latest target per (slot,param); flushParamDisplays sends
+  ≤1 update/param/250 ms; FAILED relays stay dirty and retry in-window
+  (restore values noted before audio start are never dropped); the
+  FINAL value of every stream always lands.
+- **Timing artifact found + fixed**: the ctrl log ran at startup BEFORE
+  resolveRaw (config summary precedes audio start) → always pre-
+  resolution state. Moved to a refreshModel one-shot gated on
+  hasRawProcessor (the reliable "resolveRaw ran" signal). NOTE: 0.1.41's
+  relay BEHAVIOR still proved FabFilter's QI truly null (display stayed
+  frozen while the relay machinery ran) — only the log line was an
+  artifact.
+- **refreshModel split from guiPull**: drift detection (UI-edit→DSP
+  relay, phantom gate, ctrl one-shot) now runs ungated at 10 Hz — plugin
+  edits happen in EDITOR windows independent of the main window; guiPull
+  keeps the 0.1.27 gate (the 95%-core lesson).
+- **00031 batch**: T1 unified slot dropdown (ComboBox 0..99, ●/○
+  used-glyphs, slot-0.json like all others, legacy settings_control.json
+  read-only slot-0 fallback); T2 mode "full"→"raw" (fromJson normalizes;
+  validate—const—accepts both names; status "passthrough - routes
+  inactive"); T3 name-based chain configs (`<sanitized chainName>.json`,
+  overwritten per launch; empty name → chain-<prefix>.json fallback).
+- **JUCE fork API notes** (this JUCE build): ComboBox has NO onChoice /
+  setItemName — use the public `onChange` member and `setText(newText,
+  itemId)`; String has NO setCharacter/preallocateLength; `"chain-" +
+  c_str()` is POINTER ARITHMETIC (wrap in juce::String).
+- **Awaiting field verdict**: Pro-Q3 `ctrl: accessor=ok` + `dispRelay=`
+  climb + whether the controls MOVE. If accessor=ok but dispRelay=0,
+  setParamNormalized refuses → next clue.
+
 ## 0.1.41 shipped: display-path relay + UI-edit->DSP relay (2026-12-15)
 
 - ✅ **0.1.41 (`1d06ef3`) shipped** — MSI 27,303,936 B, 7z 20,370,991 B
