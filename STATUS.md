@@ -3,6 +3,40 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.40 shipped: JUCE call parity completion + rack config fixes (2026-12-15)
+
+- ✅ **0.1.40 (`03fe289`) shipped** — MSI 27,295,744 B, 7z 20,357,742 B
+  sha `90a1eaa14831…`, emailed (probe→IMAP→Sent verified), dark 0,
+  preserve 30/30, 84/84 tests, repro+sidecar+apply ALL PASS.
+- **Field report 1 — the Melda/Pro-Q3 differential** (user): Melda
+  (JUCE-MADE) GUIs follow the OSC queue live; Pro-Q3 (native) display
+  stays frozen while its audio/meters move. Reading: queue delivery +
+  application are correct on both; the difference is the plugin-side GUI
+  feedback architecture — JUCE's wrapper turns queues into internal
+  parameter events (host-independent), FabFilter's native display
+  depends on call fields where we still differed from a real DAW.
+  **0.1.40 closes the last structural deltas** (verified against JUCE's
+  processAudio field-by-field): `NullEventList` — valid empty
+  inputEvents/outputEvents (were nullptr); inputParameterChanges always
+  a valid object (was nullptr when idle). If Pro-Q3's display still
+  freezes, it's FabFilter-internal — and the built-in probes settle it:
+  `params:` id-space line (0.1.38+) + CPU-STATS `relay=` counter
+  (0.1.39+; climbing = FabFilter reports through the output channel).
+- **Field report 2 — config naming** (user): "if config is saved, the old
+  hash name is still preserved, and last loaded is also not the saved
+  one." Root cause: every Start wrote a fresh `chain-heddle.<random>.json`
+  AND clobbered `lastConfig` with it; artifacts accumulated forever.
+  **Fixes**: Start no longer touches lastConfig (stays the user's
+  saved/loaded file); `sweepLaunchArtifacts()` after every confirmed
+  spawn deletes stale `chain-heddle.????????.json` artifacts (exactly-8-
+  char pattern — name-keyed sidecars and user saves never match; 2-minute
+  grace window protects concurrent launches; current file always kept).
+  Host consumes the cfg once at startup (host_main parseFile) — deletion
+  is always safe. Existing hash clutter sweeps on the next Start.
+- Open: which version the Melda finding was on (0.1.38 vs 0.1.39) — the
+  next field log's relay=/params: lines answer it. 00031 UX batch
+  (name-based chain configs UI, slot dropdown, mode rename) still queued.
+
 ## 0.1.39 shipped: outputParameterChanges — the audio already worked; the feedback channel was missing (2026-12-15)
 
 - ✅ **0.1.39 (`cbdbd8b`) shipped** — MSI 27,279,360 B, 7z 20,353,808 B
