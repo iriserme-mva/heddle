@@ -158,3 +158,37 @@ MO feature (foundation + 00035) is under construction.
 desktop/agent runtimes speak MCP natively; the server should be transport-
 agnostic (stdio default, SSE/HTTP optional) so any client (including a
 headless Hermes profile) can attach.
+
+## Revision R2 (user, 2026-12-15): MCP hosting moves INTO HeddleControl
+
+Decision: the MCP server's starting and dispatching are built into the
+**control** component - no standalone heddle-mcp product binary. R1's
+"standalone sibling" is superseded; the shape becomes:
+
+- **Dispatch = shared library code**: tool schema -> OSC packet -> result
+  collection. Lives with the MO module (core/ or a small shared lib), not
+  in any one binary - reusable by every transport.
+- **Listener = control's localhost HTTP/SSE thread**: started/stopped by
+  a persisted settings toggle; bound 127.0.0.1 only; scope token per
+  session; file access confined to Heddle home + explicit paths.
+  Transport caveat (honest): a VST3 inside a DAW cannot be stdio-launched
+  by an MCP client (the DAW loads it; no pipes exist) - HTTP/SSE is the
+  only transport that works in-plugin. Clients that require stdio attach
+  through an OPTIONAL ~100-line shim process (pure transport bridge,
+  stdio <-> localhost HTTP) - a shim, not a second server.
+- **The plumbing already exists in control**: registry-based host
+  discovery (the repopulate path - "list hosts" is free), OSC forwarding
+  (tool ops are sends), and /reply/* collection (hosts already answer -
+  the 0.1.36 control.log proved the reply path). The MCP layer is schema
+  + listener + mapping onto those, nothing more.
+- **Lifecycle**: the listener lives with the control instance - DAW open
+  = agent surface alive; DAW closed = surface gone. That is correct
+  scoping for a studio rig (the chain only exists while the DAW runs).
+- **The named trade-off**: a listener/dispatch bug now crashes the DAW
+  process instead of a sidecar. Mitigations: minimal listener thread,
+  parsing strictly in the tested shared library, kill-switch toggle,
+  127.0.0.1-only bind. User chose integration over isolation (2026-12-15)
+  - recorded, not relitigated.
+- Open question 5 (transport) resolved accordingly: stdio via shim,
+  HTTP/SSE native in control; the shared dispatch library is
+  transport-agnostic either way.
