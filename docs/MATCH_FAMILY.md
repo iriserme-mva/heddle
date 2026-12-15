@@ -334,3 +334,28 @@ the spread, never implying a global optimum.
 - Renders cost time: each likelihood evaluation = one E1 pass (batch,
   hours-scale for thorough searches; the sampler's overnight budget
   covers it).
+
+## Decisions R7 (user, 2026-12-15 17:2x): GO - "All good for me! Run with it!"
+
+Every recommended default confirmed in one pass:
+1. Build order CONFIRMED; foundation build STARTED (F1+F2 in core/,
+   namespace `heddle::mo`, pure C++ + tests).
+2. 00033 FOLDED into 00035 - it becomes "offline match + live capture
+   mode", not a separate task (00033 doc stays as the design record).
+3. 00035 defaults CONFIRMED: different-take/statistical matching;
+   equal spectral/dynamics weights (CLI-tunable); no dithering; fixed
+   Pro-MB bands in v1 (band-count variants only in --explore mode).
+4. 00034 defaults CONFIRMED: exactly 3 states (engine generalizes to
+   N later); faders first, x/y pad later; managed set auto-detected.
+5. 00036 seeds CONFIRMED: mix - the user's presets PRIMARY (they carry
+   the taste), plus factory sounds and morph states; provenance recorded.
+6. 00037 defaults CONFIRMED: file-based hum capture first; bass mapping
+   first; one mapping rule per axis direction (user-tunable constants).
+7. Licensing/harness: develop + CI against JUCE-made plugins on the dev
+   box; the user's machine is the Pro-Q3/Pro-MB verification target
+   (commercial demos unsuitable for unattended batches - nag dialogs).
+8. "Consolas" RTF title leak: fix in the next MSI.
+9. STILL OPEN (user's call, gates X1/sampler only): the genre corpus -
+   which genre, where the tracks come from.
+10. 0.1.43 field verification (idle CPU-STATS) still pending on the
+    user's machine - orthogonal to the family build.

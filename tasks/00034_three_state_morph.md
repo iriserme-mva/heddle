@@ -94,3 +94,9 @@ requirements from the user:
    allowlist?
 4. Does M4 (exact linearization via the 00033 matcher) ride along, or is
    v1+verification enough?
+
+## Decisions (user, 2026-12-15; family R7): defaults CONFIRMED
+
+- Exactly 3 states (engine generalizes to N later): CONFIRMED.
+- Faders first, x/y pad later: CONFIRMED.
+- Managed set auto-detected (no allowlist): CONFIRMED.

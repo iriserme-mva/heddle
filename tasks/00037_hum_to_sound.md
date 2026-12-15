@@ -101,3 +101,9 @@ curves) generates curves in the same space; every proposal is bounded by
 theta = P_V(theta_0 + sum z_i v_i). No abstract latent coordinates
 anywhere in the hum path - the gesture steers directions in the allowed
 parameter space, directly.
+
+## Decisions (user, 2026-12-15; family R7): defaults CONFIRMED
+
+- File-based hum capture first (DAW-recorded take): CONFIRMED.
+- Bass mapping first: CONFIRMED.
+- One mapping rule per axis direction, user-tunable constants: CONFIRMED.

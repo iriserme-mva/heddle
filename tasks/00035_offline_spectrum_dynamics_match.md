@@ -109,3 +109,13 @@ distance to the target(s), saves top candidates (params + WAVs + ranked
 report). Each variant = one render pass, so exploration is cheap by
 construction. (Family doc R3: MCP deferred; the CLI is the agent surface
 for offline work - a shell-capable agent drives this mode directly.)
+
+## Decisions (user, 2026-12-15; family R7): defaults CONFIRMED + absorbs 00033
+
+- Different-take/statistical matching: CONFIRMED (default).
+- Equal spectral/dynamics weights, CLI-tunable: CONFIRMED.
+- No dithering: CONFIRMED.
+- Fixed Pro-MB bands in v1; band-count variants only in --explore mode:
+  CONFIRMED.
+- 00033 FOLDED in: this task gains the live capture mode (ring-tap
+  window + one-shot fit-and-apply) alongside offline matching.

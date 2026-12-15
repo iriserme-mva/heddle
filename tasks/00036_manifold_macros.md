@@ -239,3 +239,10 @@ re-PCA the cloud around the current position when travel accumulates, so
 directions stay on the manifold; UMAP is diagnostic-only. The X4 live
 surface, E4 input constraint, per-island linearity/volume constraints and
 the X2 sampler are unchanged - they all feed or bound this one equation.
+
+## Decisions (user, 2026-12-15; family R7)
+
+- Seeds: CONFIRMED as a mix - the user's presets PRIMARY, plus factory
+  sounds and morph states; walk provenance recorded.
+- STILL OPEN (gates X1/sampler only): genre corpus - which genre, where
+  the tracks come from (user's call).

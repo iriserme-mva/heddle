@@ -66,3 +66,11 @@ restarts, and stays phone-nudgeable — no import/export dance.
 2. Match target: full chain (v1) vs Pro-Q3-only isolation?
 3. Surface: OSC commands only (v1) vs a rack "MATCH" button + progress UI?
 4. Band budget: fit to the bands already enabled in Pro-Q3, or a fixed count?
+
+## DECISION (user, 2026-12-15; family R7): FOLDED into 00035
+
+"Run with it" on the family recommendations: 00033 becomes a MODE of
+00035 - offline match (files) + live capture mode (ring-tap window +
+one-shot fit-and-apply). This task remains as the design record for the
+capture layer (P1 ring-tap windows) and the matcher notes (P2 -> family
+F1/F2 foundation); no separate build. See docs/MATCH_FAMILY.md R7.
