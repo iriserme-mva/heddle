@@ -20,6 +20,8 @@ add_library(heddle_core STATIC
     core/src/osc_io.cpp
     core/src/ring.cpp
     core/src/proxy.cpp
+    core/src/mo_analysis.cpp
+    core/src/mo_fitting.cpp
 )
 set_target_properties(heddle_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(heddle_core PUBLIC
@@ -44,6 +46,8 @@ add_executable(heddle_core_tests
   core/tests/test_ring.cpp
   core/tests/test_proxy.cpp
   core/tests/test_paths.cpp
+  core/tests/test_mo_analysis.cpp
+  core/tests/test_mo_fitting.cpp
 )
 target_link_libraries(heddle_core_tests PRIVATE heddle_core)
 target_include_directories(heddle_core_tests PRIVATE third_party/doctest)

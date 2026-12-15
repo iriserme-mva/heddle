@@ -1,0 +1,268 @@
+// F1 analysis core tests (match-family foundation; docs/MATCH_FAMILY.md R7).
+// Deterministic: seeded RNG + synthetic signals; tolerance-based assertions.
+#include "heddle/mo_analysis.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <numeric>
+#include <random>
+#include <stdexcept>
+#include <vector>
+
+namespace mo = heddle::mo;
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kFs = 44100.0;
+
+std::vector<float> sine(double freqHz, size_t n, double amp = 0.5) {
+    std::vector<float> x(n);
+    for (size_t i = 0; i < n; ++i)
+        x[i] = static_cast<float>(amp * std::sin(2.0 * kPi * freqHz * double(i) / kFs));
+    return x;
+}
+
+std::vector<float> noise(size_t n, unsigned seed = 42) {
+    std::mt19937 g(seed);
+    std::uniform_real_distribution<float> d(-1.0f, 1.0f);
+    std::vector<float> x(n);
+    for (auto& v : x) v = d(g);
+    return x;
+}
+
+double rmsDbOf(const std::vector<float>& x) {
+    if (x.empty()) return -240.0;
+    double s = 0;
+    for (float v : x) s += double(v) * v;
+    const double rms = std::sqrt(s / x.size());
+    return rms > 1e-9 ? 20.0 * std::log10(rms) : -240.0;
+}
+
+int bandContaining(double f, const mo::SpectrumConfig& cfg) {
+    if (f <= cfg.fMin) return 0;
+    const double t = std::log(f / cfg.fMin) / std::log(cfg.fMax / cfg.fMin);
+    const long k = static_cast<long>(t * cfg.bands);
+    return static_cast<int>(std::min(std::max(k, 0L), static_cast<long>(cfg.bands - 1)));
+}
+
+} // namespace
+
+TEST_CASE("mo::fft: Parseval energy conservation") {
+    const auto x = noise(1024, 1);
+    double e1 = 0;
+    for (float v : x) e1 += double(v) * v;
+    std::vector<std::complex<double>> buf(x.begin(), x.end());
+    const auto X = mo::fft(std::move(buf));
+    double e2 = 0;
+    for (const auto& c : X) e2 += std::norm(c);
+    e2 /= 1024.0;
+    REQUIRE(e1 > 0);
+    CHECK(std::fabs(e2 - e1) / e1 < 1e-9);
+}
+
+TEST_CASE("mo::fft: integer-cycle sine peaks at its bin") {
+    constexpr int n = 4096;
+    constexpr int k0 = 93;
+    const double f = k0 * kFs / n; // exactly k0 cycles per window
+    const auto x = sine(f, n, 1.0);
+    std::vector<std::complex<double>> buf(static_cast<size_t>(n));
+    for (int i = 0; i < n; ++i) buf[static_cast<size_t>(i)] = {double(x[static_cast<size_t>(i)]), 0.0};
+    const auto X = mo::fft(std::move(buf));
+    int argmax = 0;
+    double best = -1.0;
+    for (int k = 0; k <= n / 2; ++k) {
+        const double m = std::abs(X[static_cast<size_t>(k)]);
+        if (m > best) { best = m; argmax = k; }
+    }
+    CHECK(argmax == k0);
+    CHECK(best > 1000.0 * std::abs(X[5]));
+}
+
+TEST_CASE("mo::hannWindow: zero at edges, one at center") {
+    const auto w = mo::hannWindow(8);
+    REQUIRE(w.size() == 8u);
+    CHECK(w[0] < 1e-12);
+    CHECK(std::fabs(w[4] - 1.0) < 1e-12);
+    CHECK(w[7] > 0.0);
+    CHECK(w[7] < 0.15);
+}
+
+TEST_CASE("mo::bandSpectrum: white noise is ~flat across log bands") {
+    mo::SpectrumConfig cfg;
+    cfg.fftSize = 8192;
+    cfg.bands = 12;
+    cfg.fMin = 30.0;
+    cfg.fMax = 16000.0;
+    const auto x = noise(32 * 8192, 7);
+    const auto sp = mo::bandSpectrum(x, cfg);
+    REQUIRE(sp.size() == 12u);
+    const double mn = *std::min_element(sp.begin(), sp.end());
+    const double mx = *std::max_element(sp.begin(), sp.end());
+    CHECK(mx - mn < 2.5);
+}
+
+TEST_CASE("mo::bandSpectrum: a tone lands in its band; far bands attenuated") {
+    mo::SpectrumConfig cfg; // default: 4096, 24 bands, 20..20k
+    const auto x = sine(1000.0, 8192 * 4, 0.5);
+    const auto sp = mo::bandSpectrum(x, cfg);
+    REQUIRE(sp.size() == 24u);
+    const int pk = bandContaining(1000.0, cfg);
+    REQUIRE(pk == 13);
+    int argmax = 0;
+    double best = -1e300;
+    for (size_t i = 0; i < sp.size(); ++i)
+        if (sp[i] > best) { best = sp[i]; argmax = static_cast<int>(i); }
+    CHECK(argmax == pk);
+    const int low = bandContaining(100.0, cfg);
+    const int high = bandContaining(8000.0, cfg);
+    CHECK(sp[static_cast<size_t>(pk)] - sp[static_cast<size_t>(low)] > 20.0);
+    CHECK(sp[static_cast<size_t>(pk)] - sp[static_cast<size_t>(high)] > 20.0);
+}
+
+TEST_CASE("mo::bandSpectrum: invalid config throws") {
+    mo::SpectrumConfig bad;
+    bad.fftSize = 1000; // not a power of two
+    CHECK_THROWS_AS(mo::bandSpectrum(sine(1000.0, 4096), bad), std::invalid_argument);
+    mo::SpectrumConfig bad2;
+    bad2.fMin = 20000.0;
+    bad2.fMax = 100.0; // fMax <= fMin
+    CHECK_THROWS_AS(mo::bandSpectrum(sine(1000.0, 4096), bad2), std::invalid_argument);
+}
+
+TEST_CASE("mo::normalizeRms: hits target, preserves shape") {
+    const auto x = noise(4096, 3);
+    const auto y = mo::normalizeRms(x, -20.0);
+    REQUIRE(y.size() == x.size());
+    CHECK(rmsDbOf(y) > -20.05);
+    CHECK(rmsDbOf(y) < -19.95);
+    size_t m = 0;
+    double bv = -2.0;
+    for (size_t i = 0; i < x.size(); ++i)
+        if (double(x[i]) > bv) { bv = double(x[i]); m = i; }
+    size_t my = 0;
+    double bvy = -2.0;
+    for (size_t i = 0; i < y.size(); ++i)
+        if (double(y[i]) > bvy) { bvy = double(y[i]); my = i; }
+    CHECK(m == my);
+    const double scale = double(y[m]) / double(x[m]);
+    CHECK(std::fabs(scale) > 0.0);
+    for (size_t i = 0; i < x.size(); i += 97)
+        CHECK(std::fabs(double(y[i]) - double(x[i]) * scale) < 1e-4);
+    CHECK(mo::normalizeRms({}, -20.0).empty());
+}
+
+TEST_CASE("mo::spectralDistance: metric properties") {
+    std::mt19937 g(5);
+    std::uniform_real_distribution<double> u(0.0, 1.0);
+    auto rnd = [&]() {
+        std::vector<double> v(24);
+        for (auto& d : v) d = u(g);
+        return v;
+    };
+    const auto a = rnd(), b = rnd(), c = rnd();
+    CHECK(mo::spectralDistance(a, a) < 1e-12);
+    CHECK(mo::spectralDistance(a, b) == mo::spectralDistance(b, a));
+    CHECK(mo::spectralDistance(a, c) <= mo::spectralDistance(a, b) + mo::spectralDistance(b, c) + 1e-12);
+    CHECK_THROWS_AS(mo::spectralDistance(a, std::vector<double>(5)), std::invalid_argument);
+}
+
+TEST_CASE("mo::envelopeDistance / profileDistance: identities and contracts") {
+    const std::vector<std::vector<double>> e1 = {{-10.0, -20.0}, {-12.0, -18.0}, {-11.0, -19.0}};
+    CHECK(mo::envelopeDistance(e1, e1) < 1e-12);
+    // different frame counts: symmetric resample path, finite result
+    const std::vector<std::vector<double>> e2 = {{-10.0, -20.0}, {-11.0, -19.0}};
+    const double d = mo::envelopeDistance(e1, e2);
+    CHECK(std::isfinite(d));
+    CHECK(d >= 0.0);
+    CHECK(mo::envelopeDistance(e1, e2) == mo::envelopeDistance(e2, e1));
+    CHECK(mo::envelopeDistance({}, {}) < 1e-12);
+    CHECK_THROWS_AS(mo::envelopeDistance(e1, std::vector<std::vector<double>>{{1.0}}), std::invalid_argument);
+
+    mo::LevelProfile pa;
+    pa.levelCentersDb = {-20.0, -10.0};
+    pa.gainsDb = {{1.0, 2.0}, {3.0, 4.0}};
+    const mo::LevelProfile pb = pa;
+    CHECK(mo::profileDistance(pa, pb) < 1e-12);
+    mo::LevelProfile pc;
+    pc.levelCentersDb = {-19.0, -10.0}; // centers differ -> invalid
+    pc.gainsDb = {{1.0, 2.0}, {3.0, 4.0}};
+    CHECK_THROWS_AS(mo::profileDistance(pa, pc), std::invalid_argument);
+}
+
+TEST_CASE("mo::bandEnvelopes: constant tone flat; AM tone follows the modulation") {
+    mo::SpectrumConfig cfg; // default 4096
+    const auto flat = sine(1000.0, static_cast<size_t>(kFs), 0.5);
+    const auto env = mo::bandEnvelopes(flat, cfg);
+    REQUIRE(!env.empty());
+    REQUIRE(env[0].size() == 24u);
+    const int pk = bandContaining(1000.0, cfg);
+    double mn = 1e300, mx = -1e300;
+    for (size_t f = 2; f + 2 < env.size(); ++f) { // skip zero-padded edge frames
+        mn = std::min(mn, env[f][static_cast<size_t>(pk)]);
+        mx = std::max(mx, env[f][static_cast<size_t>(pk)]);
+    }
+    CHECK(mx - mn < 0.5);
+
+    // 100%-depth 5 Hz AM on the same tone
+    const size_t n = static_cast<size_t>(kFs);
+    std::vector<float> am(n);
+    for (size_t i = 0; i < n; ++i) {
+        const double t = double(i) / kFs;
+        am[i] = static_cast<float>(0.5 * (1.0 + std::sin(2.0 * kPi * 5.0 * t)) *
+                                   std::sin(2.0 * kPi * 1000.0 * t));
+    }
+    const auto env2 = mo::bandEnvelopes(am, cfg);
+    REQUIRE(env2.size() == env.size()); // same framing
+    std::vector<double> vals;
+    for (size_t f = 2; f + 2 < env2.size(); ++f)
+        vals.push_back(env2[f][static_cast<size_t>(pk)]);
+    REQUIRE(vals.size() >= 10u);
+    std::sort(vals.begin(), vals.end());
+    const size_t k = vals.size() / 5;
+    double bot = 0, top = 0;
+    for (size_t i = 0; i < k; ++i) { bot += vals[i]; top += vals[vals.size() - 1 - i]; }
+    bot /= double(k);
+    top /= double(k);
+    CHECK(top - bot > 6.0);
+}
+
+TEST_CASE("mo::gainProfiles: uniform 2x gain reads +6 dB everywhere") {
+    mo::SpectrumConfig cfg;
+    const auto in = noise(44100, 11);
+    std::vector<float> out(in.size());
+    for (size_t i = 0; i < in.size(); ++i) out[i] = in[i] * 2.0f;
+    const auto p = mo::gainProfiles(in, out, cfg, 4);
+    REQUIRE(p.levelCentersDb.size() == 4u);
+    REQUIRE(p.gainsDb.size() == 4u);
+    REQUIRE(p.gainsDb[0].size() == 24u);
+    for (int g = 0; g < 4; ++g)
+        for (int b = 0; b < 24; ++b)
+            CHECK(std::fabs(p.gainsDb[static_cast<size_t>(g)][static_cast<size_t>(b)] - 6.0206) < 0.5);
+}
+
+TEST_CASE("mo::gainProfiles: a band-specific boost stays in its band") {
+    mo::SpectrumConfig cfg;
+    const size_t n = static_cast<size_t>(kFs);
+    std::vector<float> in(n), out(n);
+    for (size_t i = 0; i < n; ++i) {
+        const double t = double(i) / kFs;
+        const double lo = std::sin(2.0 * kPi * 100.0 * t);
+        const double hi = std::sin(2.0 * kPi * 5000.0 * t);
+        in[i] = static_cast<float>(0.25 * lo + 0.25 * hi);
+        out[i] = static_cast<float>(0.5 * lo + 0.25 * hi); // only the 100 Hz part doubled
+    }
+    const auto p = mo::gainProfiles(in, out, cfg, 2);
+    REQUIRE(p.gainsDb.size() == 2u);
+    const int lo = bandContaining(100.0, cfg);
+    const int hi = bandContaining(5000.0, cfg);
+    for (int g = 0; g < 2; ++g) {
+        CHECK(std::fabs(p.gainsDb[static_cast<size_t>(g)][static_cast<size_t>(lo)] - 6.0206) < 1.0);
+        CHECK(std::fabs(p.gainsDb[static_cast<size_t>(g)][static_cast<size_t>(hi)]) < 1.0);
+    }
+    CHECK_THROWS_AS(mo::gainProfiles(std::vector<float>(100), std::vector<float>(101), cfg, 4),
+                    std::invalid_argument);
+}

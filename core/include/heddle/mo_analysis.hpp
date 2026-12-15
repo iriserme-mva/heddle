@@ -1,0 +1,98 @@
+// F1 - analysis core for the match family (docs/MATCH_FAMILY.md, tasks
+// 00033-00037). Pure C++17, no plugins, no JUCE: log-band spectra,
+// per-band short-time envelopes, gain-vs-level profiles, level
+// normalization and the family's distance functions. Deterministic; the
+// foundation every surface stands on (matcher costs, validity sampler,
+// axis calibration, hum trajectories).
+//
+// Conventions:
+//  - Frequencies in Hz; levels in dB (dBFS where a reference is implied;
+//    0 dBFS = full scale).
+//  - Band edges are geometric (log) spaced between fMin and fMax.
+//  - A "spectrum" here is the per-band average power level in dB, length
+//    == SpectrumConfig::bands. Band level = average power per FFT bin
+//    within the band (PSD-like): white noise reads flat; a narrow tone's
+//    band level is diluted by the band's bin count (consistent for
+//    matching - target and measurement share the definition).
+//  - Empty bands (no FFT bins fall inside; possible when a band is
+//    narrower than one FFT bin) are filled from the nearest non-empty
+//    neighbor band; a fully empty result floors at -240 dB.
+#pragma once
+
+#include <complex>
+#include <vector>
+
+namespace heddle {
+namespace mo {
+
+struct SpectrumConfig {
+    int sampleRate = 44100;
+    int fftSize    = 4096;    // power of two
+    int bands      = 24;      // log-spaced analysis bands
+    double fMin    = 20.0;
+    double fMax    = 20000.0;
+};
+
+// --- small DSP utilities (exposed for testing/reuse) -----------------------
+
+// In-place iterative radix-2 FFT. Length must be a power of two
+// (std::invalid_argument otherwise).
+std::vector<std::complex<double>> fft(std::vector<std::complex<double>> x);
+
+// Periodic Hann window of length n.
+std::vector<double> hannWindow(int n);
+
+// --- analysis ---------------------------------------------------------------
+
+// Level-normalize x so its RMS equals targetDbfs (dBFS). Returns a copy;
+// empty input -> empty output.
+std::vector<float> normalizeRms(const std::vector<float>& x, double targetDbfs);
+
+// Per-band average spectrum (dB) over the whole signal: frames of
+// fftSize (hop = fftSize/2, Hann-windowed, zero-padded tail), per-band
+// average power -> dB. Frequencies outside [fMin, fMax) are ignored.
+std::vector<double> bandSpectrum(const std::vector<float>& x,
+                                 const SpectrumConfig& cfg);
+
+// Per-frame band envelopes: [frame][band] in dB (same framing as
+// bandSpectrum). Empty signal -> empty matrix. Rectangular output
+// (every row has cfg.bands entries).
+std::vector<std::vector<double>> bandEnvelopes(const std::vector<float>& x,
+                                               const SpectrumConfig& cfg);
+
+// Gain-vs-level profiles: bin frames by their INPUT level into equal-count
+// quantile bins, then average (output band level - input band level) per
+// bin per band. gainsDb[bin][band]; levelCentersDb[bin] = mean raw input
+// RMS (dBFS) of the bin's frames. Requires in.size() == out.size().
+// Assumes both signals are non-silent within [fMin, fMax) - profiles of
+// silent passages are meaningless.
+struct LevelProfile {
+    std::vector<double> levelCentersDb;
+    std::vector<std::vector<double>> gainsDb; // [bin][band]
+};
+LevelProfile gainProfiles(const std::vector<float>& in,
+                          const std::vector<float>& out,
+                          const SpectrumConfig& cfg,
+                          int bins = 8);
+
+// --- distances (the family's cost vocabulary) -------------------------------
+
+// RMS difference in dB between two band spectra. Same length required
+// (std::invalid_argument otherwise); 0 iff identical.
+double spectralDistance(const std::vector<double>& a,
+                        const std::vector<double>& b);
+
+// Envelope distance: per band, both trajectories are linearly resampled
+// to the SHORTER frame count (symmetric), then the RMS of the difference
+// (dB) over bands and frames. Both empty -> 0. Ragged or band-count
+// mismatch -> std::invalid_argument.
+double envelopeDistance(const std::vector<std::vector<double>>& a,
+                        const std::vector<std::vector<double>>& b);
+
+// Profile distance: RMS difference over [bin][band]. Level centers must
+// match within 1e-9 dB (bins come from quantiles of the inputs; a
+// mismatch means incompatible inputs) -> std::invalid_argument.
+double profileDistance(const LevelProfile& a, const LevelProfile& b);
+
+} // namespace mo
+} // namespace heddle
