@@ -5,14 +5,13 @@
       "enabled": true,
       "id": "comp",
       "params": {
-        "Attack": 0.6250573396682739,
-        "Dry Mix": 0.6163632869720459,
-        "Makeup": 0.3468186855316162,
+        "Attack": 0.41944557428359985,
+        "Dry Mix": 0.0,
+        "Makeup": 0.6389834880828857,
         "Quality": 1.0,
-        "Ratio": 0.7252638936042786,
-        "Release RMS": 0.0667860358953476,
-        "Soft Knee": 0.25552573800086975,
-        "Threshold": 0.5649920105934143
+        "Ratio": 0.8374605178833008,
+        "Release RMS": 0.8623208403587341,
+        "Threshold": 0.26110565662384033
       },
       "plugin": "D:/Hermes/MV/scratch/match_assets/vst/TDR Kotelnikov (no installer)/VST3/x64/TDR Kotelnikov.vst3"
     },
@@ -21,17 +20,15 @@
       "id": "eq",
       "params": {
         "Band 1 Active": 1.0,
-        "Band 1 Frequency": 0.7313076257705688,
-        "Band 1 Gain": 0.46261531114578247,
+        "Band 1 Frequency": 0.31802573800086975,
+        "Band 1 Gain": 0.4236820638179779,
         "Band 2 Active": 1.0,
-        "Band 2 Frequency": 0.5164729356765747,
-        "Band 2 Gain": 1.0,
+        "Band 2 Frequency": 0.1799618899822235,
+        "Band 2 Gain": 0.8732427358627319,
         "Band 3 Active": 1.0,
-        "Band 3 Frequency": 0.4226786196231842,
-        "Band 3 Gain": 0.8487498760223389,
+        "Band 3 Frequency": 0.639335036277771,
+        "Band 3 Gain": 0.49548986554145813,
         "Band 4 Active": 1.0,
-        "Band 4 Frequency": 0.7424303293228149,
-        "Band 4 Gain": 0.015431846491992474,
         "Quality": 1.0
       },
       "plugin": "D:/Hermes/MV/scratch/match_assets/vst/TDR Nova (no installer)/VST3/x64/TDR Nova.vst3"

@@ -423,3 +423,24 @@ directive), CMA x2 seeds, 900 evals:
 - Nearest member to the best render: WT_KickA-02 (L2 41.5) - the match
   settled on the techno side of the family (source is a techno kick).
 - Comparison MP3 sent to user (standing format): reports/test2_real_compare.mp3.
+
+## Test 1 on REAL multimic drums (2026-12-15) - FIRST FULL PASS
+
+Telefunken Big Band session (extracted drum tracks): source = ROOM A
+(Beyer 160 dynamic, Neve 33102), reference = OVERHEAD L (Telefunken AR-70
+ribbon), aligned densest 15 s window (42-57 s). Chain = Kotelnikov + Nova
+(Quality=1.0 oversampling both slots, bands active - user-approved MB
+stand-in), 12 managed params, CMA x2 seeds, 900 evals:
+- initial 13.2269 (spectral 5.4476 + dynamics 7.7793) -> final 8.8249
+  (-33%); seed 0 8.9620 / seed 1 8.8231 - tight spread, stable basin,
+  budget spent.
+- Params: Ratio 0.5->0.84, Threshold 0->0.26, Release RMS 0.52->0.86,
+  Makeup 0.5->0.64, Band 2 Gain 0.5->0.87 @ Freq 0.44->0.18 (low-mid
+  boost + shift = room->OH tonal bridge), Band 1/3 minor; Dry Mix stayed
+  0.0 (optimizer wanted full processing, not blending).
+- Comparison MP3 sent (standing format): reports/test1_compare.mp3
+  (raw BE-160 room | initial theta0 | best | target AR-70 OH).
+- Note: spectral/dynamics cost split now meaningful on real material
+  (both terms moved); --ref mode = the mic-matching task as specified
+  ("matching another mic from multimic drum recording with any free eq +
+  MB compression vst").
