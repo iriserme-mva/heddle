@@ -170,3 +170,29 @@ Consequences:
   as a secondary "advanced" row or the surface can paginate.
 - Open question 5 (which 10–100 params) is demoted: the input selection
   is pipeline-internal (what the sampler walks), not producer-facing.
+
+## Revision R3 (user, 2026-12-15): valid-region highlight on the 2D pads
+
+Reading: the touch controls are 2D squares (pads) - highlight the VALID
+REGION inside them, since a pad only shows a 2D slice of the manifold and
+the producer cannot otherwise see where the sound stays genre-valid.
+"Tough" controls (narrow valid bands / high sensitivity) matter most.
+
+Design:
+1. **Mask from the sample cloud, not new renders**: each 2D pad = a pair
+   of the island's local axes; project the island's valid sample cloud
+   onto that plane -> density/convex-hull mask (free, already computed).
+   Uncertain/sparse spots optionally refined by rendering a coarse grid
+   (the accept/reject test from X2, reused).
+2. **Exposure**: OSC command returns the mask as a grid (e.g. 16x16 of
+   booleans/weights per pad); rendered as a TouchOSC pad background image
+   (layouts support per-pad backgrounds) and/or in the rack editor's own
+   surface view.
+3. **Tough-pad ranking**: valid-area fraction + sensitivity per pad;
+   pads with small valid area or steep gradients get flagged (visual
+   warning tint + sorted first), so the producer knows which squares to
+   move in cautiously - the perceptual companion to the linearity and
+   constant-volume constraints.
+4. Static per island (mask depends on the OTHER axes' settings: computed
+   at the island centroid by default; optional re-computation around the
+   producer's current position later).
