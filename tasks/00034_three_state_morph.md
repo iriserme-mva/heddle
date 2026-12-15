@@ -17,6 +17,23 @@ requirements from the user:
 2. **volume stays CONSTANT** across the whole interpolation range
    (auto-gain compensation — morphing EQ must not pump the level).
 
+## State selection (user decision D2, 2026-12-15)
+
+Morph states are not hand-picked only. Given a sample dataset (folder),
+the three anchor states are selected to be:
+1. mutually **MOST DISTANT** - farthest-point (max-min) selection in
+   feature space: s1 = medoid (most representative), s2 = farthest from
+   s1, s3 = maximizing min-distance to {s1, s2} (Gonzalez FPS greedy);
+2. **MOST ORTHOGONAL** in representation space - cosine penalty between
+   anchor feature vectors (anchors span the simplex, not a line);
+3. **CLOSEST TO the dataset** - anchors are REAL dataset members (not
+   synthetic centroids), each the representative of its extreme region.
+Selection runs on F1 features (24-band spectra v0; upgrade with F1-v2
+envelope/coherence features - see the 00035 calibration section, which
+also flags the position-artifact defect any selection must avoid). The
+morph path then interpolates between the three anchors (E3 engine), with
+the existing M1-M3 linearity/constant-volume checks.
+
 ## Mapping onto what exists
 
 - **Per-block value pipeline**: the curve machinery already pushes

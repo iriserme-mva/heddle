@@ -269,6 +269,11 @@ int main(int argc, char** argv) {
     heddle::mo::SpectrumConfig scfgDens; // meaningful only when haveFolder
     std::vector<std::string> folderUsed, folderSkipped;
     double folderRateMin = 0.0, folderRateMax = 0.0, folderSeconds = 0.0;
+    // Family-spread calibration: pairwise feature distances make raw costs
+    // self-interpreting (a final cost of 38.8 only means something against
+    // how far apart the family members are from each other).
+    std::vector<double> famPairDist;
+    double famPairMin = 0.0, famPairMed = 0.0, famPairMean = 0.0, famPairMax = 0.0;
     if (haveFolder) {
         const juce::File dir(a.folder.c_str());
         if (!dir.exists() || !dir.isDirectory())
@@ -332,6 +337,24 @@ int main(int argc, char** argv) {
             return fail("--folder yielded no usable audio files after band setup (skipped " +
                         std::to_string(folderSkipped.size()) + "): " + a.folder);
         densityModel = heddle::mo::buildDensityModel(feats, a.densityK);
+        if (feats.size() >= 2) {
+            for (size_t i = 0; i < feats.size(); ++i)
+                for (size_t j = i + 1; j < feats.size(); ++j) {
+                    double s = 0.0;
+                    for (size_t b = 0; b < feats[i].size(); ++b) {
+                        const double d = feats[i][b] - feats[j][b];
+                        s += d * d;
+                    }
+                    famPairDist.push_back(std::sqrt(s));
+                }
+            std::sort(famPairDist.begin(), famPairDist.end());
+            double sum = 0.0;
+            for (double d : famPairDist) sum += d;
+            famPairMin = famPairDist.front();
+            famPairMax = famPairDist.back();
+            famPairMed = famPairDist[famPairDist.size() / 2];
+            famPairMean = sum / double(famPairDist.size());
+        }
         std::printf("heddle-match: folder '%s': %d file(s) used, %d skipped, rates %.0f-%.0f Hz, "
                     "%.1f s total, k=%d (effective %d)\n",
                     a.folder.c_str(), (int)folderUsed.size(), (int)folderSkipped.size(),
@@ -959,6 +982,20 @@ int main(int argc, char** argv) {
               << initial.cost << " |\n"
               << "| final | " << finalEv.cSpectral << " | " << finalEv.cDynamics << " | "
               << finalEv.cost << " |\n\n";
+        if (haveFolder && famPairDist.size() >= 3) {
+            auto pctOf = [&famPairDist](double cost) {
+                size_t below = 0;
+                for (double d : famPairDist) if (d < cost) ++below;
+                return 100.0 * double(below) / double(famPairDist.size());
+            };
+            f << "family calibration: " << famPairDist.size() << " pairwise spectrum distances"
+              << " min " << famPairMin << " / median " << famPairMed << " / mean " << famPairMean
+              << " / max " << famPairMax
+              << "; initial cost = " << pctOf(initial.cost) << "th percentile, final cost = "
+              << pctOf(finalEv.cost) << "th percentile of that spread"
+              << " (a final cost near/below the median means the render sits inside the"
+              << " family's own variation; far above it means the match missed)\n\n";
+        }
         if (a.exploreN > 0) {
             f << "evaluations: " << evalCount << " (explore: " << a.exploreN
               << " LHS draw(s) per chain x " << exploreChainsUsed << " chain(s), plus "

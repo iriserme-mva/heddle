@@ -91,6 +91,14 @@ surface does.
 
 - Feature-space validity is a PROXY for perceptual validity (spectra +
   envelopes miss saturation/stereo/transient character).
+- **Static-mean spectrum POSITION ARTIFACT (measured 2026-12-15, 00035
+  calibration section)**: a 25 ms delay of the same kick reads 11x the
+  family spread (click at Hann edge ~-40 dB vs full window weight after
+  the shift); time-reversal +211. F1-v2 must pool across frames
+  (max/percentile) or onset-align before envelope/coherence features are
+  trusted. Density cost v0 is spectrum-only; folder-mode reports now print
+  family-spread calibration (pairwise min/median/mean/max + initial/final
+  cost percentiles) so costs are self-interpreting.
 - Manifolds are explored only near seeds; far travel = unproven validity.
 - Coordinate descent: no global-optimum guarantee; convergence + residual
   are reported, not promised.
@@ -432,3 +440,23 @@ The folder target is NOT a curated genre corpus - ANY sounds work (the
 tolerance, small folders, level-invariant density cost). The genre-
 corpus open question (R7 #9) gates only 00036's manifold curation,
 never folder mode.
+
+### R9 (user, 2026-12-15): creative style matching + lab subspace generation
+
+- **Style-track matching (task 00038)**: "make a track matching my style
+  (soundcloud.com/anp_music/mind-palace), or match mine and yours then
+  to greatest hist of next year ;)" - a reference track IS a style
+  family; folder mode + explore mode are already the mechanism (no new
+  core code for the first pass). First reference: Mind Palace by ANP
+  (api-v2-resolved, HLS-only transcodes, ffmpeg pull pipeline; stored
+  outside the repo, owner-shared for analysis). A future hits collection
+  = a style folder through the same pipeline.
+- **Lab framing**: "in lab setting - its more close to the task of mic
+  matching from drum recordings, or dynamic sample generation in allowed
+  subspace with dynamic augmentations such as blending in reverbs" -
+  research layer (increment 2, torch): generation inside the R5 allowed
+  subspace plus augmentation dimensions (reverb blending etc.); mic
+  matching (00035 test 1) stays the bridge to the C++ product path.
+- **D3 directive**: "do all sequentially until all done" - the family is
+  built in sequence (00035 core done -> 00034 morph -> 00036 manifold ->
+  00033 -> 00037/00038 creative surfaces), no parallel context switches.

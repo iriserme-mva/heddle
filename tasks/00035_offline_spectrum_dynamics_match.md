@@ -278,7 +278,62 @@ D:\Hermes\MV\scratch\match_assets\LICENSES.md (nothing enters the repo).
   family, CMA x2 seeds: cost 146.7 -> 38.8, same basin both seeds,
   transformed WAV + rack-loadable JSON + report saved
   (match_assets\reports\test2_*). Harness RUN1-5 ALL PASS after patch.
-- Blocked pending user decisions: multimic drum material (free sources
-  login/wall-gated), MB compressor (no license-clean free Windows VST3
-  in scope - LSP MBC is source-only officially), real house kicks
-  (99Sounds license verified but Gumroad $0+ checkout needs an email call).
+- Decisions received 2026-12-15 (D1): free downloads approved ("already
+  discussed - just download free"). Asset round 2: Telefunken "Live From
+  The Lab" multitracks (official promo sessions, direct S3 zips; Ableton
+  Big Band 412 MB downloading in background; Alchemy Mic Series zip
+  403-dead); ProducerSpot/W.A.P./pumpyoursound = email-gated (skipped per
+  no-mail-flow policy); Cambridge-MT = Cloudflare wall (browser too);
+  SoundCloud "Mind Palace" (user's style reference, D-creative) resolved
+  via api-v2 (client_id from public JS bundle; HLS-only transcodes ->
+  ffmpeg 9.0.1 pull pipeline, pending). License manifest:
+  match_assets/LICENSES.md.
+
+## Metric calibration & sensitivity (2026-12-15)
+
+User question: "compare 38.8 with distance between adjacent sample kicks,
+and whether metric is sensitive to important kick properties, such as
+local transient phase dependence on frequency." Answered with a validated
+Python re-implementation of the F1 feature pipeline (numpy; agreement
+with C++: kNN3 on matched.wav 38.6392 vs 38.7916 = 0.4% delta; per-band
+shape residual max 0.005 dB after the constant 20log10(2/4096) = 63.43 dB
+mag-scaling offset):
+
+- Family spread (12 synthetic house kicks, 24-band L2): pairs min 9.4 /
+  median 19.9 / mean 20.6 / max 42.9; adjacent-in-order 15.6-36.1;
+  per-member kNN3-to-rest 9.8-15.2.
+- Raw techno kick (unprocessed) = 19.0 -> ALREADY inside the family
+  spread (below median).
+- C++ initial 146.7 = the plugin RENDER at theta0 (defaults are NOT
+  transparent - Kotelnikov/Nova at normalized defaults process heavily);
+  final 38.8 = 97th percentile of family pairwise distances -> the match
+  recovered 73% of the default-processing damage but did NOT reach the raw
+  source's own distance. Managed set lacks Dry Mix/bypass, so the chain
+  cannot be fully bypassed; CMA landed on extremes (Ratio->1.0 = max
+  compression, band gains -> 1.0/0.0).
+- Sensitivity ladder (delta vs regenerated baseline 18.5): polarity
+  invert +0.000 (phase-blind by construction, power spectrum); level
+  -40 dB +0.000 (normalizeRms invariant); click removed +141.9; delayed
+  25 ms +192.5 (!); 100 ms +209.6; time-reversed +211.6; pitch f_end
+  38->52 +27.4; f0 58->44 +8.8; click 0.85->0.30 +13.8; body_len
+  .22->.10 +8.3 / ->.40 +9.3; pitch_decay .04->.09 +7.3.
+- DEFECT (measured): the static 24-band mean is POSITION-sensitive through
+  the frame-grid/window interaction - a 25 ms delay of the same kick
+  (musically ~unchanged) moves it 11x the family spread, because the click
+  sits in the near-zero Hann edge region at sample 0 (~-40 dB) but at full
+  window weight when shifted. Time-reversal likewise redistributes frame
+  energy (attack frame crushed by padding/window; per-frame profile
+  checked: orig 55..-102 dB decaying, rev -39..56,1 rising+crushed tail).
+  Transient CONTENT is captured strongly, but conflated with transient
+  POSITION on the 46 ms frame grid.
+- Blind (user's exact concern "local transient phase dependence on
+  frequency"): the static mean has NO time resolution within the file (no
+  envelope, no sweep trajectory - envelope features exist in the library
+  but are NOT in the density cost); inter-band phase coherence is
+  structurally invisible (power-based).
+- Fixes: (1) SHIPPED - folder-mode report now prints family calibration:
+  pairwise min/median/mean/max + initial/final cost as percentiles of that
+  spread, so costs are self-interpreting (match.cpp, harness-verified).
+  (2) QUEUED F1-v2: onset-aligned or max/percentile-pooled frame features
+  (kills the position artifact), envelope-aware density cost, coherence /
+  constant-Q ridge features for sweep tracking.
