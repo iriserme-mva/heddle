@@ -466,8 +466,12 @@ void JuceBackend::flushParamDisplays() {
         auto& p = kv.second;
         if (!p.dirty || now < p.nextAllowed)
             continue;
-        relayParamDisplay(kv.first.first, kv.first.second, p.v);
-        p.dirty = false;
+        if (relayParamDisplay(kv.first.first, kv.first.second, p.v))
+            p.dirty = false;
+        // Rate-limit BOTH outcomes: a failed relay (controller not live yet
+        // - resolveRaw runs inside the audio start, and restore values are
+        // noted before that) stays pending and retries in the same 250 ms
+        // window, so nothing is ever silently dropped.
         p.nextAllowed = now + 0.25;   // ~4 Hz ceiling per parameter
     }
     // Entries stay (dirty=false) - the next note re-arms them. The FINAL

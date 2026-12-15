@@ -714,15 +714,9 @@ public:
                     + std::to_string(ps->params.size()) + " param(s), ids "
                     + std::to_string(mn) + ".." + std::to_string(mx)
                     + " (u32; first u32/int32: " + firsts + ")");
-            // 0.1.41: display-path capability per slot. QI=ok -> the
-            // setParamNormalized relay is live for this slot; QI=none ->
-            // separate-controller plugin (relay is a no-op; the JUCE
-            // accessor patch is the fallback if the field verdict needs it).
-            const int csrc = backend_.slotControllerSource(chain.slotName(i));
-            logInfo("ctrl: slot '" + chain.slotName(i) + "' edit-controller "
-                    + std::string(csrc == 1 ? "QI=ok (unified component)"
-                                  : csrc == 2 ? "accessor=ok (JUCE-created, borrowed)"
-                                              : "UNREACHABLE (display relay disabled)"));
+            // (0.1.42: the ctrl display-path summary moved to refreshModel's
+            // one-shot - this point runs BEFORE resolveRaw, so a ctrl log
+            // here would report the pre-resolution state.)
         }
         // Build the in-block curve scheduler's fixed-size entry table (one per
         // enabled slot's param) from the now-loaded chain. Message thread,
@@ -999,17 +993,24 @@ public:
                 curveAutomationTick();
             }
         }
-        // 0.1.27: the chain model exists for the --gui window ONLY. Field
-        // data (2026-12-11, user's 517-param chain): refreshModel+guiPull
-        // ran EVERY 5 ms tick with no GUI open and burned ~95% of a core
+        // 0.1.27: guiPull exists for the --gui window ONLY. Field data
+        // (2026-12-11, user's 517-param chain): refreshModel+guiPull ran
+        // EVERY 5 ms tick with no GUI open and burned ~95% of a core
         // (CPU-STATS model=956ms/s). Gated on the window; while open,
         // refreshed at 10 Hz (a param list does not need 200 Hz -- 517
         // params x ~40us poll would still cost ~20% of a core at tick rate).
-        if (guiWindow_ != nullptr && nowMs - lastGuiRefreshMs_ >= 100) {
+        // 0.1.42: SPLIT - refreshModel now runs unconditionally at 10 Hz:
+        // the UI-edit -> DSP relay must work with the main window closed
+        // (plugin edits happen in EDITOR windows, which are independent of
+        // it), and its real cost is sub-ms per pass on a 517-param chain
+        // (the 40us/param figure above included guiPull's work). guiPull
+        // (GUI rebuild) keeps the 0.1.27 gate.
+        if (nowMs - lastGuiRefreshMs_ >= 100) {
             lastGuiRefreshMs_ = nowMs;
             heddle::CpScope _cpModel(cphost::S.model);
             refreshModel();
-            guiPull();
+            if (guiWindow_ != nullptr)
+                guiPull();
         }
         // 0.1.28 lifecycle: parent-pid watch, 1 Hz -- the DAW is gone (any
         // way), so close gracefully: same path as /chain/quit (stopAll,
@@ -2425,6 +2426,21 @@ private:
     // Chain::onPluginParamChanged (which also fires the /change push).
     // backend_.paramValue reads are JUCE thread-safe (atomic cache).
     void refreshModel() {
+        // 0.1.42: one-shot display-path summary. hasRawProcessor(slot 0) is
+        // the reliable "resolveRaw has run" signal (it runs inside the audio
+        // start, AFTER the startup config logs) - logging before that would
+        // report the pre-resolution state (the 0.1.41 field lines' artifact).
+        if (!ctrlLogged_ && chain.numSlots() > 0
+            && backend_.hasRawProcessor(chain.slotName(0))) {
+            ctrlLogged_ = true;
+            for (int i = 0; i < chain.numSlots(); ++i) {
+                const int csrc = backend_.slotControllerSource(chain.slotName(i));
+                logInfo("ctrl: slot '" + chain.slotName(i) + "' edit-controller "
+                        + std::string(csrc == 1 ? "QI=ok (unified component)"
+                                      : csrc == 2 ? "accessor=ok (JUCE-created, borrowed)"
+                                                  : "UNREACHABLE (display relay disabled)"));
+            }
+        }
         for (int idx = 0; idx < chain.numSlots(); ++idx) {
             const ParamSet* ps = chain.slot(idx);
             if (ps == nullptr || ps->params.empty())
@@ -2498,6 +2514,7 @@ private:
     // external-change detector for refreshModel (UI-edit -> DSP relay and
     // the phantom-drift gate). Message thread only. Cleared on reset/apply.
     std::map<uint64_t, float> prevMirror_;
+    bool ctrlLogged_ = false;   // 0.1.42: one-shot ctrl summary in refreshModel
     Chain chain{backend_};
     juce::AudioDeviceManager adm_;
     OscUdp osc_;
