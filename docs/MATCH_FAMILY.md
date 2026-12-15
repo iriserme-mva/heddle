@@ -107,3 +107,54 @@ surface does.
    factory — which library defines "good" for your bass?
 4. Does 00033 stay a task at all, or dissolve into "00035 core + live
    capture" as a 00035 feature?
+
+## Revision R1 (user, 2026-12-15): the MO module + MCP as an exposure layer
+
+**Naming**: the family productizes as the **MO module** (Mapping &
+Optimisation) — part of Heddle itself, not external tooling. MO = the
+foundation (F1–F4) + engines (E1–E4) + the persistence family, unified
+under one module boundary (`core/include/heddle/mo/` for the pure parts,
+host-side glue for the engines).
+
+**Exposure layers** (the surface list grows): every MO capability is
+exposed on the **OSC protocol first** (the stable internal API — one
+command namespace: /match/*, /morph/*, /macro/*, queries), and every
+OSC capability MAY be re-exposed through additional clients:
+- TouchOSC / HeddleControl (human, existing pattern),
+- `heddle-match` CLI (offline batch, human/CI),
+- **`heddle-mcp` (AI agents — NEW)**: a standalone MCP server, sibling to
+  the control/rack/loader components (same registry-based host discovery,
+  same OSC client role). Its tools are thin bridges: tool schema → OSC
+  packet → host; results (residuals, stats, log lines) back as tool
+  results. Stdio-local by default; file access confined to Heddle home +
+  explicitly passed paths; tools scoped per host/chain.
+- rack/host UI (later).
+
+**Why MCP fits this family**: the matching/optimization loops are exactly
+what an agent supervises well — call match → read the residual (the
+agent's instrument reading) → adjust weights/budget → re-call → render →
+report. With MO inside Heddle and OSC as the internal API, an MCP client
+becomes a first-class operator of the studio chain: "match this take to
+that reference, dynamics-weighted, and render it" becomes an executable,
+verifiable instruction — for any MCP client, including the assistant.
+
+**Tool surface sketch (v1)**:
+- Discovery: list hosts (registry), slots, param surfaces.
+- Ops: match(source, ref, chain, weights, iters) → params + residual +
+  rendered WAV; capture_state(name); morph_set(position); macro_set(
+  island, axis, value); valid_region(island, axis-pair) → mask;
+  islands() → ids/labels/dims.
+- Feedback: residual reports, sample-cloud stats, host log tail (the same
+  probes that settled the Pro-Q3 saga: ctrl:, dispRelay=, relay=).
+
+**Build-order note**: unchanged — MO foundation → 00035 → 00034 → 00036 →
+00033 — with one addition: the OSC namespace is designed as MO's stable
+internal API from day one (it already was per-task), so **heddle-mcp is
+nearly free after the first MO feature ships**: schema-to-OSC bridging,
+no new machinery. An `heddle-mcp` task doc gets created when the first
+MO feature (foundation + 00035) is under construction.
+
+**New family open question** (5): MCP client preference — Claude-family
+desktop/agent runtimes speak MCP natively; the server should be transport-
+agnostic (stdio default, SSE/HTTP optional) so any client (including a
+headless Hermes profile) can attach.
