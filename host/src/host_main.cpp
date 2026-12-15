@@ -391,7 +391,7 @@ bool stdinIsConsole() {
 // 0.1.17 build token (product version 0.1.17 -- the rename round: HeddleRack
 // -> HeddleControl, HeddleLink -> HeddleRack; letters tracked fix rounds
 // before the version bump -- same convention as the plugin's kBuildRevision).
-static const char kBuildTag[] = "0.1.42";
+static const char kBuildTag[] = "0.1.43";
 
 // 0.1.17: host registry table -- HKCU\Software\Heddle\Hosts, value name =
 // this host's --ring prefix, data = "<boundPort>,<pid>". The bridge launcher
@@ -1005,7 +1005,15 @@ public:
         // it), and its real cost is sub-ms per pass on a 517-param chain
         // (the 40us/param figure above included guiPull's work). guiPull
         // (GUI rebuild) keeps the 0.1.27 gate.
-        if (nowMs - lastGuiRefreshMs_ >= 100) {
+        // 0.1.43: cadence gate - 10 Hz while any UI is live (main window
+        // or a plugin editor: that's when UI edits can happen and the
+        // drift relay must be live), 1 Hz otherwise (keeps the model
+        // honest against plugin reports for ~nothing). The 0.1.42 ungated
+        // 10 Hz was field-measured at 72-86% of the message thread on a
+        // 676-param chain (the O(n^2) paramValue is fixed too, but the
+        // cadence is the semantic gate).
+        const bool uiLive = (guiWindow_ != nullptr) || !uiWins_.empty();
+        if (nowMs - lastGuiRefreshMs_ >= (uiLive ? 100 : 1000)) {
             lastGuiRefreshMs_ = nowMs;
             heddle::CpScope _cpModel(cphost::S.model);
             refreshModel();

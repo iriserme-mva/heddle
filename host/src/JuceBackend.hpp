@@ -3,6 +3,7 @@
 #include <memory>
 #include <cstdint>   // 0.1.35: std::int64_t member
 #include <map>       // 0.1.42: dispPending_
+#include <unordered_map> // 0.1.43: paramIndex_
 #include <utility>   // 0.1.42: std::pair keys
 #include <string>
 #include <vector>
@@ -12,6 +13,7 @@
 
 namespace juce {
 class AudioPluginInstance;
+class AudioProcessorParameter;
 class AudioProcessor;
 }
 
@@ -185,6 +187,10 @@ private:
         // channel and nothing past them.
         int rawInCh = 1;
         int rawOutCh = 1;
+        // 0.1.43: O(1) param-id -> parameter-pointer index for the mirror
+        // polling hot path (fillParamIndex at creation + resolveRaw). The
+        // pointers are owned by the instance and die with the slot.
+        std::unordered_map<uint32_t, juce::AudioProcessorParameter*> paramIndex_;
         // Defined in JuceBackend.cpp: release() needs the complete
         // Steinberg::Vst::IAudioProcessor type, but the header only forward-
         // declares it (to keep including JuceBackend.hpp cheap for the CLIs).

@@ -288,6 +288,9 @@ bool JuceBackend::loadSlot(const std::string& slotId, const std::string& path,
     }
 
     slots_.push_back({slotId, path, std::move(instance)});
+    // 0.1.43: O(1) mirror-lookup index (see fillParamIndex). Hot-apply
+    // recreates instances through this path, so every (re)load refreshes it.
+    fillParamIndex(slots_.back().paramIndex_, slots_.back().instance.get());
     return true;
 }
 
@@ -399,7 +402,8 @@ JuceBackend::Slot::Slot(Slot&& other) noexcept
       editControllerOwned_(other.editControllerOwned_),
       ctrlSource_(other.ctrlSource_),
       rawInCh(other.rawInCh),
-      rawOutCh(other.rawOutCh) {
+      rawOutCh(other.rawOutCh),
+      paramIndex_(std::move(other.paramIndex_)) {
     other.audioProcessor_ = nullptr;  // moved-from holds no COM reference
     other.editController_ = nullptr;
     other.editControllerOwned_ = false;
@@ -419,6 +423,7 @@ JuceBackend::Slot& JuceBackend::Slot::operator=(Slot&& other) noexcept {
         ctrlSource_         = other.ctrlSource_;
         rawInCh           = other.rawInCh;
         rawOutCh          = other.rawOutCh;
+        paramIndex_       = std::move(other.paramIndex_);
         other.audioProcessor_ = nullptr;
         other.editController_ = nullptr;
         other.editControllerOwned_ = false;
@@ -556,6 +561,9 @@ void JuceBackend::resolveRaw() {
                 slot.ctrlSource_ = (slot.editController_ != nullptr) ? 2 : 0;
             }
         }
+        // 0.1.43: rebuild the O(1) mirror-lookup index on every
+        // (re-)resolution (the setProcessSpec path).
+        fillParamIndex(slot.paramIndex_, slot.instance.get());
     }
 }
 
@@ -662,23 +670,41 @@ int JuceBackend::numLoadedSlots() const {
     return static_cast<int>(slots_.size());
 }
 
+// 0.1.43: O(1) param-id -> parameter-pointer index for the mirror-polling
+// hot path. refreshModel queries EVERY param every tick; the old linear
+// scan with a dynamic_cast per param was O(n^2) per pass -- field-measured
+// 72-86% of the message thread on a 676-param chain (2026-12-15). Rebuilt
+// at slot creation AND in resolveRaw, so every (re)load path refreshes it.
+// The pointers are owned by the instance and die with the slot. Id logic
+// mirrors the old paramValue exactly (0.1.37 mapParam space).
+static void fillParamIndex(
+    std::unordered_map<uint32_t, juce::AudioProcessorParameter*>& idx,
+    juce::AudioPluginInstance* inst) {
+    idx.clear();
+    if (inst == nullptr)
+        return;
+    const auto pl = inst->getParameters();
+    const auto* params = pl.data();
+    for (int i = 0; i < pl.size(); ++i) {
+        const auto* hosted =
+            dynamic_cast<const juce::HostedAudioProcessorParameter*>(params[i]);
+        const uint32_t pid = hosted != nullptr
+            ? paramIdFromJuce(hosted->getParameterID(), (uint32_t) i)
+            : (uint32_t) i;
+        idx.emplace(pid, params[i]);
+    }
+}
+
 float JuceBackend::paramValue(const std::string& slotId, uint32_t id) const {
     for (const auto& slot : slots_) {
         if (slot.id != slotId || slot.instance == nullptr)
             continue;
-        const auto params = slot.instance->getParameters();
-        for (int i = 0; i < params.size(); ++i) {
-            const auto* hosted =
-                dynamic_cast<const juce::HostedAudioProcessorParameter*>(params[i]);
-            // 0.1.37: mirror mapParam (fallback = index) -- one id space for
-            // enumeration, save, set and query.
-            const uint32_t pid = hosted != nullptr
-                ? paramIdFromJuce(hosted->getParameterID(), (uint32_t) i)
-                : (uint32_t) i;
-            if (pid == id)
-                return params[i]->getValue();
-        }
-        return -1.f;  // slot found but param id unknown
+        // 0.1.43: O(1) index (see fillParamIndex). Empty before the first
+        // resolveRaw/creation -> -1 (callers skip; audio hasn't started).
+        const auto it = slot.paramIndex_.find(id);
+        if (it == slot.paramIndex_.end() || it->second == nullptr)
+            return -1.f;  // slot found but param id unknown
+        return it->second->getValue();
     }
     return -1.f;  // slot not found
 }
