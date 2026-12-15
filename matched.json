@@ -1,0 +1,41 @@
+{
+  "block_size": 512,
+  "chain": [
+    {
+      "enabled": true,
+      "id": "comp",
+      "params": {
+        "Attack": 0.6250573396682739,
+        "Dry Mix": 0.6163632869720459,
+        "Makeup": 0.3468186855316162,
+        "Quality": 1.0,
+        "Ratio": 0.7252638936042786,
+        "Release RMS": 0.0667860358953476,
+        "Soft Knee": 0.25552573800086975,
+        "Threshold": 0.5649920105934143
+      },
+      "plugin": "D:/Hermes/MV/scratch/match_assets/vst/TDR Kotelnikov (no installer)/VST3/x64/TDR Kotelnikov.vst3"
+    },
+    {
+      "enabled": true,
+      "id": "eq",
+      "params": {
+        "Band 1 Active": 1.0,
+        "Band 1 Frequency": 0.7313076257705688,
+        "Band 1 Gain": 0.46261531114578247,
+        "Band 2 Active": 1.0,
+        "Band 2 Frequency": 0.5164729356765747,
+        "Band 2 Gain": 1.0,
+        "Band 3 Active": 1.0,
+        "Band 3 Frequency": 0.4226786196231842,
+        "Band 3 Gain": 0.8487498760223389,
+        "Band 4 Active": 1.0,
+        "Band 4 Frequency": 0.7424303293228149,
+        "Band 4 Gain": 0.015431846491992474,
+        "Quality": 1.0
+      },
+      "plugin": "D:/Hermes/MV/scratch/match_assets/vst/TDR Nova (no installer)/VST3/x64/TDR Nova.vst3"
+    }
+  ],
+  "sample_rate": 44100
+}

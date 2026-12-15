@@ -337,3 +337,62 @@ mag-scaling offset):
   (2) QUEUED F1-v2: onset-aligned or max/percentile-pooled frame features
   (kills the position artifact), envelope-aware density cost, coherence /
   constant-Q ridge features for sweep tracking.
+
+## Audio artifact format (user, 2026-12-15) + real-material round
+
+Standing delivery: every match run ships a 4-section comparison MP3 to
+Telegram - raw | initial (theta0 render) | best (theta_best render) |
+nearest-target (nearest family member, or the reference in --ref mode);
+each section -18 dBFS-normalized, <=5 s, joined with 30 ms 1 kHz beep +
+100 ms gap. Tool: scratch/match_compare.py (RIFF parser handles PCM16/24/32
++ extensible float32). Initial render: heddle-render <in.wav> <chain.json>
+<out.wav> --bits 32 with a theta0 chain JSON (declared theta0 values from
+the report; undeclared = plugin defaults). First sample sent:
+reports/test2_compare.mp3 (nearest = house_kick_02, L2 37.7 vs best).
+
+Real material (all royalty-free, MusicRadar/SampleRadar CDN zips, license
+manifest updated separately):
+- kicks_real/creative_kick_493.zip (70 MB, 493 one-shots, 11 categories:
+  Analog/Digital/Electronic/Synth/Sub/Gated/Processed/Foley/Acoustic/
+  XOX/Low-Bit) + berghain_warehouse_techno.zip (136 MB, WT_KickA/B
+  one-shots + 125bpm loops) + drum_machine_503.zip (41 vintage kicks:
+  Roland MC-09 x6 incl. 3 distorted, TR-505, TR-707, Yamaha RX11/RY8/DD5,
+  Alesis HR-16B x7, Boss DR-110/220, Kawai R-50E, Korg Superdrums,
+  Dynacord P20, Akai XE8, Realistic Sessionmate).
+- kicks/house_family_real/ = curated 14 (11 Creative Kicks + 3 WT_KickA,
+  MANIFEST.txt inside) -> test-2 real re-run launched (15 params incl.
+  comp:Dry Mix, CMA x2, Quality=1.0 oversampling declared per user).
+- Telefunken Big Band extracted (9 drum tracks, 44.1k/24b mono, 165.6 s):
+  test1 rig = densest aligned 15 s window (42-57 s), source ROOM A
+  (BE-160) vs ref OVERHEAD L (AR-70), chain_tdr_test1.json (Kotelnikov +
+  Nova, Quality=1.0 both slots), 12 managed params, CMA x2 - running.
+- Oversampling: Kotelnikov + Nova both expose "Quality" -> declared 1.0
+  in all chains (user: "use oversampling if exposed").
+- Kotelnikov full model surface (from tool error dump): Threshold, Peak
+  Crest, Soft Knee, Ratio, Attack, Release Peak, Release RMS, Makeup, Dry
+  Mix, Dry Wet, Dry Mix Mode, Out Gain, SC HP Freq/Slope, SC Stereo Diff,
+  Delta, Bypass, Quality, Mode, GR Disp Scale/Mode, Program. Nova: Band
+  1-4 {selected,Active,Gain,Q,Frequency,Type,Dyn,Threshold,Ratio,Split,
+  Attack,Release}, HP/LP {Selected,Active,Frequency,Type}, Wide Band
+  {Gain,Dyn,Threshold,Ratio,Attack,Release}, Master bypass, Dynamic delta,
+  Dry Mix, Output Gain, EQ Auto Gain, Quality, Channels, Analyzer Mode/
+  Speed, Sidechain Mode, Solo, Display EQ Range/FFT Floor, Program.
+- Gumroad $0 checkout (99Sounds "99 Drum Samples I", product zICwM):
+  reCAPTCHA enterprise v3 wall - checkout hangs at "Processing..." even
+  with native-typed email (Iris's own, per user "1b your email"). MusicRadar
+  CDN zips are the working free-source path instead. 99sounds.org direct
+  URLs = 404 (shop moved to Gumroad-only).
+
+## Joint likelihood modelling (user directive, 2026-12-15)
+
+"dont hesitate to reset params to middle and edges, and sample a grid,
+potentially with non-uniform spacing according to required info gain in
+areas, to get or model multi-D joint likelihood distribution in all used
+subset of params." -> core heddle::mo_model (mo_model.hpp/cpp):
+buildDesign (centre + per-dim face-edge anchors + LHS), likelihoodWeights
+(exp(-cost/T), T = cost quantile), refineSamples (SIRS: systematic
+weight-resampling + Silverman-bandwidth Gaussian KDE, clipped to box),
+fitJointModel (weighted k-means, informative FPS seeding among upper-weight
+half, shrunk per-component Gaussians, Jacobi eigenvalues = effective local
+dims feeding 00036), mixture densityAt + toJson. Deterministic per seed.
+Matcher integration (--joint-model mode + report section) = next increment.
