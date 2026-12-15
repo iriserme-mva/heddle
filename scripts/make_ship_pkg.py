@@ -103,6 +103,65 @@ def main():
         raise SystemExit(2)
     if dirty:
         print("WARNING: building with dirty tree (%s) - --allow-dirty" % commit)
+
+    # ---- provenance guard (0.1.41; the 0.1.39 hybrid-exe lesson) ----
+    # The 0.1.39 MSI staged a heddle-host.exe compiled from A/B-BASELINE
+    # sources (old host_main, NEW 0.1.39 version header) because bare exes
+    # had no freshness check -- the juceaide self-heal below covers the VST3
+    # bundles, not bin\*.exe. The field found it: "v0.1.39 bld=0.1.36", no
+    # relay=/params: lines, the OutputCollector fix never ran. Invariant:
+    # every staged exe must postdate the newest C++ source it could compile.
+    # Stale -> hard fail; rebuild first.
+    src_dirs = ["host/src", "core", "host/heddle_rack", "host/heddle_control",
+                "host/test_plugin"]
+    exts = {".cpp", ".hpp", ".h", ".in"}
+    newest_src, newest_where = 0.0, ""
+    for d in src_dirs:
+        for root, _dirs, files in os.walk(os.path.join(REPO, d)):
+            for f in files:
+                if os.path.splitext(f)[1] in exts:
+                    p = os.path.join(root, f)
+                    try:
+                        m = os.path.getmtime(p)
+                    except OSError:
+                        continue
+                    if m > newest_src:
+                        newest_src, newest_where = m, p
+    stale = []
+    for _dest, src in ARTIFACTS.items():
+        if src.endswith(".exe") and os.path.exists(src) \
+                and os.path.getmtime(src) < newest_src:
+            stale.append("%s (older than %s)"
+                         % (os.path.basename(src), newest_where))
+    if stale:
+        # Git events (rebase/checkout/autocrlf) can rewrite sources without
+        # changing contents, so staleness may be false -- the cure is the
+        # same either way: an incremental rebuild from the CURRENT tree
+        # (~seconds when truly fresh, full recompile when not), then re-check.
+        print("STALE BINARIES - incremental rebuild before staging "
+              "(0.1.39 hybrid-exe lesson):", file=sys.stderr)
+        for s in stale:
+            print("  " + s, file=sys.stderr)
+        r = subprocess.run([CMAKE, "--build", BUILD, "--config", "RelWithDebInfo",
+                            "--target", "heddle-host", "heddle-render",
+                            "heddle-proxy", "heddle_loader", "--", "-m"],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            print((r.stdout or "")[-2000:], file=sys.stderr)
+            print((r.stderr or "")[-2000:], file=sys.stderr)
+            raise SystemExit(3)
+        still = [src for _d, src in ARTIFACTS.items()
+                 if src.endswith(".exe") and os.path.exists(src)
+                 and os.path.getmtime(src) < newest_src]
+        if still:
+            print("still stale after rebuild:", file=sys.stderr)
+            for s in still:
+                print("  " + s, file=sys.stderr)
+            raise SystemExit(3)
+        print("[ship] rebuild fixed staleness - provenance OK")
+    else:
+        print("[ship] provenance OK (newest source: %s)" % newest_where)
+
     date = datetime.date.today().strftime("%Y%m%d")
     base = "heddle-%s-%s-%s-setup-x64" % (ver, date, commit)
     print("[ship] version=%s commit=%s date=%s base=%s" % (ver, commit, date, base))
