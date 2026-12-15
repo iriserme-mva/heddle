@@ -1,5 +1,7 @@
 # Packaging & delivery (Windows first, mac/nix investigated)
 
+> Last verified against: **0.1.43** (2026-12-15 docs resync audit).
+
 How Heddle release artifacts are built, what goes where, and — critically —
 how they get to the user given provider policy. This is the baseline as of
 v0.1.13 (2026-11-21); everything here is reproducible via

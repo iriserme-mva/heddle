@@ -1,5 +1,7 @@
 # Heddle — solution ↔ use-case alignment
 
+> Last verified against: **0.1.43** (2026-12-15 docs resync audit).
+
 This document analyses how the Heddle design fits the use cases it was built
 for, where the fit is exact, and where it only approximates. It is a
 design review, not a test report — measured numbers live in

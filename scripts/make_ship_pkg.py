@@ -104,6 +104,22 @@ def main():
     if dirty:
         print("WARNING: building with dirty tree (%s) - --allow-dirty" % commit)
 
+    # ---- docs-resync gate (added 2026-12-15: the 0.1.41-0.1.43 lineage
+    # outran README/PROXY/PERFORMANCE) - soft gate, prints, never blocks.
+    # Living docs carry "Last verified against" stamps; a behavior ship
+    # must resync them (and bump the stamps) before staging.
+    docs_ts = sh(["git", "-C", REPO, "log", "-1", "--format=%ct", "--",
+                  "README.md", "docs"]).strip()
+    if docs_ts:
+        n_src = sh(["git", "-C", REPO, "rev-list", "--count",
+                    "--since=@%d" % (int(docs_ts) + 1), "--",
+                    "host", "core", "installer"]).strip()
+        if n_src and int(n_src) > 0:
+            print("DOCS RESYNC: %s source commit(s) since the last docs "
+                  "touch - if any are behavior-changing, update README.md + "
+                  "docs/*.md and bump their 'last verified against' stamps "
+                  "before this ship." % n_src, file=sys.stderr)
+
     # ---- provenance guard (0.1.41; the 0.1.39 hybrid-exe lesson) ----
     # The 0.1.39 MSI staged a heddle-host.exe compiled from A/B-BASELINE
     # sources (old host_main, NEW 0.1.39 version header) because bare exes

@@ -1,5 +1,7 @@
 # Heddle OSC protocol
 
+> Last verified against: **0.1.43** (2026-12-15 docs resync audit).
+
 Transport: **OSC 1.0 over UDP** (the same framing works over TCP).
 Types used: `f` (float32), `i` (int32), `s` (string), `b` (blob).
 

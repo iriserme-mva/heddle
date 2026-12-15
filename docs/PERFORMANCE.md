@@ -1,5 +1,7 @@
 # Heddle — OSC performance
 
+> Last verified against: **0.1.43** (2026-12-15 docs resync audit).
+
 Measured performance of the OSC control path, at two layers:
 
 1. **Core layer** (`heddle_osc_perf`) — the OSC codec and the

@@ -1,5 +1,7 @@
 # Heddle config format (JSON)
 
+> Last verified against: **0.1.43** (2026-12-15 docs resync audit).
+
 A Heddle config describes the whole rig: audio rates and an ordered list of
 plugin slots with per-param normalized values.
 

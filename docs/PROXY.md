@@ -1,5 +1,7 @@
 # heddle-proxy — OSC fan-out router
 
+> Last verified against: **0.1.43** (2026-12-15 docs resync audit).
+
 `heddle-proxy` routes **one control surface** (e.g. TouchOSC on a phone/tablet)
 to **any number of Heddle instances** at once:
 

@@ -1,5 +1,7 @@
 # Heddle architecture
 
+> Last verified against: **0.1.43** (2026-12-15 docs resync audit).
+
 ## Goal
 
 A sellable C++/JUCE application that chains VST2/VST3 plugins, describes the

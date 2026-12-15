@@ -1,5 +1,7 @@
 # Heddle
 
+> Last verified against: **0.1.43** (2026-12-15 docs resync audit).
+
 **Heddle** — a C++ audio-plugin chain host: load VST 2 / VST 3 plugins into an
 ordered processing chain, drive every parameter live over **OSC**, describe the
 whole setup in a small **JSON** config, and run it offline from a CLI.

@@ -1,5 +1,7 @@
 # Lookahead & default ramp — live vs offline
 
+> Last verified against: **0.1.43** (2026-12-15 docs resync audit).
+
 This page pins down one recurring question: *does offline rendering apply the
 host's 2-block lookahead / default ramp, or does it honour the automation
 exactly as written?*
