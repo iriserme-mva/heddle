@@ -98,3 +98,14 @@ CLI shape: `heddle-match --source s.wav --ref r.wav --chain chain.json
    dithered/mastered save fine? (Proposal: chain output as-is.)
 5. Build order vs 00033: O1 shares 00033's P2 core - if both are wanted,
    build the shared core once (00033 P2 + 00035 O1 together), then split.
+
+## Addendum R1 (user, 2026-12-15; family R3): EXPLORATION mode
+
+The stated main use case is offline exploratory work - trying different
+plugin setups. First-class CLI mode: `heddle-match --explore` batch-
+generates chain/parameter VARIANTS (plugin choices, fits, budgets),
+renders the same source through each via the E1 loop, ranks by feature
+distance to the target(s), saves top candidates (params + WAVs + ranked
+report). Each variant = one render pass, so exploration is cheap by
+construction. (Family doc R3: MCP deferred; the CLI is the agent surface
+for offline work - a shell-capable agent drives this mode directly.)

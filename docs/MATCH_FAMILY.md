@@ -192,3 +192,28 @@ Decision: the MCP server's starting and dispatching are built into the
 - Open question 5 (transport) resolved accordingly: stdio via shim,
   HTTP/SSE native in control; the shared dispatch library is
   transport-agnostic either way.
+
+## Revision R3 (user, 2026-12-15): MCP DEFERRED - offline exploration is the main use
+
+User's re-frame: the family will be mostly used for OFFLINE EXPLORATORY
+work - trying different plugin setups. Consequences, decided:
+
+- **MCP hosting (R1/R2) is deferred indefinitely**, not cancelled: the
+  OSC-first API keeps it cheap IF a live agent-operations need ever
+  appears (the R2 design stands as the recorded plan; the control-side
+  listener task simply never gets scheduled).
+- **The CLI is the agent surface for offline work**: an agent (any MCP
+  client, shell-capable assistant, or script) drives `heddle-match`
+  directly - files in, files out, residuals in the report. No MCP server
+  required for agentic offline exploration; the shell IS the protocol.
+- **00035 gains an explicit EXPLORATION mode** (beyond single-reference
+  matching): batch-generate chain/parameter VARIANTS (different plugin
+  choices, different fits, different budgets), render the same source
+  through each via E1, rank by feature distance to the target(s), and
+  save the top candidates (params + rendered WAVs + a ranked report).
+  The render loop makes each variant one pass - exploration is cheap by
+  construction. This is the user's stated main use case; it becomes the
+  CLI's first-class mode (`heddle-match --explore ...`).
+- Build order consequence: foundation F1+F2 -> **00035 (E1 + optimizer +
+  CLI incl. exploration mode)** -> 00034 -> 00036 -> 00033. The MCP
+  bridge is off the critical path entirely.
