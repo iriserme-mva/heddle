@@ -196,3 +196,30 @@ Design:
 4. Static per island (mask depends on the OTHER axes' settings: computed
    at the island centroid by default; optional re-computation around the
    producer's current position later).
+
+## Revision R4 (user, 2026-12-15): OSC inputs clipped to the cluster's valid coords; pads deferred
+
+- **Pads (R3 visualization) DEFERRED** - "forget pads for now"; R3 stands
+  as a later perceptual layer, not in v1 scope.
+- **Runtime input constraint (new, v1)**: touch-OSC inputs to the island
+  axes are CLIPPED at the host entry point (`/macro/<axis>` handler) to
+  the remapped valid coordinates of the UMAPped cluster (the island's
+  embedding + sample cloud, persisted with the axis definitions). The
+  producer physically cannot command sound outside the genre-valid
+  region (within cloud resolution) - safe by construction.
+- **"At least" tiering**:
+  - MINIMUM: axis-aligned clamp to the cloud's per-axis valid ranges
+    (robust min/max, e.g. 1st-99th percentile or density-threshold
+    bounds) - cheap, but bounding-box corners leak (a square pad around
+    a round valid region has invalid corners).
+  - PROPER ("remapped valid coords"): nearest-point projection onto the
+    island's cloud/hull - z outside the support maps to the closest valid
+    point in embedding space (kNN over the persisted cloud; the cloud is
+    already an artifact, so this is a table lookup + distance scan, no
+    renders at play time). v1 target = projection; clamp is the fallback
+    for oversized clouds.
+- Interactions: projection makes the axis ranges = the valid ranges, so
+  the linearity calibration and the constant-volume trim operate entirely
+  inside the safe region; the tough-control problem (R3's masks) is
+  largely dissolved at the INPUT level - the producer cannot steer into
+  invalid territory at all.
