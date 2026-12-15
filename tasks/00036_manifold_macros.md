@@ -155,3 +155,18 @@ maps + transitions (bridges/snap).
    when both exist?
 8. Island naming/labels: auto from cluster centroid sound (nearest seed /
    user-tagged) or manual only?
+
+## Clarification R2 (user, 2026-12-15): "that will be the params"
+
+The per-island ~max-local-dim embedding coordinates ARE the producer's
+control parameters - the surface is the params, not a view onto them.
+Consequences:
+- No separate macro-mapping layer to design: knob position z (per island)
+  IS the operating point; the inverse map (z -> the 10–100 underlying
+  params) is an internal implementation detail of the axis.
+- Open question 6 answered: axes run at the island's true local dim; any
+  cap is a UI-presentation constraint (how many faders the phone surface
+  shows per island), not a design constraint - excess dims can be exposed
+  as a secondary "advanced" row or the surface can paginate.
+- Open question 5 (which 10–100 params) is demoted: the input selection
+  is pipeline-internal (what the sampler walks), not producer-facing.
