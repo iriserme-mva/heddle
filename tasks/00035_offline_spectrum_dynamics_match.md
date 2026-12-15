@@ -1,6 +1,9 @@
 # 00035 — Offline match: spectrum + dynamics, find parameters, save transformed audio
 
 Status: PLANNED (design discussion with user 2026-12-15; awaiting GO).
+Family integration: **docs/MATCH_FAMILY.md** - shared substrate (F1-F4 core,
+E1-E4 engines), what changes after integration, build order, risk register.
+
 Family: 00033 (real-time in-chain spectral match), 00034 (3-state morph).
 Shares the spectral matcher core (00033 P2) and the band-analysis code;
 00035 is OFFLINE and adds DYNAMICS - no ring capture needed anywhere.

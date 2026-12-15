@@ -1,6 +1,9 @@
 # 00033 — Auto-EQ match: "make my bass sound like the reference"
 
 Status: PLANNED (design discussion with user 2026-12-15; awaiting GO).
+Family integration: **docs/MATCH_FAMILY.md** - shared substrate (F1-F4 core,
+E1-E4 engines), what changes after integration, build order, risk register.
+
 
 ## Concept (user's words, paraphrased)
 

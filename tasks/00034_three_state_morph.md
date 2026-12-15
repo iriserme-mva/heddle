@@ -1,6 +1,9 @@
 # 00034 — Three-state morph: manually configured VST states, interpolated with linear spectral movement and constant volume
 
 Status: PLANNED (design discussion with user 2026-12-15; awaiting GO).
+Family integration: **docs/MATCH_FAMILY.md** - shared substrate (F1-F4 core,
+E1-E4 engines), what changes after integration, build order, risk register.
+
 Companion to 00033 (auto-EQ match) — shares capture taps, the spectral
 matcher, and the measurement culture; 00034 v1 does NOT require 00033.
 

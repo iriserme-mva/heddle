@@ -1,0 +1,109 @@
+# The match family — unified architecture (00033 / 00034 / 00035 / 00036)
+
+> Last verified against: **0.1.43** (2026-12-15, integration doc).
+> Status: DESIGN — none of the family is built; awaiting GO + build order.
+
+## Thesis
+
+Four designs, one substrate. Every task reduces to the same three layers:
+a **pure analysis/fitting core** (core/, unit-testable on synthetic
+signals), an **iteration engine** (offline render loop and/or live ring
+capture), and a **surface** (what the human touches: CLI, morph faders,
+macro axes). The tasks differ only in which layers they add and what the
+surface does.
+
+## Shared substrate
+
+### Foundation (core/ — pure C++, no plugins, unit-tested)
+- **F1 Analysis**: log-band spectra, per-band short-term envelopes,
+  gain-vs-level profiles, level normalization, distances.
+  Consumers: 00033 (correction curve), 00034-M3 (linearity measurement),
+  00035 (both cost halves), 00036 (genre features + validity test).
+- **F2 Fitting**: correction curve → parametric band fit (Pro-Q3 surface);
+  N-position target-spectrum fitting (the linearizer).
+  Consumers: 00033, 00034-M4, 00035-O3 (refinement), 00036 (axis
+  calibration) — **00034-M4 and 00036's fitter are the same code**.
+- **F3 Density/validity**: corpus → feature model (kNN/Mahalanobis),
+  accept/reject test, cloud statistics (ranges/hulls/masks).
+  Consumers: 00036 (sampler, masks, R4 projection), 00035 (optional
+  sanity gates).
+- **F4 Dimensionality**: whitened PCA (invertible), local-dim estimation,
+  optional UMAP diagnostic (no native inverse — kNN/quadratic fallback).
+  Consumers: 00036 (islands→axes), 00034-M4 (optional).
+
+### Engines (host/)
+- **E1 Offline render loop** (00035-O2): config θ injection →
+  heddle-render/JUCE pass → WAV measurement → cost. The optimizer's
+  muscle; also the sampler's engine (00036) and the linearizer's batch
+  runner (00034-M4). CLI: `heddle-match`.
+- **E2 Live capture** (00033-P1): ring-tap windows (dry/wet). Only the
+  live tasks need it — offline tasks read files.
+- **E3 Per-block position engine + host trim** (00034-M2): position-driven
+  per-block waypoint push (the curve machinery's shape) + ring-output
+  RMS trim (constant volume, plugin-agnostic). **One implementation, two
+  surfaces**: morph faders (00034) and macro axes (00036).
+- **E4 Input constraint** (00036-R4): OSC-entry projection/clipping to
+  the island cluster's valid coords (min: robust per-axis clamp; proper:
+  nearest-point projection onto the persisted cloud/hull). Safe by
+  construction; dissolves the tough-control problem at the input level.
+
+### Persistence + control plane
+- One sidecar family under `configs\host\`: values (existing), morph
+  states, match results (θ + residual report), manifold (axes + clouds +
+  masks + island ids).
+- One OSC namespace revision: `/match/*` (00033), `/morph/*` (00034),
+  `/macro/*` + island select (00036).
+
+## What changes after integration
+
+- **00033 collapses to a thin delta**: F1+F2 (foundation) + E2 (capture)
+  + a one-shot fit-and-apply. No optimizer, no iteration — its live
+  closed loop is bounded by performance reality anyway. Build it LAST or
+  fold its capture into 00034's era.
+- **00034-M4 is not extra work**: the N-position fitter is F2, shared
+  with 00035-O3 and 00036 calibration.
+- **00035 becomes the family's backbone**: E1 serves the sampler (00036)
+  and the linearizer (00034-M4) too — build it second and the other two
+  get half their machinery for free.
+- **00036 is the heaviest consumer**: sampler (E1+F3), islands (F3+F4),
+  surfaces (E3+E4). It is the family's finale, not its foundation.
+- **No ML anywhere in v1**: deterministic math only (the "model" is
+  spectral/profile fitting + density). Keeps the repo's test culture and
+  the repo's honesty rules intact. UMAP stays a diagnostic.
+
+## Build order (proposed)
+
+1. **Foundation F1+F2** (analysis + fitting, core/, tests on synthetic
+   signals) — 00035-O1 ∪ 00033-P2 ∪ 00036-X1-features, built once.
+2. **00035** (E1 + F3-lite + optimizer + CLI) — first consumer, first
+   visible value: offline spectrum+dynamics match, params + rendered WAV.
+3. **00034 M1–M3** (morph capture, E3 engine + trim, linearity
+   verification via E2/F1) — the performable surface.
+4. **00036** (sampler on E1, islands F3/F4, macro surface E3/E4,
+   persistence) — the producer surface.
+5. **00033** (E2 capture + one-shot F2 apply) — thin delta, last.
+   Optional: 00034-M4 (F2 batch linearization) whenever wanted.
+
+## Risk register (family-wide, honest)
+
+- Feature-space validity is a PROXY for perceptual validity (spectra +
+  envelopes miss saturation/stereo/transient character).
+- Manifolds are explored only near seeds; far travel = unproven validity.
+- Coordinate descent: no global-optimum guarantee; convergence + residual
+  are reported, not promised.
+- UMAP inverse (if ever used) is kNN/quadratic — locally smooth only.
+- Trim lags the morph/smoothing window (~300 ms) by design.
+- Offline batches are hours-to-overnight (sampler especially) — not
+  interactive; plan compute accordingly.
+- Categorical params (band shapes, enable) never interpolate; states and
+  manifold samples must share topology per island.
+
+## Family-level open questions
+
+1. Build order confirmed (foundation → 00035 → 00034 → 00036 → 00033)?
+2. Genre corpus for 00036-X1: which tracks, how many per genre —
+   collect now (it gates the sampler's quality) or later?
+3. Seeds for the manifold: existing presets / 00034 morph states /
+   factory — which library defines "good" for your bass?
+4. Does 00033 stay a task at all, or dissolve into "00035 core + live
+   capture" as a 00035 feature?
