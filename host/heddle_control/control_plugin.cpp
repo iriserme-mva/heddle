@@ -1737,7 +1737,7 @@ public:
                                "slot's file exists (settings saved), empty "
                                "circle = defaults. Targets, routes and "
                                "listen fields follow the selection.");
-        slotCombo_->onChoice = [this] {
+        slotCombo_->onChange = [this] {
             const int v = juce::jlimit(0, 99, slotCombo_->getSelectedId() - 1);
             if (owner_.slotParam_ != nullptr)
                 // Normalised (0..1) -- see the ctor env hook note.
@@ -1846,7 +1846,7 @@ public:
         const bool on = locked_;
         if (listenEd_ != nullptr) listenEd_->setReadOnly(on);
         if (hostEd_ != nullptr) hostEd_->setReadOnly(on);
-        if (slotEd_ != nullptr) slotEd_->setReadOnly(on);
+        if (slotCombo_ != nullptr) slotCombo_->setEnabled(!on);
         for (size_t i = 0; i < targetIp_.size(); ++i) {
             if (targetIp_[i] != nullptr) targetIp_[i]->setReadOnly(on);
             if (targetPort_[i] != nullptr) targetPort_[i]->setReadOnly(on);
@@ -2114,10 +2114,10 @@ private:
         for (int n = 0; n <= 99; ++n) {
             const juce::File f(juce::String(
                 heddle::paths::controlSlotFile(n).c_str()));
-            slotCombo_->setItemName(n + 1,
+            slotCombo_->setText(
                 (f.existsAsFile() ? juce::String::fromUTF8("\xe2\x97\x8f")
                                   : juce::String::fromUTF8("\xe2\x97\x8b"))
-                + " " + juce::String(n));
+                + " " + juce::String(n), n + 1);
         }
     }
 

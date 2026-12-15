@@ -324,16 +324,17 @@ static LaunchResult launchChainHost(const std::string& configText,
     // is the cosmetic/resolvable part.
     juce::String cfgName;
     if (!chainName.isEmpty()) {
-        cfgName = chainName;
-        for (int i = 0; i < cfgName.length(); ++i) {
-            const juce_wchar c = cfgName[i];
-            if (c < 32 || c == '<' || c == '>' || c == ':' || c == '"'
-                || c == '/' || c == '\\' || c == '|' || c == '*' || c == '?')
-                cfgName.setCharacter(i, '_');
+        juce::String sanitized;   // chain names are short; no preallocation needed
+        for (int i = 0; i < chainName.length(); ++i) {
+            const juce_wchar c = chainName[i];
+            sanitized += (c < 32 || c == '<' || c == '>' || c == ':'
+                          || c == '"' || c == '/' || c == '\\' || c == '|'
+                          || c == '*' || c == '?')
+                       ? juce_wchar('_') : c;
         }
-        cfgName += ".json";
+        cfgName = sanitized + ".json";
     } else {
-        cfgName = "chain-" + r.prefix.c_str() + ".json";
+        cfgName = juce::String("chain-") + r.prefix.c_str() + ".json";
     }
     const juce::File cfgFile = dir.getChildFile(cfgName);
     if (!cfgFile.replaceWithText(

@@ -101,6 +101,10 @@ TEST_CASE("proxy config parse/validate/dump round-trip") {
     for (int i = 0; i < 6; ++i) bad.targets.push_back(t);
     // Target count is unbounded: 6 well-formed targets must validate.
     CHECK(ProxyConfig::validate(bad, &err));
+    // 0.1.42 (00031 D1): "raw" is the canonical name; "full" the legacy
+    // alias - both validate (the engine treats them identically).
+    bad.mode = "raw";
+    CHECK(ProxyConfig::validate(bad, &err));
     // A target with an empty ip still fails.
     bad.targets.push_back(ProxyTarget{std::string(), 9002, true});
     CHECK_FALSE(ProxyConfig::validate(bad, &err));

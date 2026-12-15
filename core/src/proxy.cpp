@@ -33,11 +33,12 @@ bool ProxyConfig::validate(const ProxyConfig& c, std::string* err) {
     if (c.listenHost.empty())
         return fail("listen_host must not be empty");
     // 0.1.42 (task 00031 D1): "full" was renamed "raw" (semantics
-    // unchanged - it stays the mirror/diagnostic passthrough). Legacy
-    // configs and VST3 states keep working: "full" IS "raw".
-    if (c.mode == "full")
-        c.mode = "raw";
-    if (c.mode != "off" && c.mode != "only-control" && c.mode != "raw")
+    // unchanged - it stays the mirror/diagnostic passthrough). fromJson
+    // normalizes the alias on load; validate accepts BOTH names (c is
+    // const here); the engine's else-branch treats "full" as the
+    // passthrough, so legacy configs and VST3 states keep working.
+    if (c.mode != "off" && c.mode != "only-control"
+        && c.mode != "raw" && c.mode != "full")
         return fail("mode must be \"off\", \"only-control\", or \"raw\"");
     for (size_t i = 0; i < c.targets.size(); ++i) {
         const auto& t = c.targets[i];
@@ -129,8 +130,11 @@ bool parse(const std::string& jsonText, ProxyConfig& out, std::string* err) {
         c.listenPort = j["listen_port"].get<int>();
     if (j.contains("listen_host") && j["listen_host"].is_string())
         c.listenHost = j["listen_host"].get<std::string>();
-    if (j.contains("mode") && j["mode"].is_string())
+    if (j.contains("mode") && j["mode"].is_string()) {
         c.mode = j["mode"].get<std::string>();
+        if (c.mode == "full")
+            c.mode = "raw";   // 0.1.42 (00031 D1): legacy alias normalized
+    }
     if (j.contains("routeRows") && j["routeRows"].is_number())
         c.routeRows = j["routeRows"].get<int>();
     if (j.contains("targetRows") && j["targetRows"].is_number())

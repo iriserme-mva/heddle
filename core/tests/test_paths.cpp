@@ -59,8 +59,14 @@ TEST_CASE("paths: HEDDLE_HOME override wins and dirs are created") {
           == tmp + sep + "configs" + sep + "settings_rack.json");
     const std::string cs = tmp + sep + "configs" + sep + "settings_control.json";
     CHECK(heddle::paths::controlSettingsFile() == cs);
-    CHECK(heddle::paths::controlSlotFile(0) == cs);
-    CHECK(heddle::paths::controlSlotFile(-3) == cs);
+    // 0.1.42 (task 00031 D2): UNIFIED - every slot, 0 included, lives in
+    // slot-<N>.json; the old "slot <= 0 -> settings_control.json" special
+    // case is gone (legacy settings_control.json is a read-only slot-0
+    // fallback inside the control plugin's loader, not in paths). Slot
+    // inputs are clamped 0..99 by the caller (slotParam_), so negatives
+    // are not part of the contract.
+    CHECK(heddle::paths::controlSlotFile(0)
+          == tmp + sep + "configs" + sep + "slot-0.json");
     CHECK(heddle::paths::controlSlotFile(2)
           == tmp + sep + "configs" + sep + "slot-2.json");
     CHECK(heddle::paths::hostLogFile(4242)
