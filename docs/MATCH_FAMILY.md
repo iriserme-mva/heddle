@@ -274,3 +274,63 @@ What SURVIVES unchanged: whitening (linearity of scale), RMS-normalized
 features + host trim (constant volume), the validity cloud/hull (V),
 projection at input (E4), the render loop (sampler + verification), and
 every limit/risk register entry.
+
+## Revision R6 (user, 2026-12-15): the headline function - folder in, params out
+
+User's product statement, verbatim: "you point to a folder of samples,
+and it searched for params that lead to similar to these output sound".
+This is THE headline function of the MO module; the family already
+contains every piece it needs.
+
+### Formulation
+1. **Folder -> sound-family model** (F3): the samples' features
+   (F1: band spectra, envelopes, gain-vs-level profiles) become a
+   density/likelihood model of the target family.
+2. **Search**: find theta maximizing the likelihood of the chain's
+   output under that model, constrained to the allowed space V
+   (theta = P_V(theta_0 + sum z_i v_i), R5), moving ALONG THE
+   DIRECTION BASIS - the search space is the K-dim z-space (the
+   producer surface itself), not the raw 10-100-dim theta-space.
+   The whitened basis doubles as the optimizer's move set: propose
+   d-z, render, evaluate likelihood, keep improvements (the sampler's
+   X2 walk mechanics, but guided by likelihood instead of validity
+   gating - the sampler and the optimizer are siblings).
+3. **Output**: params (sidecar/config the live rack loads directly) +
+   rendered preview WAV + residual/likelihood report.
+
+### The key design point: match the FAMILY, not the average
+The centroid of a genre folder is not a sound anyone makes - matching
+folder-MEAN features would produce a plausible-looking blur. The right
+target is "be a plausible MEMBER of the family": likelihood under the
+density model (optionally with distance-to-mean reported as a secondary
+diagnostic). This is why F3 (density), not F1-distance-to-centroid, is
+the search's cost.
+
+### What it subsumes (one engine, three target kinds)
+- Single reference file (00035): folder-of-one = point mass + profile
+  distances; the O3 optimizer is this search with a point target.
+- Folder/distribution (this revision): likelihood under the family model.
+- Gesture (00037): target = z-trajectory from the hum; same basis, same
+  projection, no likelihood needed (the gesture IS the intent).
+
+### CLI shape (extends 00035's)
+`heddle-match --folder refs/ --source in.wav --chain chain.json
+[--island N] [--iters N] [--starts M] --out matched.wav
+--params matched.json --report report.md`
+(--ref r.wav remains the single-target shorthand.)
+
+### Init and multi-start (honesty)
+Likelihood search is LOCAL: which basin it lands in depends on init.
+Multi-start across curated seeds (existing presets, 00034 morph states,
+factory sounds - the sampler's X2 seed provenance feeds this) and across
+islands; best likelihood wins; the report states the start points and
+the spread, never implying a global optimum.
+
+### Limits (unchanged in kind)
+- Likelihood under F1-features is a PROXY for perceptual plausibility.
+- Folder quality gates everything: a garbage corpus yields
+  plausible-sounding garbage (the density model is only as good as its
+  samples); the report should include corpus stats (count, spread).
+- Renders cost time: each likelihood evaluation = one E1 pass (batch,
+  hours-scale for thorough searches; the sampler's overnight budget
+  covers it).
