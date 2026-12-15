@@ -217,3 +217,21 @@ work - trying different plugin setups. Consequences, decided:
 - Build order consequence: foundation F1+F2 -> **00035 (E1 + optimizer +
   CLI incl. exploration mode)** -> 00034 -> 00036 -> 00033. The MCP
   bridge is off the critical path entirely.
+
+## Revision R4 (user, 2026-12-15): the fifth surface - hum-to-sound (00037)
+
+The family grows a creative capstone: tasks/00037_hum_to_sound.md - the
+producer hums a gesture; the system proposes control params (axis
+positions via calibrated character trajectories, generated curves in the
+native time-series format, island selection via the density model). Key
+design truths recorded there: a hum is NOT a literal spectral target
+(voice formants, no sub) - it is intent carried in normalized features
+and contour; the contract is system-proposes / producer-disposes; every
+proposal is bounded by E4 validity + trim; "online" = the interactive
+seconds-loop, not sample-by-sample. Only genuinely new algorithm: a
+YIN-class pitch/contour tracker in core/. Build order: rides AFTER the
+foundation and is most useful once 00036's manifold + calibrated axes
+exist (mappings 1 and 3 need them); mapping 2 (contour -> curves) can
+land earlier since it only needs F1 + the curve format. Surface count
+is now five: TouchOSC/control, CLI, (deferred MCP), rack/host UI, and
+the hum gesture.
