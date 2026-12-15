@@ -182,7 +182,12 @@ are:
   dominating over the 5 ms timer, i.e. the loop wakes on its 20 ms
   timeout more often than on the 5 ms timer message;
 - per-tick message-thread work — `refreshModel()` (polls every slot's
-  params) and `guiPull()` (GUI sync) run in the same callback;
+  params) and `guiPull()` (GUI sync) run in the same callback; since
+  0.1.43 `refreshModel` is O(1)-indexed per param (unordered_map built
+  at load / re-resolution) and cadence-gated (10 Hz while any UI is
+  live, 1 Hz headless): ~0.1% of the message thread on a 676-param
+  chain — where the pre-index O(n^2) scan under an ungated 10 Hz
+  measured 72–86% (0.1.42 field log). `guiPull` remains window-gated;
 - Windows message-queue timer granularity.
 
 Whichever dominates, the practical effect is the same: **one control

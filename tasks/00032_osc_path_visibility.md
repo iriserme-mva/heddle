@@ -314,3 +314,26 @@ D3 name-based chain configs) + whatever the verdict needs: if still frozen,
 the controller-edit-path relay (QI-or-patch + beginEditFromHost/
 setParamNormalized/endEditFromHost on every scheduled set, message thread)
 + the UI-edit->DSP relay fix.
+
+## CLOSED 2026-12-15 — field-verified (0.1.42 / 0.1.43)
+
+- 0.1.41 field: `QI=none` for ProQ3 — and the ctrl log line itself was
+  an artifact (printed before resolveRaw). Fixed in 0.1.42: one-shot in
+  refreshModel gated on hasRawProcessor (the reliable "resolveRaw ran"
+  signal).
+- 0.1.42 field (user's host-21680 + "it works!!!!"):
+  `ctrl: slot 'ProQ3' edit-controller accessor=ok (JUCE-created,
+  borrowed)` + `ctrl: slot 'MAutoPitch' QI=ok (unified component)` +
+  `dispRelay=677` (every restored value + the wiggle accepted,
+  kResultOk) — **the controls MOVE**. The 0.1.41 dispRelay=48 mystery
+  solved: Melda's component is unified (QI-able); FabFilter's is a
+  separate object (accessor-only).
+- 0.1.43: the perf regression the same log caught (ungated
+  refreshModel + O(n^2) paramValue = 72–86% of the message thread on
+  the 676-param chain) fixed: O(1) fillParamIndex (built at creation +
+  resolveRaw) + cadence gate (10 Hz UI-live / 1 Hz headless).
+- Remaining optional lever (NOT needed unless pixels ever stall):
+  IEditControllerHostEditing gesture wrap (beginEditFromHost /
+  endEditFromHost, VST3 3.5+, ivsteditcontroller.h ~L680) — only if
+  bare setParamNormalized proves insufficient for some plugin's
+  repaint.

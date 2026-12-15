@@ -17,7 +17,7 @@ whole setup in a small **JSON** config, and run it offline from a CLI.
 
 | Layer | What it is | State |
 |---|---|---|
-| `core/` | Platform-agnostic C++17 library: param model, chain, JSON config, OSC wire + addressing, UDP transport, time-series params (static or curve), OSC fan-out router | **building & tested** (64/64 test cases, 1739 assertions) |
+| `core/` | Platform-agnostic C++17 library: param model, chain, JSON config, OSC wire + addressing, UDP transport, time-series params (static or curve), OSC fan-out router | **building & tested** (84/84 test cases, 3150 assertions) |
 | `host/` | JUCE-based VST3 wrapper backend + `heddle_smoke` introspection CLI + `heddle-render` offline audio→audio CLI | **building & CI-tested** |
 
 Progress is tracked in [STATUS.md](STATUS.md).
@@ -266,9 +266,14 @@ exactly one root:
 ├── dumps\       crash-*.dmp
 └── configs\
     ├── settings_rack.json        (key=value; was ~\HeddleBridge\settings.json)
-    ├── settings_control.json     (was ~\HeddleControl\settings.json)
-    ├── slot-<N>.json             (per-CONFIG-SLOT tables)
-    └── host\                     chain-<prefix>.json (+ .values.json sidecars)
+    ├── settings_control.json     (LEGACY slot-0 table - read-only fallback
+    │                             since 0.1.42; the first save writes slot-0.json)
+    ├── slot-<N>.json             (per-CONFIG-SLOT tables - UNIFIED since 0.1.42:
+    │                             every slot, 0 included, uses slot-<N>.json;
+    │                             "used" = the file exists)
+    └── host\                     <chainName>.json for NAMED chains (sanitized,
+                                  overwritten per launch, 0.1.42) / chain-<prefix>.json
+                                  (unnamed fallback) + <name>.values.json sidecars
 ```
 
 `HEDDLE_HOME` is the **only** env override — the former `HEDDLE_LOGDIR` /

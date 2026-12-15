@@ -50,7 +50,7 @@ one layout fan out to differently-named slots/params on each target.
 {
   "listen_port": 9100,            // the port the SURFACE (TouchOSC) sends to
   "listen_host": "0.0.0.0",       // bind address (127.0.0.1 for loopback)
-  "mode": "only-control",          // "off" | "only-control" | "full"
+  "mode": "only-control",          // "off" | "only-control" | "raw" (legacy "full" reads as "raw")
   "targets": [                     // unbounded
     { "ip": "127.0.0.1", "port": 9001, "enabled": true, "name": "Guitars" },
     { "ip": "192.168.1.40", "port": 9001, "enabled": false }
@@ -179,7 +179,7 @@ heddle-proxy \
    - Watch the **RECEIVED** panel: every address the surface actually sends
      shows up there (newest first). Double-click a line to fill the next empty
      route row's SURFACE ADDR, then press APPLY.
-   - Choose the **mode** (3-state: OFF / ONLY-CONTROL / FULL).
+   - Choose the **mode** (3-state: OFF / ONLY-CONTROL / RAW — passthrough, routes inactive).
    - **APPLY** to (re)bind. The status line shows mode + live received /
      forwarded / dropped counters.
 
