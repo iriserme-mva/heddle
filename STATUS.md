@@ -3,6 +3,38 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## CI auto-fix: JUCE patch EOL + learn-list UDP wait (2026-12-15)
+
+- 🔨 **CI run `49548153479` (sha `c47c849`, 0.1.42) RED on 2/8 jobs — auto-fix
+  attempt 1/3.** Two independent failures, both from the 0.1.42 batch:
+  1. `host (ubuntu)`: the 0.1.42 JUCE accessor patch refused to apply
+     (`juce_VST3PluginFormat.cpp:2477: patch does not apply`). Root cause:
+     the JUCE 8.0.4 tarball stores the touched files **CRLF** (verified
+     byte-level: 4284/4284 lines) while the patch **blob** in this repo is
+     **LF**; Windows checkouts convert the patch to CRLF (autocrlf=true) so
+     git apply matched there, Linux keeps the LF blob and git-apply's strict
+     in-repo byte matching refused it (reproduced locally in a fake repo
+     layout: identical error + line; plain `git apply` OUTSIDE a repo is
+     lenient, which is why the 5099940 round-trip check passed). Fix:
+     `PATCH_COMMAND git apply --ignore-whitespace` — verified in-repo for
+     BOTH the LF and CRLF patch variants; applied tree checked (accessor +
+     method land correctly, 4284→4305 lines, rest untouched).
+  2. `core (macos)`: the NEW "proxy learn list" test (added 9686d9a; first
+     macOS run ever) got 0/3 messages — its 400-iteration pure busy pump
+     loop can exhaust before the OS delivers the loopback datagrams on a
+     loaded runner (same run: core windows+ubuntu green; the identical
+     older /xy burst test passed, so this is a race this first run lost,
+     not a systematic socket fault). Fix: 1 ms sleep on empty pumps in the
+     learn test's loop (zero-wait path kept for fast delivery; worst case
+     bounded 400 ms). The sibling busy loops (/xy, fan-out, /s-drop) have
+     the same shape but a long green track record — left untouched, watch
+     item for a future iteration.
+  `host (macos)` was cancelled (fail-fast after the ubuntu failure); it
+  would have hit the same patch issue — covered by fix 1. The
+  `FileNotFoundError: 'osc_perf_*.txt'` lines in both jobs are downstream
+  fallout of the aborted steps, not separate bugs. Next tick: CI must go
+  green on all 3 OSes.
+
 ## 0.1.42 shipped: accessor display relay + 4 Hz throttle + 00031 batch (2026-12-15)
 
 - ✅ **0.1.42 (`a4cbd7f`) shipped** — 7z 20371703 B sha `5537b458bff6467c…`,
@@ -1582,13 +1614,13 @@ current after every session** — last section first.
 | host: `heddle-render` per-slot curve automation | ✅ **CI GREEN** (run 38220293171: curve mean-gain 0.6875 assert on all 3 OSes) |
 | osc: source-address tracking + `sendTo()` reply routing | ✅ **CI GREEN** (run 38220293171, udp loopback test) |
 | core: CMake + local build | ✅ (MSYS2 ucrt64 g++ 16.2, cmake 4.4, Ninja) |
-| core: CI (GH Actions, 3-OS) | ✅ green 3/3 (macOS lane pinned `macos-15` — `macos-latest`→`macos-26` pool flaky, see log 2026-10-15 (2)) |
+| core: CI (GH Actions, 3-OS) | 🔨 run 49548153479 (`c47c849`): core-macos RED — new learn-list test's busy pump loop lost the UDP loopback-delivery race (got 0/3); attempt 1 adds a 1 ms empty-pump sleep. Prev: ✅ green 3/3 (macOS lane pinned `macos-15` — `macos-latest`→`macos-26` pool flaky, see log 2026-10-15 (2)) |
 | host: JuceBackend (IPluginBackend over JUCE, VST3) | ✅ written, API-verified against JUCE 8.0.4 source |
 | host: test VST3 plugin (HeddleSmokePlugin) + smoke CLI | ✅ written (testvst: Gain float 0..1 def 1.0; PWM pct float 0..1 def 1.0 = 1024-sample on/off gate duty cycle) |
 | host: `heddle-host` standalone live chain host (headless-ready, OSC-driven) | ✅ **CI GREEN** (run 38525679263, `0fdb134`): `host_main.cpp` 780-line rewrite; null-mode + OSC 4/4 local; see log 2026-10-14 (1) |
 | host: `heddle-host` `--gui` param-control window (t3inc2) | ✅ **CI GREEN** (run 38733502466, `de0c36c`): local 4/4 verified 2026-10-15 (core 57/57, smoke, OSC 4/4, `--gui` clean exit) + full CI green: `ChainGuiContent` + `HeddleHostWindow` (ResizableWindow) spliced into `host_main.cpp` (~1143 lines); CMake `+juce_graphics`/`juce_gui_basics` on heddle-host; **deadlock fix**: `guiStart()` before audio-thread start (GUI ctor takes `chainLock_` blocking once; audio thread try-locks per 512-sample block → post-startup GUI uses `GenericScopedTryLock` only) |
 | host: CMake (JUCE 8.0.4 sha256-pinned, opt-in HEDDLE_BUILD_HOST) | ✅ pushed; FORMATS VST3 wrapper fix pending CI verification |
-| host: CI (3-OS matrix + smoke param assertions) | 🔨 **RED 2/6 → fixing** (run 48281125582, `003b1f4`, 2026-12-09): host ubuntu+macos — `host_main.cpp` unguarded `#include <windows.h>` (0.1.16f vst-down prompt); attempt 1 guards it `#if defined(_WIN32)` + POSIX isatty/select twin (Linux-g++-verified), awaiting next CI run. Prev: run 45458546552 proxy-plugin include, fixed |
+| host: CI (3-OS matrix + smoke param assertions) | 🔨 run 49548153479 (`c47c849`): host-ubuntu RED — 0.1.42 JUCE accessor patch LF-blob vs CRLF-tarball (strict in-repo git apply; Windows autocrlf masked it), host-macos cancelled (fail-fast); attempt 1 = `--ignore-whitespace` in PATCH_COMMAND (verified in-repo for both patch variants). Prev: run 48281125582 (`003b1f4`) windows.h include fix, landed; run 45458546552 proxy-plugin include, fixed |
 | cli: `heddle-render` offline audio→audio (item 8) | ✅ **CI GREEN** (run 38021890348, `df334c1`): param-push + stride-invariant render + CMake + CI render job (WAV selftest + `DryMix=0.5` gain-ratio assert on all 3 OSes). First compile red 3/3 (bare `int64` + const `createWriterFor`) fixed in the same commit |
 | prebuilt binaries / distribution | ✅ **CODE-ONLY policy** (decision 2026-10-15, Miha): all binary assets purged from GitHub (3 release assets from v0.1.5 + 15 workflow artifacts deleted 2026-10-15); `release.yml` removed; new manual-only `build.yml` (workflow_dispatch, 3-OS, 7-day artifact retention) + `heddle-ci-artifact-fetch` skill (fetch locally → delete from GH); README re-written (no "quick start binaries"; License section documents JUCE AGPL/commercial + VST3 SDK constraint). Long term: code-only, or buy JUCE commercial licence if we ever distribute commercially |
 | packaging (item 8f) | ✅ root LICENSE (MIT), `--version` + CMake version stamp 0.1.0, README render docs + JUCE AGPLv3/commercial license correction |

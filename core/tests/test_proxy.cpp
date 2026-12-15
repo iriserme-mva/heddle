@@ -555,7 +555,17 @@ TEST_CASE("proxy learn list: distinct addresses, newest first, arg counts") {
     surface.send(OscMsg::make("/a", 0.9f));  // repeat: refreshes /a, moves to top
 
     int got = 0;
-    for (int i = 0; i < 400 && got < 3; ++i) got += engine.pump();
+    // Pump with a 1 ms breather on empty polls (CI fix, run 49548153479):
+    // a pure busy loop can exhaust its 400 iterations before the OS has
+    // delivered the loopback datagrams on a loaded runner (this test's
+    // first macOS CI run came back got==0). The sleep only fires while a
+    // pump came up empty, so fast delivery keeps the zero-wait path and
+    // the worst case stays bounded (400 x 1 ms).
+    for (int i = 0; i < 400 && got < 3; ++i) {
+        const int n = engine.pump();
+        got += n;
+        if (n == 0) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
     CHECK(got == 3);
 
     const auto& rec = engine.recent();

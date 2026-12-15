@@ -11,7 +11,16 @@ FetchContent_Declare(juce
     # Heddle 0.1.42: expose VST3PluginInstance::editController (the display-path
     # lever). Applied to fresh fetches/CI here; pre-existing _deps trees were
     # patched by hand (the patch file is the single source of truth).
-    PATCH_COMMAND git apply "${CMAKE_CURRENT_SOURCE_DIR}/juce-heddle-editcontroller.patch")
+    # --ignore-whitespace (CI fix, run 49548153479): the JUCE 8.0.4 tarball
+    # stores the patched files CRLF while the patch blob in this repo is LF.
+    # Windows checkouts convert the patch to CRLF (autocrlf) so git apply
+    # matched there; Linux keeps the LF blob and git-apply's strict byte
+    # matching refused it ("patch does not apply" at
+    # juce_VST3PluginFormat.cpp:2477 — reproduced in-repo locally; plain
+    # git apply OUTSIDE a repo is lenient, which is why the local round-trip
+    # check passed). Whitespace-insensitive matching applies cleanly to both
+    # tree variants; inserted content is unchanged.
+    PATCH_COMMAND git apply --ignore-whitespace "${CMAKE_CURRENT_SOURCE_DIR}/juce-heddle-editcontroller.patch")
 FetchContent_MakeAvailable(juce)
 
 # JUCE's top-level CMakeLists already calls juce_add_modules(ALIAS_NAMESPACE juce)
