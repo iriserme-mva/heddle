@@ -7,6 +7,7 @@
 //                [--warmup-sec 1.0]
 //                [--optimizer compass|cma] [--seeds 1] [--rng-seed 20261215]
 //                [--rank-samples 0] [--cma-sigma 0.25] [--density-k 5]
+//                [--explore N] [--explore-chains dir] [--explore-top 3]
 //                [--out matched.wav] [--json matched.json] [--report report.md]
 //                [--version]
 //
@@ -41,6 +42,13 @@
 //    "any folder of any sounds" spec in tasks/00035 - WAV/AIFF/FLAC native,
 //    per-file rate/channel/length/level handled, junk skipped with a warning,
 //    small folders OK). Both may combine.
+//  - --explore N [--explore-chains dir] [--explore-top K]: EXPLORATION mode
+//    (00035 addendum R1): N LHS parameter draws per chain across --chain plus
+//    every *.json in dir (different plugin setups), the same source rendered
+//    through each, ranked by cost; top-K saved as params+WAV artifacts next
+//    to --out; ranked table in report.md. Chains re-load per variant group
+//    (Chain::load replaces state); costs stay comparable across chains
+//    (same source, same target, same features).
 //  - Analysis is a stereo-downmix (mean of all channels) at the source
 //    rate; 24 log bands, 20 Hz..min(20 kHz, 0.49*rate), 4096 FFT.
 //
@@ -91,6 +99,7 @@ void usage() {
         "         [--start-step 0.05] [--min-step 0.001] [--warmup-sec 1.0]\n"
         "         [--optimizer compass|cma] [--seeds 1] [--rng-seed 20261215]\n"
         "         [--rank-samples 0] [--cma-sigma 0.25] [--density-k 5]\n"
+        "         [--explore N] [--explore-chains dir] [--explore-top 3]\n"
         "         [--out matched.wav] [--json matched.json] [--report report.md]\n"
         "         [--version]\n");
 }
@@ -112,6 +121,9 @@ struct Args {
     int rankSamples = 0;
     double cmaSigma0 = 0.25;
     int densityK = 5;
+    int exploreN = 0;
+    std::string exploreChains;
+    int exploreTop = 3;
 };
 
 struct Managed {
@@ -193,6 +205,9 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--rank-samples")) a.rankSamples = std::atoi(next("--rank-samples"));
         else if (!std::strcmp(argv[i], "--cma-sigma")) a.cmaSigma0 = std::atof(next("--cma-sigma"));
         else if (!std::strcmp(argv[i], "--density-k")) a.densityK = std::atoi(next("--density-k"));
+        else if (!std::strcmp(argv[i], "--explore")) a.exploreN = std::atoi(next("--explore"));
+        else if (!std::strcmp(argv[i], "--explore-chains")) a.exploreChains = next("--explore-chains");
+        else if (!std::strcmp(argv[i], "--explore-top")) a.exploreTop = std::atoi(next("--explore-top"));
         else if (!std::strcmp(argv[i], "--out"))    a.out = next("--out");
         else if (!std::strcmp(argv[i], "--json"))   a.json = next("--json");
         else if (!std::strcmp(argv[i], "--report")) a.report = next("--report");
@@ -204,7 +219,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (a.maxEvals < 1 || a.startStep <= 0.0 || a.minStep <= 0.0 || a.warmupSec < 0.0
-        || a.wDensity < 0.0 || a.densityK < 1) {
+        || a.wDensity < 0.0 || a.densityK < 1 || a.exploreN < 0 || a.exploreTop < 1) {
         return fail("numeric options out of range");
     }
 
@@ -324,104 +339,137 @@ int main(int argc, char** argv) {
                     std::min(densityModel.k, (int)folderUsed.size()));
     }
 
-    // ---- load the chain (once) ---------------------------------------------
+    // ---- chain setup (re-loadable: --explore swaps chain files) ---------------
+    // Chain::load REPLACES state, so explore variants re-load different configs
+    // through the same Chain/backend objects. Old plugin instances stay in the
+    // backend (harmless for a batch CLI); v0 does not unload them explicitly.
     heddle::ChainConfig cfg;
-    if (!heddle::config::parseFile(a.chain, cfg, &err)) return fail("bad config: " + err);
-    if (cfg.slots.empty()) return fail("config has no chain slots: " + a.chain);
-
     heddle::JuceBackend backend;
     heddle::Chain chain(backend);
-    if (!chain.load(cfg, &err)) return fail("chain load failed: " + err);
-
-    std::vector<int> activeSlots; // indices into cfg.slots
-    for (int i = 0; i < (int)cfg.slots.size(); ++i)
-        if (cfg.slots[i].enabled) activeSlots.push_back(i);
-    if (activeSlots.empty()) return fail("config has no enabled slots");
-
-    const int blockSize = cfg.blockSize > 0 ? cfg.blockSize : 512;
-    const int width = std::max(std::max(srcCh, refCh), std::max(2, backend.busWidth()));
-    backend.setProcessSpec(srcRate, blockSize);
-
-    // ---- managed parameter set ----------------------------------------------
+    std::vector<int> activeSlots;   // indices into cfg.slots
+    int blockSize = 512;
+    int width = 2;
     std::vector<Managed> managed;
-    if (a.paramsSpec.empty()) {
-        for (int si : activeSlots) {
-            const auto& slot = cfg.slots[si];
-            for (const auto& kv : slot.params) {
-                if (kv.second.isCurve()) continue; // static-only in v0
-                Managed m;
-                m.slotIdx = si; m.slotId = slot.id; m.name = kv.first;
-                m.theta0 = heddle::Param::clamp01(kv.second.atStart());
-                managed.push_back(m);
-            }
-        }
-        if (managed.empty())
-            return fail("no static params to manage (config declares no static params "
-                        "in enabled slots; --params cannot add params absent from the config in v0)");
-    } else {
-        // comma-separated "slot:Name" entries; Name = everything after the
-        // first colon (names with commas are not supported in v0).
-        size_t start = 0;
-        while (start <= a.paramsSpec.size()) {
-            size_t comma = a.paramsSpec.find(',', start);
-            const std::string entry = a.paramsSpec.substr(
-                start, comma == std::string::npos ? std::string::npos : comma - start);
-            if (!entry.empty()) {
-                const size_t colon = entry.find(':');
-                if (colon == std::string::npos)
-                    return fail("--params entry needs 'slot:Name' form: '" + entry + "'");
-                const std::string slotId = entry.substr(0, colon);
-                const std::string name = entry.substr(colon + 1);
-                int si = -1;
-                for (size_t k = 0; k < activeSlots.size(); ++k)
-                    if (cfg.slots[activeSlots[k]].id == slotId) { si = activeSlots[k]; break; }
-                if (si < 0) return fail("--params: unknown or disabled slot '" + slotId + "'");
-                const heddle::ParamSpec* spec = cfg.slots[si].paramSpec(name);
-                if (spec == nullptr) {
-                    std::string avail;
-                    for (const auto& kv : cfg.slots[si].params) {
-                        if (!avail.empty()) avail += ", ";
-                        avail += kv.first;
-                    }
-                    return fail("--params: slot '" + slotId + "' has no config param '" + name +
-                                "' (available: " + (avail.empty() ? std::string("<none>") : avail) + ")");
-                }
-                if (spec->isCurve())
-                    return fail("--params: '" + slotId + ":" + name + "' is a curve; v0 matches static params only");
-                Managed m;
-                m.slotIdx = si; m.slotId = slotId; m.name = name;
-                m.theta0 = heddle::Param::clamp01(spec->atStart());
-                managed.push_back(m);
-            }
-            if (comma == std::string::npos) break;
-            start = comma + 1;
-        }
-        if (managed.empty()) return fail("--params parsed to an empty set");
-    }
-
-    // ---- source staged into a width-wide planar buffer ----------------------
-    // (rows >= srcCh stay zero; mono sources are duplicated to ch 1 like the
-    //  reader's upmix in heddle-render.)
-    std::vector<float> srcBuf(static_cast<size_t>(width) * static_cast<size_t>(srcTotal), 0.0f);
-    for (int c = 0; c < std::min(srcCh, width); ++c)
-        std::memcpy(srcBuf.data() + static_cast<size_t>(c) * static_cast<size_t>(srcTotal),
-                    srcData.data() + static_cast<size_t>(c) * static_cast<size_t>(srcTotal),
-                    sizeof(float) * static_cast<size_t>(srcTotal));
-    if (srcCh == 1 && width >= 2)
-        std::memcpy(srcBuf.data() + static_cast<size_t>(srcTotal), srcBuf.data(),
-                    sizeof(float) * static_cast<size_t>(srcTotal));
-
-    // Curve slots (unmanaged; the timeline path mirrors heddle-render).
+    std::vector<float> srcBuf;      // staged source [width][srcTotal]
     std::vector<int> curveSlots;
-    for (int si : activeSlots)
-        for (const auto& kv : cfg.slots[si].params)
-            if (kv.second.isCurve()) { curveSlots.push_back(si); break; }
-    const bool hasCurves = !curveSlots.empty();
+    bool hasCurves = false;
+    juce::AudioBuffer<float> inBuf, bufA, bufB;
+    std::vector<float> renderOut;   // planar [width][srcTotal]
 
-    // ---- render + measure ----------------------------------------------------
-    juce::AudioBuffer<float> inBuf(width, blockSize), bufA(width, blockSize), bufB(width, blockSize);
-    std::vector<float> renderOut; // planar [width][srcTotal]
-    renderOut.assign(static_cast<size_t>(width) * static_cast<size_t>(srcTotal), 0.0f);
+    // Managed parameter set (two paths: config scan, or --params spec).
+    auto buildManaged = [&](std::string* errOut) -> bool {
+        managed.clear();
+        if (a.paramsSpec.empty()) {
+            for (int si : activeSlots) {
+                const auto& slot = cfg.slots[si];
+                for (const auto& kv : slot.params) {
+                    if (kv.second.isCurve()) continue; // static-only in v0
+                    Managed m;
+                    m.slotIdx = si; m.slotId = slot.id; m.name = kv.first;
+                    m.theta0 = heddle::Param::clamp01(kv.second.atStart());
+                    managed.push_back(m);
+                }
+            }
+            if (managed.empty()) {
+                *errOut = "no static params to manage (config declares no static params "
+                          "in enabled slots; --params cannot add params absent from the config in v0)";
+                return false;
+            }
+        } else {
+            // comma-separated "slot:Name" entries; Name = everything after the
+            // first colon (names with commas are not supported in v0).
+            size_t start = 0;
+            while (start <= a.paramsSpec.size()) {
+                size_t comma = a.paramsSpec.find(',', start);
+                const std::string entry = a.paramsSpec.substr(
+                    start, comma == std::string::npos ? std::string::npos : comma - start);
+                if (!entry.empty()) {
+                    const size_t colon = entry.find(':');
+                    if (colon == std::string::npos) {
+                        *errOut = "--params entry needs 'slot:Name' form: '" + entry + "'";
+                        return false;
+                    }
+                    const std::string slotId = entry.substr(0, colon);
+                    const std::string name = entry.substr(colon + 1);
+                    int si = -1;
+                    for (size_t k = 0; k < activeSlots.size(); ++k)
+                        if (cfg.slots[activeSlots[k]].id == slotId) { si = activeSlots[k]; break; }
+                    if (si < 0) {
+                        *errOut = "--params: unknown or disabled slot '" + slotId + "'";
+                        return false;
+                    }
+                    const heddle::ParamSpec* spec = cfg.slots[si].paramSpec(name);
+                    if (spec == nullptr) {
+                        std::string avail;
+                        for (const auto& kv : cfg.slots[si].params) {
+                            if (!avail.empty()) avail += ", ";
+                            avail += kv.first;
+                        }
+                        *errOut = "--params: slot '" + slotId + "' has no config param '" + name +
+                                  "' (available: " + (avail.empty() ? std::string("<none>") : avail) + ")";
+                        return false;
+                    }
+                    if (spec->isCurve()) {
+                        *errOut = "--params: '" + slotId + ":" + name +
+                                  "' is a curve; v0 matches static params only";
+                        return false;
+                    }
+                    Managed m;
+                    m.slotIdx = si; m.slotId = slotId; m.name = name;
+                    m.theta0 = heddle::Param::clamp01(spec->atStart());
+                    managed.push_back(m);
+                }
+                if (comma == std::string::npos) break;
+                start = comma + 1;
+            }
+            if (managed.empty()) { *errOut = "--params parsed to an empty set"; return false; }
+        }
+        return true;
+    };
+
+    auto resizeBuffers = [&]() {
+        inBuf.setSize(width, blockSize, false);
+        bufA.setSize(width, blockSize, false);
+        bufB.setSize(width, blockSize, false);
+        renderOut.assign(static_cast<size_t>(width) * static_cast<size_t>(srcTotal), 0.0f);
+    };
+
+    auto setupChain = [&](const std::string& path) -> std::string {
+        heddle::ChainConfig c2;
+        std::string e;
+        if (!heddle::config::parseFile(path, c2, &e)) return "bad config: " + e;
+        if (c2.slots.empty()) return "config has no chain slots: " + path;
+        if (!chain.load(c2, &e)) return "chain load failed: " + e;
+        cfg = c2;
+        activeSlots.clear();
+        for (int i = 0; i < (int)cfg.slots.size(); ++i)
+            if (cfg.slots[i].enabled) activeSlots.push_back(i);
+        if (activeSlots.empty()) return "config has no enabled slots";
+        blockSize = cfg.blockSize > 0 ? cfg.blockSize : 512;
+        width = std::max(std::max(srcCh, refCh), std::max(2, backend.busWidth()));
+        backend.setProcessSpec(srcRate, blockSize);
+        if (!buildManaged(&e)) return e;
+        // source staged into a width-wide planar buffer (rows >= srcCh stay
+        // zero; mono sources are duplicated to ch 1 like heddle-render's reader)
+        srcBuf.assign(static_cast<size_t>(width) * static_cast<size_t>(srcTotal), 0.0f);
+        for (int c = 0; c < std::min(srcCh, width); ++c)
+            std::memcpy(srcBuf.data() + static_cast<size_t>(c) * static_cast<size_t>(srcTotal),
+                        srcData.data() + static_cast<size_t>(c) * static_cast<size_t>(srcTotal),
+                        sizeof(float) * static_cast<size_t>(srcTotal));
+        if (srcCh == 1 && width >= 2)
+            std::memcpy(srcBuf.data() + static_cast<size_t>(srcTotal), srcBuf.data(),
+                        sizeof(float) * static_cast<size_t>(srcTotal));
+        // curve slots (unmanaged; the timeline path mirrors heddle-render)
+        curveSlots.clear();
+        for (int si : activeSlots)
+            for (const auto& kv : cfg.slots[si].params)
+                if (kv.second.isCurve()) { curveSlots.push_back(si); break; }
+        hasCurves = !curveSlots.empty();
+        resizeBuffers();
+        return {};
+    };
+
+    if (const std::string e = setupChain(a.chain); !e.empty()) return fail(e);
 
     heddle::mo::SpectrumConfig scfg;
     scfg.sampleRate = (int)srcRate;
@@ -540,6 +588,42 @@ int main(int argc, char** argv) {
         return out;
     };
 
+    // ---- artifact writers (shared: matched.* + explore top-K) ------------------
+    auto writeRenderWav = [&](const std::string& path) -> std::string {
+        auto fileOut = juce::File(path.c_str()).createOutputStream();
+        if (fileOut == nullptr) return "cannot open output for writing: " + path;
+        juce::WavAudioFormat wav;
+        auto writer = std::unique_ptr<juce::AudioFormatWriter>(
+            wav.createWriterFor(fileOut.get(), srcRate, (unsigned int)width, 32, {}, 0));
+        if (writer == nullptr) return "cannot create output WAV: " + path;
+        fileOut.release();
+        juce::AudioBuffer<float> outBuf(width, (int)srcTotal);
+        for (int c = 0; c < width; ++c)
+            std::memcpy(outBuf.getWritePointer(c, 0),
+                        renderOut.data() + static_cast<size_t>(c) * (size_t)srcTotal,
+                        sizeof(float) * (size_t)srcTotal);
+        // renderOut must hold the render of the theta being written: the
+        // caller evaluates immediately before calling.
+        if (!writer->writeFromAudioSampleBuffer(outBuf, 0, (int)srcTotal))
+            return "failed writing WAV: " + path;
+        writer->flush();
+        return {};
+    };
+    auto writeThetaJson = [&](const std::string& path, const std::vector<double>& theta) -> std::string {
+        heddle::ChainConfig outCfg = cfg;
+        for (size_t i = 0; i < managed.size(); ++i) {
+            for (auto& kv : outCfg.slots[managed[i].slotIdx].params)
+                if (kv.first == managed[i].name) {
+                    kv.second.value = heddle::Param::clamp01((float)theta[i]);
+                    kv.second.curve = heddle::Curve{}; // static (managed are static by contract)
+                }
+        }
+        std::ofstream f(path, std::ios::trunc);
+        if (!f) return "cannot write " + path;
+        f << heddle::config::dump(outCfg);
+        return {};
+    };
+
     // ---- initial evaluation + search -----------------------------------------
     std::vector<double> theta0(managed.size());
     for (size_t i = 0; i < managed.size(); ++i) theta0[i] = managed[i].theta0;
@@ -551,8 +635,12 @@ int main(int argc, char** argv) {
     };
     EvalOut initial = evaluate(theta0);
 
-    std::printf("heddle-match: %d managed param(s), optimizer=%s seeds=%d, initial cost %.4f",
-                (int)managed.size(), a.optimizer.c_str(), a.seeds, initial.cost);
+    if (a.exploreN > 0)
+        std::printf("heddle-match: %d managed param(s), explore=%d draws/chain, initial cost %.4f",
+                    (int)managed.size(), a.exploreN, initial.cost);
+    else
+        std::printf("heddle-match: %d managed param(s), optimizer=%s seeds=%d, initial cost %.4f",
+                    (int)managed.size(), a.optimizer.c_str(), a.seeds, initial.cost);
     if (haveRef) std::printf(" (spectral %.4f, dynamics %.4f)", initial.cSpectral, initial.cDynamics);
     if (haveFolder) std::printf(" (density %.4f)", initial.cDensity);
     std::printf("\n");
@@ -568,39 +656,138 @@ int main(int argc, char** argv) {
     ocfg.minStep = a.minStep;
     ocfg.bounds.assign(managed.size(), {0.0, 1.0});
 
-    // ---- multi-seed search (compass | CMA-ES) --------------------------------
+    // ---- exploration (batch variants) or multi-seed search --------------------
     struct RunResult { std::vector<double> theta; double cost; bool converged; };
     std::vector<RunResult> runs;
-    const int kDims = (int)managed.size();
-    for (int s = 0; s < a.seeds; ++s) {
-        std::vector<double> start = theta0;
-        if (a.optimizer == "compass" && s > 0) {
-            // alternate deterministic starts: LHS draws in [0,1]^k (= bounds)
-            const auto pts = heddle::mo::latinHypercube(1, kDims, a.rngSeed + 1000u + (unsigned)s);
-            start = pts[0];
-        }
-        RunResult rr;
-        if (a.optimizer == "cma") {
-            heddle::mo::CmaConfig cc;
-            cc.maxEvals = ocfg.maxEvals;
-            cc.sigma0 = a.cmaSigma0;
-            cc.seed = a.rngSeed + (unsigned)s;
-            cc.bounds = ocfg.bounds;
-            cc.stagnationLimit = 40;
-            const auto r = heddle::mo::cmaMinimize(costFn, start, cc);
-            rr.theta = r.x; rr.cost = r.fx; rr.converged = r.converged;
-        } else {
-            const auto r = heddle::mo::optimize(costFn, start, ocfg);
-            rr.theta = r.theta; rr.cost = r.cost; rr.converged = r.converged;
-        }
-        runs.push_back(rr);
-        std::printf("  seed %d: cost %.4f (%s)\n", s, rr.cost,
-                    rr.converged ? "converged" : "budget");
-    }
+    struct Variant { std::string chainFile; std::vector<double> theta; EvalOut ev; };
+    std::vector<Variant> variants;
+    std::vector<size_t> exploreOrder;
+    std::vector<std::string> exploreArtifacts, exploreChainList;
+    int exploreChainsUsed = 0;
     size_t bestIdx = 0;
-    for (size_t i = 1; i < runs.size(); ++i)
-        if (runs[i].cost < runs[bestIdx].cost) bestIdx = i;
-    const std::vector<double>& bestTheta = runs[bestIdx].theta;
+    std::vector<double> bestTheta;
+    std::string bestChainFile = a.chain;
+    const int kDims = (int)managed.size();
+    if (a.exploreN > 0) {
+        // variant chain list: primary --chain first, then every *.json in
+        // --explore-chains (sorted for determinism). Each chain gets
+        // --explore N LHS draws; costs are comparable across chains (same
+        // source, same target, same features).
+        exploreChainList.push_back(a.chain);
+        if (!a.exploreChains.empty()) {
+            const juce::File edir(a.exploreChains.c_str());
+            if (!edir.exists() || !edir.isDirectory())
+                return fail("--explore-chains is not a directory: " + a.exploreChains);
+            std::vector<juce::File> cf;
+            for (const auto& f : edir.findChildFiles(juce::File::findFiles, false))
+                if (f.getFileExtension().toLowerCase() == ".json") cf.push_back(f);
+            std::sort(cf.begin(), cf.end(), [](const juce::File& x, const juce::File& y) {
+                return x.getFileName().toStdString() < y.getFileName().toStdString(); });
+            if (cf.empty())
+                return fail("--explore-chains has no .json files: " + a.exploreChains);
+            for (const auto& f : cf)
+                exploreChainList.push_back(f.getFullPathName().toStdString());
+        }
+        std::string curChainFile = a.chain; // already loaded by setupChain above
+        unsigned drawSeed = a.rngSeed + 4242u;
+        for (const auto& cf : exploreChainList) {
+            if (cf != curChainFile) {
+                if (const std::string e = setupChain(cf); !e.empty())
+                    return fail("explore chain '" + cf + "': " + e);
+            curChainFile = cf;
+            }
+            const int kd = (int)managed.size();
+            const auto pts = heddle::mo::latinHypercube(a.exploreN, kd, drawSeed);
+            drawSeed += 1000u;
+            for (int i = 0; i < a.exploreN; ++i) {
+                ++evalCount;
+                Variant v;
+                v.chainFile = cf;
+                v.theta = pts[i];
+                v.ev = evaluate(v.theta);
+                variants.push_back(v);
+            }
+            ++exploreChainsUsed;
+        }
+        if (variants.empty()) return fail("explore produced no variants");
+        // rank ascending by cost (stable: ties keep draw order)
+        exploreOrder.resize(variants.size());
+        for (size_t i = 0; i < variants.size(); ++i) exploreOrder[i] = i;
+        std::stable_sort(exploreOrder.begin(), exploreOrder.end(),
+                         [&](size_t x, size_t y) { return variants[x].ev.cost < variants[y].ev.cost; });
+        bestIdx = exploreOrder[0];
+        bestTheta = variants[bestIdx].theta;
+        bestChainFile = variants[bestIdx].chainFile;
+        const int kTop = std::min(a.exploreTop, (int)variants.size());
+        std::printf("heddle-match: explore: %d variant(s) over %d chain(s); saving top %d\n",
+                    (int)variants.size(), exploreChainsUsed, kTop);
+        // save top-K artifacts: re-render each (renderOut must hold it), write
+        // WAV + rack-loadable JSON next to --out
+        const juce::File outF(a.out.c_str());
+        const std::string stem = outF.getFileNameWithoutExtension().toStdString();
+        const std::string dirp = outF.getParentDirectory().getFullPathName().toStdString();
+        std::string curArtChain = curChainFile;
+        for (int r = 0; r < kTop; ++r) {
+            const Variant& v = variants[exploreOrder[(size_t)r]];
+            if (v.chainFile != curArtChain) {
+                if (const std::string e = setupChain(v.chainFile); !e.empty())
+                    return fail("explore artifact chain '" + v.chainFile + "': " + e);
+                curArtChain = v.chainFile;
+            }
+            ++evalCount;
+            const EvalOut artEv = evaluate(v.theta);
+            if (artEv.cost >= kBadCost * 0.5)
+                return fail("explore artifact rank " + std::to_string(r) + ": render failed");
+            const std::string base =
+                juce::File(v.chainFile.c_str()).getFileNameWithoutExtension().toStdString();
+            const std::string stemDir = dirp.empty() ? std::string() : dirp + "/";
+            const std::string wavPath =
+                stemDir + stem + "_rank" + std::to_string(r) + "_" + base + ".wav";
+            const std::string jsonPath =
+                stemDir + stem + "_rank" + std::to_string(r) + "_" + base + ".json";
+            if (const std::string e = writeRenderWav(wavPath); !e.empty()) return fail(e);
+            if (const std::string e = writeThetaJson(jsonPath, v.theta); !e.empty()) return fail(e);
+            exploreArtifacts.push_back(juce::File(wavPath.c_str()).getFileName().toStdString());
+            std::printf("  rank %d: %s cost %.4f theta [", r, base.c_str(), artEv.cost);
+            for (size_t i = 0; i < v.theta.size(); ++i)
+                std::printf("%s%.4f", i ? ", " : "", v.theta[i]);
+            std::printf("]\n");
+        }
+        // leave the state on the BEST variant's chain for the shared tail
+        if (bestChainFile != curArtChain) {
+            if (const std::string e = setupChain(bestChainFile); !e.empty())
+                return fail("explore best-variant chain '" + bestChainFile + "': " + e);
+        }
+    } else {
+        for (int s = 0; s < a.seeds; ++s) {
+            std::vector<double> start = theta0;
+            if (a.optimizer == "compass" && s > 0) {
+                // alternate deterministic starts: LHS draws in [0,1]^k (= bounds)
+                const auto pts = heddle::mo::latinHypercube(1, kDims, a.rngSeed + 1000u + (unsigned)s);
+                start = pts[0];
+            }
+            RunResult rr;
+            if (a.optimizer == "cma") {
+                heddle::mo::CmaConfig cc;
+                cc.maxEvals = ocfg.maxEvals;
+                cc.sigma0 = a.cmaSigma0;
+                cc.seed = a.rngSeed + (unsigned)s;
+                cc.bounds = ocfg.bounds;
+                cc.stagnationLimit = 40;
+                const auto r = heddle::mo::cmaMinimize(costFn, start, cc);
+                rr.theta = r.x; rr.cost = r.fx; rr.converged = r.converged;
+            } else {
+                const auto r = heddle::mo::optimize(costFn, start, ocfg);
+                rr.theta = r.theta; rr.cost = r.cost; rr.converged = r.converged;
+            }
+            runs.push_back(rr);
+            std::printf("  seed %d: cost %.4f (%s)\n", s, rr.cost,
+                        rr.converged ? "converged" : "budget");
+        }
+        for (size_t i = 1; i < runs.size(); ++i)
+            if (runs[i].cost < runs[bestIdx].cost) bestIdx = i;
+        bestTheta = runs[bestIdx].theta;
+    }
 
     EvalOut finalEv = evaluate(bestTheta);
     if (finalEv.cost >= kBadCost * 0.5)
@@ -609,7 +796,9 @@ int main(int argc, char** argv) {
     // ---- sampling-rank significance (optional) --------------------------------
     double rankFrac = -1.0, rankLo = 0.0, rankHi = 0.0;
     bool rankSignificant = false;
-    if (a.rankSamples > 0) {
+    // explore mode draws LHS variants itself; rank-samples applies to
+    // optimizer runs only (kDims is the primary chain's dimensionality)
+    if (a.rankSamples > 0 && a.exploreN == 0) {
         const auto pts = heddle::mo::latinHypercube(a.rankSamples, kDims, a.rngSeed + 777u);
         int worse = 0;
         for (const auto& p : pts)
@@ -625,49 +814,25 @@ int main(int argc, char** argv) {
                     rankSignificant ? "SIGNIFICANT" : "not significant");
     }
 
-    std::printf("heddle-match: final cost %.4f after %d eval(s) (best seed %d, %s)\n",
-                finalEv.cost, evalCount, (int)bestIdx,
-                runs[bestIdx].converged ? "converged" : "budget spent");
-    for (size_t i = 0; i < managed.size(); ++i)
-        std::printf("  %s:%s  %.4f -> %.4f\n", managed[i].slotId.c_str(),
-                    managed[i].name.c_str(), theta0[i], bestTheta[i]);
-
-    // ---- matched.wav ----------------------------------------------------------
-    {
-        auto fileOut = juce::File(a.out.c_str()).createOutputStream();
-        if (fileOut == nullptr) return fail("cannot open output for writing: " + a.out);
-        juce::WavAudioFormat wav;
-        auto writer = std::unique_ptr<juce::AudioFormatWriter>(
-            wav.createWriterFor(fileOut.get(), srcRate, (unsigned int)width, 32, {}, 0));
-        if (writer == nullptr) return fail("cannot create output WAV: " + a.out);
-        fileOut.release();
-        juce::AudioBuffer<float> outBuf(width, (int)srcTotal);
-        for (int c = 0; c < width; ++c)
-            std::memcpy(outBuf.getWritePointer(c, 0),
-                        renderOut.data() + static_cast<size_t>(c) * (size_t)srcTotal,
-                        sizeof(float) * (size_t)srcTotal);
-        // NOTE: renderOut currently holds the LAST evaluate()'s render - which
-        // was finalEv (best theta) - correct by construction: finalEv was
-        // evaluated after the optimizer returned.
-        if (!writer->writeFromAudioSampleBuffer(outBuf, 0, (int)srcTotal))
-            return fail("failed writing matched WAV");
-        writer->flush();
+    if (a.exploreN > 0) {
+        std::printf("heddle-match: explore best: cost %.4f (%s) after %d eval(s)\n",
+                    finalEv.cost, bestChainFile.c_str(), evalCount);
+        for (size_t i = 0; i < managed.size(); ++i)
+            std::printf("  %s:%s  %.4f\n", managed[i].slotId.c_str(),
+                        managed[i].name.c_str(), bestTheta[i]);
+    } else {
+        std::printf("heddle-match: final cost %.4f after %d eval(s) (best seed %d, %s)\n",
+                    finalEv.cost, evalCount, (int)bestIdx,
+                    runs[bestIdx].converged ? "converged" : "budget spent");
+        for (size_t i = 0; i < managed.size(); ++i)
+            std::printf("  %s:%s  %.4f -> %.4f\n", managed[i].slotId.c_str(),
+                        managed[i].name.c_str(), theta0[i], bestTheta[i]);
     }
 
-    // ---- matched.json (config with the best theta) ----------------------------
-    {
-        heddle::ChainConfig outCfg = cfg;
-        for (size_t i = 0; i < managed.size(); ++i) {
-            for (auto& kv : outCfg.slots[managed[i].slotIdx].params)
-                if (kv.first == managed[i].name) {
-                    kv.second.value = heddle::Param::clamp01((float)bestTheta[i]);
-                    kv.second.curve = heddle::Curve{}; // static (managed are static by contract)
-                }
-        }
-        std::ofstream f(a.json, std::ios::trunc);
-        if (!f) return fail("cannot write " + a.json);
-        f << heddle::config::dump(outCfg);
-    }
+    // ---- matched.wav / matched.json (the best variant; renderOut holds the
+    // finalEv render by construction - finalEv was evaluated after the search) --
+    if (const std::string e = writeRenderWav(a.out); !e.empty()) return fail(e);
+    if (const std::string e = writeThetaJson(a.json, bestTheta); !e.empty()) return fail(e);
 
     // ---- report.md -------------------------------------------------------------
     {
@@ -696,7 +861,9 @@ int main(int argc, char** argv) {
                   ? ("- reference: " + a.ref + " (" + std::to_string(refCh) + " ch, " +
                      std::to_string(refTotal) + " frames)\n")
                   : std::string("- reference: (none - density-only cost)\n"))
-          << "- chain: " << a.chain << " (" << activeSlots.size() << " enabled slot(s))\n"
+          << "- chain: " << (a.exploreN > 0 ? bestChainFile : a.chain) << " ("
+          << activeSlots.size() << " enabled slot(s)"
+          << (a.exploreN > 0 ? "; best variant's chain - full ranking below" : "") << ")\n"
           << formula << "\n"
           << (haveRef
                   ? std::string("- level policy: render RMS-normalized to the reference "
@@ -727,7 +894,7 @@ int main(int argc, char** argv) {
           << "| slot | param | theta0 | theta_best |\n|---|---|---|---|\n";
         for (size_t i = 0; i < managed.size(); ++i)
             f << "| " << managed[i].slotId << " | " << managed[i].name << " | "
-              << theta0[i] << " | " << bestTheta[i] << " |\n";
+              << managed[i].theta0 << " | " << bestTheta[i] << " |\n";
         f << "\n## Cost\n\n";
         if (haveRef && haveFolder)
             f << "| | spectral | dynamics | density | total |\n|---|---|---|---|---|\n"
@@ -745,29 +912,59 @@ int main(int argc, char** argv) {
               << initial.cost << " |\n"
               << "| final | " << finalEv.cSpectral << " | " << finalEv.cDynamics << " | "
               << finalEv.cost << " |\n\n";
-        f << "evaluations: " << evalCount << " (budget " << a.maxEvals << " total, "
-          << ocfg.maxEvals << " per seed)\n"
-          << "startStep " << a.startStep << ", minStep " << a.minStep << "\n\n"
-          << "## Optimization\n\n"
-          << "- optimizer: " << a.optimizer << ", seeds: " << a.seeds
-          << ", rng-seed: " << a.rngSeed << ", cma-sigma0: " << a.cmaSigma0 << "\n"
-          << "- per-seed final costs:";
-        for (const auto& r : runs) f << " " << r.cost;
-        f << "\n- best seed: " << bestIdx << " ("
-          << (runs[bestIdx].converged ? "converged" : "BUDGET SPENT - not necessarily optimal")
-          << ")\n\n"
-          << "## Statistical significance\n\n";
-        if (a.rankSamples > 0) {
-            f << "- sampling rank: the best theta beats " << (rankFrac * 100.0) << "% of "
-              << a.rankSamples << " Latin-hypercube draws in [0,1]^" << kDims
-              << " (Wilson 95% CI [" << (rankLo * 100.0) << ", " << (rankHi * 100.0) << "])\n"
-              << "- verdict: "
-              << (rankSignificant
-                      ? "IMPROVEMENT SIGNIFICANT vs the random-draw baseline (>= 95%)"
-                      : "NOT significant vs the random-draw baseline (< 95%) - the landscape may be flat or the budget too small")
-              << "\n- multi-start spread: per-seed costs above; a near-zero spread means a stable optimum\n";
+        if (a.exploreN > 0) {
+            f << "evaluations: " << evalCount << " (explore: " << a.exploreN
+              << " LHS draw(s) per chain x " << exploreChainsUsed << " chain(s), plus "
+              << "top-artifact re-renders)\n\n"
+              << "## Optimization\n\n"
+              << "- mode: EXPLORATION (batch variants ranked by cost; no local search)\n"
+              << "- chains explored:";
+            for (const auto& cf : exploreChainList)
+                f << " " << juce::File(cf.c_str()).getFileName().toStdString();
+            f << "\n\n## Exploration ranking\n\n"
+              << "| rank | chain | cost | spectral | dynamics | density | theta |\n"
+              << "|---|---|---|---|---|---|---|\n";
+            const size_t shown = std::min<size_t>(variants.size(), 50);
+            for (size_t r = 0; r < shown; ++r) {
+                const Variant& v = variants[exploreOrder[r]];
+                f << "| " << r << " | "
+                  << juce::File(v.chainFile.c_str()).getFileName().toStdString()
+                  << " | " << v.ev.cost << " | " << v.ev.cSpectral << " | " << v.ev.cDynamics
+                  << " | " << v.ev.cDensity << " | ";
+                for (size_t i = 0; i < v.theta.size(); ++i) f << (i ? ", " : "") << v.theta[i];
+                f << " |\n";
+            }
+            if (variants.size() > shown)
+                f << "\n(" << (variants.size() - shown) << " more variant(s) not shown)\n";
+            f << "\nSaved top-" << std::min(a.exploreTop, (int)variants.size()) << " artifacts:";
+            for (const auto& s : exploreArtifacts) f << " " << s;
+            f << "\n\n## Statistical significance\n\n"
+              << "- not computed (exploration mode; --rank-samples applies to optimizer runs)\n";
         } else {
-            f << "- not computed (--rank-samples 0); the per-seed costs above are the only spread evidence\n";
+            f << "evaluations: " << evalCount << " (budget " << a.maxEvals << " total, "
+              << ocfg.maxEvals << " per seed)\n"
+              << "startStep " << a.startStep << ", minStep " << a.minStep << "\n\n"
+              << "## Optimization\n\n"
+              << "- optimizer: " << a.optimizer << ", seeds: " << a.seeds
+              << ", rng-seed: " << a.rngSeed << ", cma-sigma0: " << a.cmaSigma0 << "\n"
+              << "- per-seed final costs:";
+            for (const auto& r : runs) f << " " << r.cost;
+            f << "\n- best seed: " << bestIdx << " ("
+              << (runs[bestIdx].converged ? "converged" : "BUDGET SPENT - not necessarily optimal")
+              << ")\n\n"
+              << "## Statistical significance\n\n";
+            if (a.rankSamples > 0) {
+                f << "- sampling rank: the best theta beats " << (rankFrac * 100.0) << "% of "
+                  << a.rankSamples << " Latin-hypercube draws in [0,1]^" << kDims
+                  << " (Wilson 95% CI [" << (rankLo * 100.0) << ", " << (rankHi * 100.0) << "])\n"
+                  << "- verdict: "
+                  << (rankSignificant
+                          ? "IMPROVEMENT SIGNIFICANT vs the random-draw baseline (>= 95%)"
+                          : "NOT significant vs the random-draw baseline (< 95%) - the landscape may be flat or the budget too small")
+                  << "\n- multi-start spread: per-seed costs above; a near-zero spread means a stable optimum\n";
+            } else {
+                f << "- not computed (--rank-samples 0); the per-seed costs above are the only spread evidence\n";
+            }
         }
         f << "\n## Per-band spectrum (dB, 24 log bands)\n\n";
         if (haveRef) {
@@ -787,6 +984,10 @@ int main(int argc, char** argv) {
           << "- The search is LOCAL (compass descent / CMA-ES): the report states starts and "
              "convergence, never a global optimum.\n"
           << "- v0: static params only, stereo-downmix analysis.\n";
+        if (a.exploreN > 0)
+            f << "- exploration RANKS LHS draws; it is a sampler, not an optimizer - "
+                 "follow a promising rank with a search run (--optimizer) when a local "
+                 "optimum is wanted.\n";
         if (haveFolder)
             f << "- family membership is a kNN PROXY on 24-band spectra (F3 v0): folder "
                  "envelopes/dynamics are not yet in the cost; MP3/AAC/OGG need conversion "

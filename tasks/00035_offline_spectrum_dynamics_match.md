@@ -233,3 +233,29 @@ Product lesson recorded: folder-mode runs should DEFAULT to multi-start
 when the param set is large; v0 keeps single-start defaults with the
 knobs documented (real chains rarely have bypass cliffs - this one is a
 test-plugin artifact - but the trap class is general).
+
+## Progress (2026-12-15, third increment): --explore mode BUILT - E2E proven
+
+Addendum R1 (exploration mode) is now implemented:
+- --explore N: N LHS parameter draws per chain; chain list = --chain plus
+  every *.json in --explore-chains (sorted, deterministic; the "different
+  plugin setups" use case per the R7 decision). Costs are comparable
+  across chains (same source, same target, same features).
+- Ranking: stable sort by cost; report.md gains "## Exploration ranking"
+  (all variants, capped at 50 rows shown) + the saved-artifact list.
+- Top-K artifacts: re-rendered (renderOut invariant kept) and saved next
+  to --out as <stem>_rank<r>_<chainbase>.wav + .json (rack-loadable).
+- matched.wav/json/report.md = the BEST variant; state is reloaded to its
+  chain before the shared tail. rank-samples significance is
+  optimizer-mode only (kDims is the primary chain's dimensionality).
+- Chain reload machinery: setupChain() lambda (Chain::load replaces
+  state; buffers resize; managed set rebuilt; backend spec re-set);
+  chain-load/managed/staging extracted into setupChain + buildManaged +
+  resizeBuffers - single source of truth, optimizer path behavior
+  unchanged (RUN1-4 still pass after the refactor).
+- E2E RUN5 (harness, 2026-12-15): 3 chains x 10 draws = 30 variants vs
+  the folder4 family -> rank0 chainC theta 0.5423 (truth 0.55: a plain
+  LHS draw landed in the basin), rank1 chain theta 0.5116; artifacts
+  matched5_rank0_chainC.wav/.json + matched5_rank1_chain.* written;
+  report ranking + both extra chains asserted. Suite: ALL PASS,
+  16 assertions, RUN1-5.

@@ -1,7 +1,10 @@
 # The match family — unified architecture (00033 / 00034 / 00035 / 00036)
 
 > Last verified against: **0.1.43** (2026-12-15, integration doc).
-> Status: DESIGN — none of the family is built; awaiting GO + build order.
+> Status: BUILD IN PROGRESS — foundation F1+F2+F3(v0) and 00035 (match +
+> folder + explore) BUILT and E2E-proven (2026-12-15, harness ALL PASS
+> 16 assertions); remaining: live capture (00033 fold-in), 00034 morph,
+> 00036 islands, 00037 hum. See tasks/00035 progress sections.
 
 ## Thesis
 
