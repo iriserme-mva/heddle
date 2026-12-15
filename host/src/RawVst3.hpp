@@ -41,6 +41,7 @@
 #include <vector>
 
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
+#include "pluginterfaces/vst/ivstevents.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 #include "pluginterfaces/vst/vsttypes.h"
@@ -456,6 +457,36 @@ private:
 };
 
 // --------------------------------------------------------------------------
+// NullEventList (0.1.40): JUCE-parity completion. JUCE's wrapper always
+// passes valid (possibly empty) IEventList objects for inputEvents/
+// outputEvents; ours were nullptr -- the last structural delta between our
+// call and any DAW's. Field context: Melda (JUCE-made) GUIs follow the OSC
+// queue live while FabFilter's native parameter display stays frozen (audio/
+// meters move). A defensive plugin may gate internal reporting/display paths
+// on these pointers being valid.
+// --------------------------------------------------------------------------
+class NullEventList final : public Vst::IEventList, private ComBase
+{
+public:
+    tresult PLUGIN_API queryInterface (const TUID iid, void** object) override
+    {
+        return ComBase::queryInterface (
+            static_cast<FUnknown*> (static_cast<Vst::IEventList*> (this)),
+            iid, object);
+    }
+    uint32 PLUGIN_API addRef () override { return ComBase::addRef (); }
+    uint32 PLUGIN_API release () override { return ComBase::release (); }
+
+    int32   PLUGIN_API getEventCount () override { return 0; }
+    tresult PLUGIN_API getEvent (int32, Vst::Event&) override
+    { return kResultFalse; }
+    tresult PLUGIN_API addEvent (Vst::Event&) override { return kResultFalse; }
+
+private:
+    const FUID& ownIid () const override { return Vst::IEventList::iid; }
+};
+
+// --------------------------------------------------------------------------
 // rawProcess - one IAudioProcessor::process() call carrying the block's
 // one-point parameter queue (plus a real outputParameterChanges collector).
 //
@@ -518,8 +549,11 @@ inline tresult rawProcess (Vst::IAudioProcessor* component,
     pd.numOutputs             = 1;
     pd.inputs                 = &inBuffers;
     pd.outputs                = &outBuffers;
+    // 0.1.40: JUCE parity -- the changes object is ALWAYS passed (valid but
+    // possibly empty), never nullptr; the old count()>0 gate made idle
+    // blocks structurally different from any DAW call.
     pd.inputParameterChanges  =
-        (changes != nullptr && changes->count () > 0)
+        (changes != nullptr)
             ? static_cast<IParameterChanges*> (changes)
             : nullptr;
     // 0.1.39: the plugin->host parameter channel (JUCE's wrapper passes a
@@ -539,6 +573,11 @@ inline tresult rawProcess (Vst::IAudioProcessor* component,
     ctx.projectTimeSamples = (Vst::TSamples) projectTimeSamples;
     ctx.state              = (uint32) Vst::ProcessContext::kPlaying;
     pd.processContext      = &ctx;
+
+    // 0.1.40: valid empty event lists (JUCE parity; see NullEventList).
+    NullEventList inEvents, outEvents;
+    pd.inputEvents  = static_cast<Vst::IEventList*> (&inEvents);
+    pd.outputEvents = static_cast<Vst::IEventList*> (&outEvents);
 
     return component->process (pd);
 }

@@ -385,7 +385,7 @@ bool stdinIsConsole() {
 // 0.1.17 build token (product version 0.1.17 -- the rename round: HeddleRack
 // -> HeddleControl, HeddleLink -> HeddleRack; letters tracked fix rounds
 // before the version bump -- same convention as the plugin's kBuildRevision).
-static const char kBuildTag[] = "0.1.39";
+static const char kBuildTag[] = "0.1.40";
 
 // 0.1.17: host registry table -- HKCU\Software\Heddle\Hosts, value name =
 // this host's --ring prefix, data = "<boundPort>,<pid>". The bridge launcher
@@ -1369,7 +1369,7 @@ private:
                 const int processed = backend_.rawProcess(
                     sc.id, inPtrs.data(), outPtrs.data(), width,
                     static_cast<int>(S),
-                    changes.count() > 0 ? static_cast<void*>(&changes) : nullptr);
+                    static_cast<void*>(&changes));  // 0.1.40: always a valid object (JUCE parity)
                 if (processed == static_cast<int>(S)) {
                     g_rawOk.fetch_add(1, std::memory_order_relaxed);  // 0.1.35
                     for (const Pt& p : pts)

@@ -271,6 +271,28 @@ struct LaunchResult {
     std::string err;          // reason when !ok
 };
 
+// 0.1.40: launch artifacts piled up forever -- every Start/auto-start wrote
+// a chain-heddle.<random>.json and nothing deleted them (field report: "the
+// old hash name is still preserved"). The host consumes the config ONCE at
+// startup (host_main parseFile) and never re-reads it, so stale artifacts are
+// always safe to delete. Sweep the dir after a confirmed spawn: keep the
+// current file; delete launcher artifacts older than 2 minutes (the grace
+// window protects a concurrent launch's config it may not have opened yet).
+// Pattern is exactly 8 chars (the %08x hash) so name-keyed sidecars and user
+// saves never match.
+static void sweepLaunchArtifacts(const juce::File& dir,
+                                 const juce::String& keepPath) {
+    if (!dir.exists()) return;
+    const auto files = dir.findChildFiles(
+        juce::File::findFiles, false, "chain-heddle.????????.json");
+    const juce::Time cutoff =
+        juce::Time::getCurrentTime() - juce::RelativeTime::seconds(120);
+    for (const auto& f : files) {
+        if (f.getFullPathName() == keepPath) continue;
+        if (f.getLastModificationTime() < cutoff) f.deleteFile();
+    }
+}
+
 static LaunchResult launchChainHost(const std::string& configText,
                                     const std::string& hostExePath,
                                     const juce::String& lastConfigPath,
@@ -353,6 +375,7 @@ static LaunchResult launchChainHost(const std::string& configText,
 #endif
     if (!launched) return r;
     r.ok = true;
+    sweepLaunchArtifacts(dir, cfgFile.getFullPathName());   // 0.1.40
 
 #if JUCE_WINDOWS
     // Registry handshake: the host writes "<port>,<pid>" under our prefix.
@@ -1905,7 +1928,11 @@ private:
         proc_.setHostLaunched();
         proc_.setIdentity(lr.prefix, lr.port);
         settings_.lastRingPrefix = juce::String(lr.prefix.c_str());
-        settings_.lastConfig     = juce::String(lr.cfgPath.c_str());
+        // 0.1.40: lastConfig tracks the USER's saved/loaded file -- it used to
+        // be clobbered with the per-launch artifact on every Start, which is
+        // why "last loaded is also not the saved one". Artifacts are swept by
+        // launchChainHost instead; the browse-dir hint still works via the
+        // saved file's parent.
         if (lr.port > 0) {
             settings_.oscPort = lr.port;
             oscValue_.setText(juce::String(lr.port), juce::dontSendNotification);
