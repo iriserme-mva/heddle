@@ -91,3 +91,13 @@ on absolute hum spectrum.
 2. First instrument mapping: bass (the current rig) or generic?
 3. How many mapping rules before it becomes a design surface of its own?
    (Proposal: one per family axis direction, user-tunable constants.)
+
+## Addendum R1 (user, 2026-12-15; family R5): the hum emits direction weights
+
+The hum-to-sound mapping outputs z-TRAJECTORIES over the island's
+direction basis (family R5): mapping 1 (character trajectory) yields
+weights z_i(t) along the calibrated directions; mapping 2 (contour ->
+curves) generates curves in the same space; every proposal is bounded by
+theta = P_V(theta_0 + sum z_i v_i). No abstract latent coordinates
+anywhere in the hum path - the gesture steers directions in the allowed
+parameter space, directly.

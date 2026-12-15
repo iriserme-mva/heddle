@@ -235,3 +235,42 @@ exist (mappings 1 and 3 need them); mapping 2 (contour -> curves) can
 land earlier since it only needs F1 + the curve format. Surface count
 is now five: TouchOSC/control, CLI, (deferred MCP), rack/host UI, and
 the hum gesture.
+
+## Revision R5 (user, 2026-12-15): the primitive - directions of the allowed space
+
+User's simplification, adopted as the family's canonical control model:
+
+**"My mapping should just be directions of the allowed space of params."**
+
+The primitive triple:
+- **V = the allowed space**: the genre-valid region of parameter space
+  (the valid sample cloud's support - F3's density/hull artifacts).
+- **{v_i} = direction basis**: K vectors IN PARAMETER SPACE spanning V's
+  local geometry - whitened PCA directions of the valid cloud (whitening
+  = the perceptual-equal-travel constraint; level-neutral by the
+  RMS-normalized features).
+- **P_V = projection onto V**: the R4 "proper" tier (nearest-point onto
+  the cloud/hull) - the constraint that keeps every command valid.
+
+Control becomes one equation: **theta = P_V(theta_0 + sum_i z_i * v_i)**
+- the producer's knobs are the z_i (travel along named directions);
+- the hum (00037) emits z-trajectories (direction weights over time);
+- a morph (00034) is the special case: the direction from state A to
+  state B, travelled with the linear/dB-space interpolation and trim;
+- E4 input clipping is P_V at the OSC entry.
+
+What this KILLS (machinery no longer needed):
+- The embedding-coordinate control values and the UMAP/PCA INVERSE map
+  (kNN/quadratic inversion) - z is now physical: travel along v_i in
+  parameter space. R2's "coords are the params" becomes "coords are
+  DISTANCES ALONG DIRECTIONS".
+- UMAP demoted to pure diagnostic (curvature report); for control,
+  curvature is handled by **local tangent refit**: re-PCA the valid cloud
+  around the producer's current position when travel accumulates, so the
+  directions stay tangent to the manifold (a moving frame, not a global
+  embedding).
+
+What SURVIVES unchanged: whitening (linearity of scale), RMS-normalized
+features + host trim (constant volume), the validity cloud/hull (V),
+projection at input (E4), the render loop (sampler + verification), and
+every limit/risk register entry.

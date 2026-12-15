@@ -226,3 +226,16 @@ Design:
   inside the safe region; the tough-control problem (R3's masks) is
   largely dissolved at the INPUT level - the producer cannot steer into
   invalid territory at all.
+
+## Revision R5 (user, 2026-12-15; family R5): axes = directions in the allowed space
+
+Amends X3/X4: the axes are DIRECTION VECTORS in parameter space (whitened
+PCA directions of each island's valid cloud), not embedding coordinates.
+Control law: theta = P_V(theta_0 + sum_i z_i * v_i) with P_V = nearest-
+point projection onto the island's valid support (the R4 tier). No
+inverse map machinery (kNN/UMAP inversion) exists or is needed; z_i are
+distances along named directions. Curvature: LOCAL TANGENT REFIT -
+re-PCA the cloud around the current position when travel accumulates, so
+directions stay on the manifold; UMAP is diagnostic-only. The X4 live
+surface, E4 input constraint, per-island linearity/volume constraints and
+the X2 sampler are unchanged - they all feed or bound this one equation.
