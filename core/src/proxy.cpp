@@ -32,8 +32,13 @@ bool ProxyConfig::validate(const ProxyConfig& c, std::string* err) {
         return fail("listen_port must be 1..65535");
     if (c.listenHost.empty())
         return fail("listen_host must not be empty");
-    if (c.mode != "off" && c.mode != "only-control" && c.mode != "full")
-        return fail("mode must be \"off\", \"only-control\", or \"full\"");
+    // 0.1.42 (task 00031 D1): "full" was renamed "raw" (semantics
+    // unchanged - it stays the mirror/diagnostic passthrough). Legacy
+    // configs and VST3 states keep working: "full" IS "raw".
+    if (c.mode == "full")
+        c.mode = "raw";
+    if (c.mode != "off" && c.mode != "only-control" && c.mode != "raw")
+        return fail("mode must be \"off\", \"only-control\", or \"raw\"");
     for (size_t i = 0; i < c.targets.size(); ++i) {
         const auto& t = c.targets[i];
         if (t.ip.empty())
@@ -395,7 +400,7 @@ int ProxyEngine::pump() {
             if (!hit) ++dropped_;
             continue;
         }
-        // mode == "full": forward the message as-is to every enabled target.
+        // mode == "raw": forward the message as-is to every enabled target.
         bool sent = false;
         for (size_t i = 0; i < cfg_.targets.size(); ++i) {
             if (!cfg_.targets[i].enabled) continue;

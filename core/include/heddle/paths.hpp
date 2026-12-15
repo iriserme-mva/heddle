@@ -129,7 +129,10 @@ inline std::string controlSettingsFile() {
 }
 
 inline std::string controlSlotFile(int slot) {
-    if (slot <= 0) return controlSettingsFile();
+    // 0.1.42 (task 00031 D2): UNIFIED - every slot, 0 included, lives in
+    // slot-<N>.json ("used" = the file exists -> the dropdown glyph). The
+    // legacy settings_control.json is a READ-ONLY slot-0 fallback handled
+    // by the control plugin's loader; the first save writes slot-0.json.
     return detail::join(configsDir(), "slot-" + std::to_string(slot) + ".json");
 }
 

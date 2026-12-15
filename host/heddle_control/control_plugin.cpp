@@ -626,9 +626,10 @@ public:
         cfg_.routes.clear();
     }
 
-    // 0.1.25: slot 0 keeps the base file name; slot N lives in slot-<N>.json
-    // -- one table per Ableton project. 0.1.32 (task 00029): both live in
-    // <root>\configs\ (settings_control.json / slot-<N>.json).
+    // 0.1.42 (task 00031 D2): UNIFIED - every slot, 0 included, lives in
+    // slot-<N>.json ("used" = the file exists -> dropdown glyph). The
+    // legacy settings_control.json is a read-only slot-0 fallback in the
+    // loader. (0.1.32/task 00029 moved all of these to <root>\configs\.)
     static juce::File settingsFileForSlot(int slot) {
         return juce::File(
             juce::String(heddle::paths::controlSlotFile(slot).c_str()));
@@ -636,7 +637,16 @@ public:
 
     void loadSettingsFile(int slot, bool resetIfMissing) {
         if (resetIfMissing) resetDefaults();
-        const juce::File f = settingsFileForSlot(slot);
+        juce::File f = settingsFileForSlot(slot);
+        if (!f.existsAsFile() && slot == 0) {
+            // 0.1.42 (task 00031 D2): read-only legacy fallback - the old
+            // settings_control.json IS slot 0's history. Never written
+            // again; the first save produces slot-0.json.
+            const juce::File legacy(
+                juce::String(heddle::paths::controlSettingsFile().c_str()));
+            if (legacy.existsAsFile())
+                f = legacy;
+        }
         if (!f.existsAsFile()) {
             if (slot != 0)
                 fieldLog("settings slot " + juce::String(slot)
@@ -745,7 +755,11 @@ public:
             startFailed_ = true;
             statusMsg_ = "start failed: " + err;
         } else {
-            statusMsg_ = label + " (" + forEngine.mode + ")";
+            // 0.1.42 (task 00031 D1): the status line names the raw trap.
+            statusMsg_ = label + " ("
+                + (forEngine.mode == "raw" || forEngine.mode == "full"
+                       ? "passthrough - routes inactive" : forEngine.mode)
+                + ")";
         }
         storeSettingsFile();   // 0.1.24: every commit hits the file
     }
@@ -1654,7 +1668,7 @@ public:
         status_->setColour(juce::Label::textColourId, HeddlePalette::textFaint());
         addAndMakeVisible(status_);
 
-        // Mode 3-state button (OFF / ONLY-CONTROL / FULL).
+        // Mode 3-state button (OFF / ONLY-CONTROL / RAW).
         mode_ = new HeddleButton("mode", "MODE: " + modeLabel(owner_.cfg_.mode),
                                  HeddleButton::Kind::Neutral);
         mode_->onClick = [this] {
@@ -1694,30 +1708,44 @@ public:
         styleInput(hostEd_);
         addAndMakeVisible(hostEd_);
 
-        // 0.1.25: SLOT -- one table per Ableton project. The number lives
-        // in a host-visible parameter (Live persists parameters with the
-        // project); the field commits on focus loss and the 5 ms processor
-        // poll switches the table.
+        // 0.1.42 (task 00031 D2): SLOT -- unified dropdown, one table per
+        // Ableton project, slot 0 no longer special. The number lives in a
+        // host-visible parameter (Live persists parameters with the
+        // project); the combo commits on selection and the 5 ms processor
+        // poll switches the table. Items carry the used-glyph: filled =
+        // slot-<N>.json exists (settings saved), empty = defaults.
         slotLbl_ = new juce::Label("sl", "SLOT");
         styleFaintLabel(slotLbl_);
         addAndMakeVisible(slotLbl_);
-        slotEd_ = new juce::TextEditor("sle");
-        slotEd_->setText(juce::String(owner_.slotParam_ != nullptr
-                                          ? owner_.slotParam_->get() : 0));
-        slotEd_->setJustification(juce::Justification::centredLeft);
-        styleInput(slotEd_);
-        slotEd_->setTooltip("Per-project table slot (0 = default settings.json). "
-                            "Give every Ableton project its own number; the "
-                            "targets, routes and listen fields follow it.");
-        slotEd_->onFocusLost = [this] {
-            const int v = juce::jlimit(0, 99, slotEd_->getText().getIntValue());
-            slotEd_->setText(juce::String(v));
+        slotCombo_ = new juce::ComboBox("slc");
+        for (int n = 0; n <= 99; ++n) {
+            const juce::File f(juce::String(
+                heddle::paths::controlSlotFile(n).c_str()));
+            slotCombo_->addItem(
+                (f.existsAsFile() ? juce::String::fromUTF8("\xe2\x97\x8f")
+                                  : juce::String::fromUTF8("\xe2\x97\x8b"))
+                + " " + juce::String(n), n + 1);
+        }
+        slotCombo_->setSelectedId(owner_.slotParam_ != nullptr
+                                      ? juce::jlimit(1, 100,
+                                            (int) owner_.slotParam_->get() + 1)
+                                      : 1,
+                                  juce::dontSendNotification);
+        styleCombo(slotCombo_);
+        slotCombo_->setTooltip("Per-project table slot - one settings table "
+                               "per Ableton project. Filled circle = that "
+                               "slot's file exists (settings saved), empty "
+                               "circle = defaults. Targets, routes and "
+                               "listen fields follow the selection.");
+        slotCombo_->onChoice = [this] {
+            const int v = juce::jlimit(0, 99, slotCombo_->getSelectedId() - 1);
             if (owner_.slotParam_ != nullptr)
                 // Normalised (0..1) -- see the ctor env hook note.
                 owner_.slotParam_->setValueNotifyingHost(
                     owner_.slotParam_->convertTo0to1((float) v));
+            glyphMs_ = 0;          // force the next tick's glyph refresh
         };
-        addAndMakeVisible(slotEd_);
+        addAndMakeVisible(slotCombo_);
 
         // Global lock switch (prevents accidental edits, #6): ON disables
         // every input and rejects drag drops; the user asked for it together
@@ -2004,7 +2032,7 @@ public:
         hostEd_->setBounds(612, 66, 96, 24);
         // 0.1.25: the empty strip between the title row and the mode row.
         slotLbl_->setBounds(320, 40, 56, 18);
-        slotEd_->setBounds(380, 38, 56, 22);
+        slotCombo_->setBounds(380, 38, 56, 22);
 
         // ---- Scrollable content (viewport below the band) ------------------
         // content_ owns the targets/routes/discover/learn controls; position
@@ -2066,13 +2094,31 @@ private:
 
     static juce::String modeLabel(const std::string& m) {
         if (m == "off") return "OFF";
-        if (m == "full") return "FULL";
+        if (m == "raw" || m == "full") return "RAW";   // "full" = legacy alias
         return "ONLY-CONTROL";
     }
     void cycleMode() {
         if (owner_.cfg_.mode == "off") owner_.cfg_.mode = "only-control";
-        else if (owner_.cfg_.mode == "only-control") owner_.cfg_.mode = "full";
-        else owner_.cfg_.mode = "off";
+        else if (owner_.cfg_.mode == "only-control") owner_.cfg_.mode = "raw";
+        else owner_.cfg_.mode = "off";   // "raw" (and legacy "full") -> off
+    }
+
+    // 0.1.42 (task 00031 D2): "used" (slot-<N>.json exists) gets the filled
+    // glyph. Throttled to 1 s -- resyncFromState calls it on the editor
+    // tick; saves change existence between ticks.
+    void refreshSlotGlyphs() {
+        if (slotCombo_ == nullptr) return;
+        const uint32_t now = juce::Time::getMillisecondCounter();
+        if (now - glyphMs_ < 1000) return;
+        glyphMs_ = now;
+        for (int n = 0; n <= 99; ++n) {
+            const juce::File f(juce::String(
+                heddle::paths::controlSlotFile(n).c_str()));
+            slotCombo_->setItemName(n + 1,
+                (f.existsAsFile() ? juce::String::fromUTF8("\xe2\x97\x8f")
+                                  : juce::String::fromUTF8("\xe2\x97\x8b"))
+                + " " + juce::String(n));
+        }
     }
 
     // ---- Value-mapping field helpers --------------------------------------
@@ -2631,10 +2677,14 @@ private:
                 routeK_[i]->setText(juce::String(), juce::dontSendNotification);
             }
         }
-        // Slot display (0.1.25): the parameter is the source of truth.
-        if (slotEd_ != nullptr && owner_.slotParam_ != nullptr)
-            slotEd_->setText(juce::String((int) owner_.slotParam_->get()),
-                             juce::dontSendNotification);
+        // Slot display (0.1.42 D2): the ComboBox is the surface; the
+        // parameter stays the source of truth. Glyphs refresh on this tick.
+        if (slotCombo_ != nullptr && owner_.slotParam_ != nullptr) {
+            refreshSlotGlyphs();
+            const int want = juce::jlimit(0, 99, (int) owner_.slotParam_->get());
+            if (slotCombo_->getSelectedId() != want + 1)
+                slotCombo_->setSelectedId(want + 1, juce::dontSendNotification);
+        }
         // Listen fields.
         listenEd_->setText(juce::String(c.listenPort), juce::dontSendNotification);
         hostEd_->setText(jstr(c.listenHost), juce::dontSendNotification);
@@ -3046,7 +3096,8 @@ private:
     juce::TextEditor* hostEd_ = nullptr;
     // 0.1.25: per-project config slot (commits to the host parameter).
     juce::Label* slotLbl_ = nullptr;
-    juce::TextEditor* slotEd_ = nullptr;
+    juce::ComboBox* slotCombo_ = nullptr;
+    uint32_t glyphMs_ = 0;   // 0.1.42: refreshSlotGlyphs throttle
     HeddleButton* lockBtn_ = nullptr;
     bool locked_ = false;
     HeddleContent* content_ = nullptr;

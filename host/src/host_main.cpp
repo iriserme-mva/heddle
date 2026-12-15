@@ -1688,7 +1688,9 @@ private:
         // queue). Target value on the message thread: the display snaps to
         // the target while the audio ramps. No-op when the plugin's controller
         // is not QI-able from the component (logged at startup per slot).
-        backend_.relayParamDisplay(chain.slotName(slotIdx), paramId, v);
+        // 0.1.42: throttled (~4 Hz per param, final value always delivered)
+        // - see JuceBackend::noteParamDisplay/flushParamDisplays.
+        backend_.noteParamDisplay(chain.slotName(slotIdx), paramId, v);
     }
 
     void clearCurvesForSlot(int slotIdx) {
@@ -2084,7 +2086,7 @@ private:
                         // too, so a freshly opened editor shows them. (Legacy
                         // title keys skip this -- setParams doesn't map back;
                         // 0.1.37+ files are id-keyed and always relay.)
-                        backend_.relayParamDisplay(sid, pid, fv);
+                        backend_.noteParamDisplay(sid, pid, fv);
                     }
                 } else {
                     named.emplace_back(pname, fv);   // legacy title key
@@ -2474,6 +2476,9 @@ private:
                 }
             }
         }
+        // 0.1.42: send due display relays (throttled ~4 Hz per param; the
+        // final value of every stream is delivered here).
+        backend_.flushParamDisplays();
     }
 
     // ---- GUI (--gui; defined after the window classes at the bottom) ---------

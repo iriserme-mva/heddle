@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>   // 0.1.39: g_relay
+#include <chrono>   // 0.1.42: flushParamDisplays clock
 #include <cstring>
 #include <cstdio>   // 0.1.37: HEDDLE_DBG_PARAMS
 #include <cstdlib>  // std::getenv
@@ -446,6 +447,31 @@ int JuceBackend::slotControllerSource(const std::string& slotId) const {
             return slot.ctrlSource_;
     }
     return 0;
+}
+
+void JuceBackend::noteParamDisplay(const std::string& slotId, uint32_t paramId, float norm) {
+    // Message thread only. Latest-value-wins: a burst of sets for one param
+    // keeps only the last target pending until its 250 ms window elapses.
+    auto& p = dispPending_[std::make_pair(slotId, paramId)];
+    p.v = norm;
+    p.dirty = true;
+}
+
+void JuceBackend::flushParamDisplays() {
+    if (dispPending_.empty())
+        return;
+    const double now = std::chrono::duration<double>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    for (auto& kv : dispPending_) {
+        auto& p = kv.second;
+        if (!p.dirty || now < p.nextAllowed)
+            continue;
+        relayParamDisplay(kv.first.first, kv.first.second, p.v);
+        p.dirty = false;
+        p.nextAllowed = now + 0.25;   // ~4 Hz ceiling per parameter
+    }
+    // Entries stay (dirty=false) - the next note re-arms them. The FINAL
+    // value of every stream is always pending somewhere -> always delivered.
 }
 
 bool JuceBackend::slotHasController(const std::string& slotId) const {

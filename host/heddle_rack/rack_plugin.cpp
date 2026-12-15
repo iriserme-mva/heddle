@@ -296,7 +296,9 @@ static void sweepLaunchArtifacts(const juce::File& dir,
 static LaunchResult launchChainHost(const std::string& configText,
                                     const std::string& hostExePath,
                                     const juce::String& lastConfigPath,
-                                    bool waitForPort = true) {
+                                    bool waitForPort = true,
+                                    const juce::String& chainName
+                                        = juce::String()) {
     LaunchResult r;
     if (configText.empty()) { r.err = "empty config text"; return r; }
     if (hostExePath.empty() || !juce::File(hostExePath).existsAsFile()) {
@@ -313,8 +315,27 @@ static LaunchResult launchChainHost(const std::string& configText,
         // 0.1.32 (task 00029): <root>\configs\host\ (was ~\Documents\Heddle;
         // the ps1 migration script copies the old chain files here).
         dir = juce::File(juce::String(heddle::paths::chainConfigsDir().c_str()));
-    const juce::File cfgFile = dir.getChildFile(juce::String("chain-")
-                                                + r.prefix.c_str() + ".json");
+    // 0.1.42 (task 00031 D3): one config per REGISTERED NAME -
+    // <sanitized chainName>.json, OVERWRITTEN per launch (nothing
+    // accumulates; resolves by the same name the registry publishes).
+    // Sanitize <>:"/\|*? + control chars -> '_'; spaces kept. Empty name
+    // -> the old chain-<prefix>.json fallback. The ring prefix stays
+    // random per launch (shared-memory + registry identity); the FILENAME
+    // is the cosmetic/resolvable part.
+    juce::String cfgName;
+    if (!chainName.isEmpty()) {
+        cfgName = chainName;
+        for (int i = 0; i < cfgName.length(); ++i) {
+            const juce_wchar c = cfgName[i];
+            if (c < 32 || c == '<' || c == '>' || c == ':' || c == '"'
+                || c == '/' || c == '\\' || c == '|' || c == '*' || c == '?')
+                cfgName.setCharacter(i, '_');
+        }
+        cfgName += ".json";
+    } else {
+        cfgName = "chain-" + r.prefix.c_str() + ".json";
+    }
+    const juce::File cfgFile = dir.getChildFile(cfgName);
     if (!cfgFile.replaceWithText(
             juce::String(configText.data(), configText.size()))) {
         r.err = "could not write " + cfgFile.getFullPathName().toStdString();
@@ -1094,7 +1115,8 @@ inline void BridgeProcessor::launchNewHost() {
     }
     const LaunchResult lr = launchChainHost(cfgText, exe.toStdString(),
                                             s.lastConfig,
-                                            /*waitForPort=*/false);
+                                            /*waitForPort=*/false,
+                                            s.chainName);
     if (!lr.ok) {
         bridgeLog("auto-start FAILED: " + juce::String(lr.err.c_str()));
         return;
@@ -1912,14 +1934,18 @@ private:
         }
 
         // 0.1.17: the shared launcher -- fresh ring prefix per launch, a
-        // per-instance config file, hidden spawn with --osc-port 0, and the
+        // per-instance config file (0.1.42 D3: <chainName>.json when the
+        // chain is named, overwritten per launch), hidden spawn with
+        // --osc-port 0, and the
         // registry handshake for the host's REAL port. Multiple racks each
         // get their OWN host with a guaranteed-unique port; the identity
         // goes into the plugin state so a restart re-attaches instead of
         // duplicating.
         const LaunchResult lr = launchChainHost(text.toStdString(),
                                                 hostExe_.toStdString(),
-                                                settings_.lastConfig);
+                                                settings_.lastConfig,
+                                                /*waitForPort=*/true,
+                                                settings_.chainName);
         if (!lr.ok) {
             showWarn("Failed to start heddle-host:\n"
                      + juce::String(lr.err.c_str()));

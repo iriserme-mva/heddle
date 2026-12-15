@@ -2,6 +2,8 @@
 
 #include <memory>
 #include <cstdint>   // 0.1.35: std::int64_t member
+#include <map>       // 0.1.42: dispPending_
+#include <utility>   // 0.1.42: std::pair keys
 #include <string>
 #include <vector>
 
@@ -126,6 +128,14 @@ public:
     // 0.1.42: how the controller was reached: 0=none, 1=component QI
     // (unified), 2=JUCE accessor (separate controller). Startup log.
     int slotControllerSource(const std::string& slotId) const;
+    // 0.1.42: THROTTLED display relay. noteParamDisplay records the latest
+    // target per (slot,param); flushParamDisplays (message thread, host
+    // timer) sends at most one controller update per parameter per 250 ms
+    // (~4 Hz, user-specified) and always delivers the FINAL value once the
+    // stream goes quiet. A 60 Hz fader wiggle must not hammer the plugin's
+    // GUI at block rate.
+    void noteParamDisplay(const std::string& slotId, uint32_t paramId, float norm);
+    void flushParamDisplays();
 
     // Resolve every slot's raw Vst::IAudioProcessor (VST3 only). Message thread.
     void resolveRaw();
@@ -201,6 +211,10 @@ private:
     };
 
     std::vector<Slot> slots_;
+    // 0.1.42: pending display relays (message thread only -
+    // note from scheduleCurveSet/restore, flush from the host timer).
+    struct DispPend { float v = 0.f; bool dirty = false; double nextAllowed = 0.0; };
+    std::map<std::pair<std::string, uint32_t>, DispPend> dispPending_;
     // 0.1.35: cumulative frames handed to rawProcess -- the ProcessContext
     // projectTimeSamples source (monotonic per backend).
     std::int64_t rawFrames_ = 0;

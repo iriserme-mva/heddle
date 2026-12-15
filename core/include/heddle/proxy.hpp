@@ -20,8 +20,8 @@ namespace heddle {
 // Routing modes (the 3-state proxy):
 //   "off"         — drop everything (pure audio passthrough in the VST form)
 //   "only-control" — forward only messages whose address is in the routing map
-//   "full"        — forward every received message (address as-is) to every
-//                    enabled target
+//   "raw"         — forward every received message (address as-is) to every
+//                    enabled target   (legacy configs: "full" reads as "raw")
 // ---------------------------------------------------------------------------
 struct ProxyTarget {
     std::string ip;       // e.g. "127.0.0.1"
@@ -149,7 +149,7 @@ struct ProxyConfig {
     // to any remote surface (only host->proxy traffic on the same machine
     // worked). Set "127.0.0.1" explicitly for loopback-only setups.
     std::string listenHost = "0.0.0.0";
-    std::string mode = "only-control";  // "off" | "only-control" | "full"
+    std::string mode = "only-control";  // "off" | "only-control" | "raw" (legacy "full" = "raw")
     std::vector<ProxyTarget> targets;   // unbounded (a normal rig has hundreds)
     std::vector<ProxyRoute> routes;
     // 0.1.29: the EXACT editor row counts. Filled routes validate (src must
