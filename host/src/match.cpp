@@ -362,17 +362,31 @@ int main(int argc, char** argv) {
         if (a.paramsSpec.empty()) {
             for (int si : activeSlots) {
                 const auto& slot = cfg.slots[si];
-                for (const auto& kv : slot.params) {
-                    if (kv.second.isCurve()) continue; // static-only in v0
-                    Managed m;
-                    m.slotIdx = si; m.slotId = slot.id; m.name = kv.first;
-                    m.theta0 = heddle::Param::clamp01(kv.second.atStart());
-                    managed.push_back(m);
+                if (!slot.params.empty()) {
+                    for (const auto& kv : slot.params) {
+                        if (kv.second.isCurve()) continue; // static-only in v0
+                        Managed m;
+                        m.slotIdx = si; m.slotId = slot.id; m.name = kv.first;
+                        m.theta0 = heddle::Param::clamp01(kv.second.atStart());
+                        managed.push_back(m);
+                    }
+                } else if (const heddle::ParamSet* ps = chain.slot(si)) {
+                    // Real plugins: nothing declared in the config - manage the
+                    // plugin's model surface (continuous + automatable only;
+                    // Bool/Enum/Chord and read-only params are skipped).
+                    for (const auto& pm : ps->params) {
+                        if (pm.kind != heddle::ParamKind::Float || !pm.automatable) continue;
+                        Managed m;
+                        m.slotIdx = si; m.slotId = slot.id; m.name = pm.title;
+                        m.theta0 = heddle::Param::clamp01(pm.value);
+                        managed.push_back(m);
+                    }
                 }
             }
             if (managed.empty()) {
                 *errOut = "no static params to manage (config declares no static params "
-                          "in enabled slots; --params cannot add params absent from the config in v0)";
+                          "in enabled slots and the plugins expose no automatable "
+                          "continuous params; --params cannot add absent params)";
                 return false;
             }
         } else {
@@ -399,25 +413,44 @@ int main(int argc, char** argv) {
                         return false;
                     }
                     const heddle::ParamSpec* spec = cfg.slots[si].paramSpec(name);
-                    if (spec == nullptr) {
-                        std::string avail;
-                        for (const auto& kv : cfg.slots[si].params) {
-                            if (!avail.empty()) avail += ", ";
-                            avail += kv.first;
+                    if (spec != nullptr) {
+                        if (spec->isCurve()) {
+                            *errOut = "--params: '" + slotId + ":" + name +
+                                      "' is a curve; v0 matches static params only";
+                            return false;
                         }
-                        *errOut = "--params: slot '" + slotId + "' has no config param '" + name +
-                                  "' (available: " + (avail.empty() ? std::string("<none>") : avail) + ")";
+                        Managed m;
+                        m.slotIdx = si; m.slotId = slotId; m.name = name;
+                        m.theta0 = heddle::Param::clamp01(spec->atStart());
+                        managed.push_back(m);
+                    } else if (const heddle::ParamSet* ps = chain.slot(si)) {
+                        // Not declared in the config: resolve against the
+                        // plugin's model surface (real plugins; names = titles).
+                        const heddle::Param* pp = nullptr;
+                        for (const auto& pm : ps->params)
+                            if (pm.title == name) { pp = &pm; break; }
+                        if (pp == nullptr) {
+                            std::string avail;
+                            for (const auto& kv : cfg.slots[si].params) {
+                                if (!avail.empty()) avail += ", ";
+                                avail += kv.first;
+                            }
+                            for (const auto& pm : ps->params) {
+                                if (!avail.empty()) avail += ", ";
+                                avail += pm.title;
+                            }
+                            *errOut = "--params: slot '" + slotId + "' has no param '" + name +
+                                      "' (available: " + (avail.empty() ? std::string("<none>") : avail) + ")";
+                            return false;
+                        }
+                        Managed m;
+                        m.slotIdx = si; m.slotId = slotId; m.name = name;
+                        m.theta0 = heddle::Param::clamp01(pp->value);
+                        managed.push_back(m);
+                    } else {
+                        *errOut = "--params: slot '" + slotId + "' has no param '" + name + "'";
                         return false;
                     }
-                    if (spec->isCurve()) {
-                        *errOut = "--params: '" + slotId + ":" + name +
-                                  "' is a curve; v0 matches static params only";
-                        return false;
-                    }
-                    Managed m;
-                    m.slotIdx = si; m.slotId = slotId; m.name = name;
-                    m.theta0 = heddle::Param::clamp01(spec->atStart());
-                    managed.push_back(m);
                 }
                 if (comma == std::string::npos) break;
                 start = comma + 1;
@@ -494,8 +527,11 @@ int main(int argc, char** argv) {
             auto pairs = heddle::evalParams(cfg.slots[si].params, 0);
             for (size_t mi = 0; mi < managed.size(); ++mi) {
                 if (managed[mi].slotIdx != si) continue;
+                const float v = heddle::Param::clamp01((float)theta[mi]);
+                bool found = false;
                 for (auto& kv : pairs)
-                    if (kv.first == managed[mi].name) kv.second = heddle::Param::clamp01((float)theta[mi]);
+                    if (kv.first == managed[mi].name) { kv.second = v; found = true; break; }
+                if (!found) pairs.emplace_back(managed[mi].name, v); // plugin-model managed param
             }
             backend.setParams(cfg.slots[si].id, pairs);
         }
@@ -534,8 +570,11 @@ int main(int argc, char** argv) {
                     auto pairs = heddle::evalParams(cfg.slots[si].params, frame);
                     for (size_t mi = 0; mi < managed.size(); ++mi) {
                         if (managed[mi].slotIdx != si) continue;
+                        const float v = heddle::Param::clamp01((float)theta[mi]);
+                        bool found = false;
                         for (auto& kv : pairs)
-                            if (kv.first == managed[mi].name) kv.second = heddle::Param::clamp01((float)theta[mi]);
+                            if (kv.first == managed[mi].name) { kv.second = v; found = true; break; }
+                        if (!found) pairs.emplace_back(managed[mi].name, v); // plugin-model managed param
                     }
                     backend.setParams(cfg.slots[si].id, pairs);
                 }
@@ -612,11 +651,19 @@ int main(int argc, char** argv) {
     auto writeThetaJson = [&](const std::string& path, const std::vector<double>& theta) -> std::string {
         heddle::ChainConfig outCfg = cfg;
         for (size_t i = 0; i < managed.size(); ++i) {
+            const float v = heddle::Param::clamp01((float)theta[i]);
+            bool found = false;
             for (auto& kv : outCfg.slots[managed[i].slotIdx].params)
                 if (kv.first == managed[i].name) {
-                    kv.second.value = heddle::Param::clamp01((float)theta[i]);
+                    kv.second.value = v;
                     kv.second.curve = heddle::Curve{}; // static (managed are static by contract)
+                    found = true;
+                    break;
                 }
+            if (!found)
+                // Plugin-model managed param: declare it in the output config so
+                // the JSON stays rack-loadable.
+                outCfg.slots[managed[i].slotIdx].params.emplace_back(managed[i].name, heddle::ParamSpec(v));
         }
         std::ofstream f(path, std::ios::trunc);
         if (!f) return "cannot write " + path;

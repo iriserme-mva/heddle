@@ -259,3 +259,26 @@ Addendum R1 (exploration mode) is now implemented:
   matched5_rank0_chainC.wav/.json + matched5_rank1_chain.* written;
   report ranking + both extra chains asserted. Suite: ALL PASS,
   16 assertions, RUN1-5.
+
+## Real-plugin validation (2026-12-15): TDR Nova + Kotelnikov through the chain
+
+User task: match a techno kick (compressor + EQ) spanning a collection of
+house-style kicks; and match another mic from a multimic drum recording
+with a free EQ + MB comp. Licensing respected throughout - manifest:
+D:\Hermes\MV\scratch\match_assets\LICENSES.md (nothing enters the repo).
+- Matcher gained plugin-model parameter management: when the config
+  declares no params, the managed set enumerates the plugins' model
+  surface (continuous + automatable floats only); --params resolves
+  against the model too (names = plugin titles); evaluate() find-or-
+  inserts managed params into the pushed pairs; the output JSON declares
+  inserted params (stays rack-loadable). Smoke-harness path unchanged.
+- First real-plugin run: TDR Kotelnikov + TDR Nova (official portable
+  VST3 zips, freeware EULA; single-file .vst3 loads fine through JUCE) -
+  13 managed params, synthetic techno kick -> 12-kick synthetic house
+  family, CMA x2 seeds: cost 146.7 -> 38.8, same basin both seeds,
+  transformed WAV + rack-loadable JSON + report saved
+  (match_assets\reports\test2_*). Harness RUN1-5 ALL PASS after patch.
+- Blocked pending user decisions: multimic drum material (free sources
+  login/wall-gated), MB compressor (no license-clean free Windows VST3
+  in scope - LSP MBC is source-only officially), real house kicks
+  (99Sounds license verified but Gumroad $0+ checkout needs an email call).
