@@ -375,3 +375,49 @@ Every recommended default confirmed in one pass:
   bypass; CI-safe) - zero commercial plugins needed (R7 licensing).
 - Next: F3 density + folder/explore mode (the R6 headline), then the
   live capture mode (folded 00033), then 00034.
+
+## Revision R8 (user, 2026-12-15): RAVE precedent - latent-space knobs for continuous space
+
+User: "If space is continuous it can be knobs in latent space - see artistic
+tool RAVE for real time ae based mapping for performances."
+
+Grounding (public literature; research kept domain-neutral per the
+2026-12-15 protocol): RAVE (Caillon & Esling, IRCAM, arXiv:2111.05011) -
+Realtime Audio Variational autoEncoder: 128-dim latent, two-stage training
+(spectral-loss representation learning + adversarial fine-tuning),
+post-training SVD analysis with a fidelity parameter f (f=0.99 -> ~16-24
+effective dims on their datasets), 48 kHz at ~20x realtime on CPU. IRCAM
+tutorials confirm the performance pattern the user names: latent dims
+reduced to ~8 knobs manipulated live in a VST/Max; a full spectrum from
+effect (all latents from input audio) to synthesizer (all latents
+user-controlled); live-switchable latent projections (PCA/raw/custom).
+
+Three concrete slots for the family:
+
+1. **Increment-2 lab reference architecture (torch AE)**: RAVE is the
+   proven precedent for "continuous space -> latent knobs". The lab layer
+   (surrogate + AE for space study/mapping) should mirror its proven
+   pieces: post-training SVD/fidelity dimensionality selection -
+   structurally the SAME criterion as our per-island ~max-local-dim
+   whitened PCA (strong external validation of R5/R1) - and
+   real-time-capable inference (streaming export) if an online mode is
+   ever wanted.
+2. **Validity-feature upgrade path (F3)**: learned audio embeddings are
+   perceptually grounded where hand-rolled spectra+envelopes are proxies
+   (risk register item 1). An AE encoder trained on the genre corpus can
+   replace/augment F1 features in the density model and matcher cost.
+   Deferred until the corpus exists (open question 9).
+3. **Honest positioning (recorded, not relitigated)**: the product knobs
+   stay directions in the ALLOWED PARAMETER SPACE (R5) - the sound is
+   still produced by the real chain on the producer's material. RAVE-style
+   latent knobs are GENERATIVE (decoder output): exploration/ideation,
+   not chain processing. Both coexist; R5 remains the product core, the
+   latent lab is the research layer. (IRCAM's "full spectrum from effect
+   to synthesizer" is the map: our chain mode sits at the effect end with
+   real plugins.)
+
+Status: the C++ product-path toolkit landed first (core mo_cma /
+mo_sampler / mo_stats + heddle-match --optimizer cma --seeds
+--rank-samples); the torch layer remains increment 2 (environment check
+2026-12-15: numpy only - torch/scipy/optuna absent; torch install
+deferred until the lab task is scheduled).

@@ -148,3 +148,38 @@ for offline work - a shell-capable agent drives this mode directly.)
   count exact (132300); report content asserted.
 - Next increments (family order): F3 density + folder/explore mode (R6
   headline), then the live capture mode (folded 00033), then 00034.
+
+## Progress (2026-12-15, second increment): high-dim optimizer toolkit
+
+User direction: "appropriate optimisation tools in high dim space with
+sampling, and stat significance estimates" (+ the RAVE latent-knob
+input -> family R8). Landed in core (heddle::mo, dependency-free,
+deterministic, cross-platform-stable RNG via mt19937 raw-word mapping):
+- mo_sampler: Latin hypercube (stratified, seeded) + Halton sequence.
+- mo_stats: percentile bootstrap CI, Wilson score interval, multi-start
+  summary (best/median/worst/IQR + theta-space spread).
+- mo_cma: compact CMA-ES (Hansen-tutorial defaults, Jacobi
+  eigendecomposition per generation - validated to ~1e-15 recon error at
+  cond 1e9 - Box-Muller normals, repair-clipped bounds).
+  FOUND + FIXED via instrumented probe: the tutorial's h_sigma noise
+  guard misreads a genuinely drifting path on a deterministic objective
+  as noise -> sigma lockout -> premature freeze (Rosenbrock n=5 stalled
+  at 1.436 forever). h_sigma is now a config knob, OFF by default
+  (deterministic renders are our objectives; the guard stays available
+  for stochastic costs). With it off, Rosenbrock converges.
+- heddle-match integration: --optimizer compass|cma, --seeds k
+  (multi-start; compass alternates LHS starts), --rng-seed,
+  --rank-samples n (sampling-rank significance: best theta vs LHS draws,
+  Wilson 95% CI + verdict), --cma-sigma. Report gains "## Optimization"
+  and "## Statistical significance" sections.
+Research grounding (domain-neutral per protocol): GP-based BO is weak
+beyond ~10-20 dims (ACM CSUR survey); high-dim BO scales via latent
+embeddings (REMBO/VAE) or BNN surrogates + trust regions - our whitened
+direction basis is the linear, analytically invertible member of that
+family, and RAVE (family R8) is the performance-proven latent-knob
+precedent. Suite: 126 cases / 3858 assertions, green.
+- E2E re-run with the toolkit (2026-12-15, harness RUN3): CMA mode,
+  2 seeds, 30 rank-samples - recovered Tilt 0.5500 from start 0.0;
+  per-seed costs 0.0013/0.0004; sampling rank: best beats 100% of 30
+  LHS draws (Wilson 95% CI [88.6, 100.0]) -> SIGNIFICANT verdict in the
+  report. Harness: ALL PASS (3 runs, 8 assertions).

@@ -5,6 +5,8 @@
 //                [--w-spectrum 1.0] [--w-dynamics 1.0]
 //                [--max-evals 400] [--start-step 0.05] [--min-step 0.001]
 //                [--warmup-sec 1.0]
+//                [--optimizer compass|cma] [--seeds 1] [--rng-seed 20261215]
+//                [--rank-samples 0] [--cma-sigma 0.25]
 //                [--out matched.wav] [--json matched.json] [--report report.md]
 //                [--version]
 //
@@ -59,7 +61,10 @@
 #include "heddle/chain.hpp"
 #include "heddle/config.hpp"
 #include "heddle/mo_analysis.hpp"
+#include "heddle/mo_cma.hpp"
 #include "heddle/mo_fitting.hpp"
+#include "heddle/mo_sampler.hpp"
+#include "heddle/mo_stats.hpp"
 
 #include "heddle_version.hpp"
 #ifndef HEDDLE_VERSION_STRING
@@ -79,6 +84,8 @@ void usage() {
         "         [--params slot:Name,slot:Name2]  (default: all static params of enabled slots)\n"
         "         [--w-spectrum 1.0] [--w-dynamics 1.0] [--max-evals 400]\n"
         "         [--start-step 0.05] [--min-step 0.001] [--warmup-sec 1.0]\n"
+        "         [--optimizer compass|cma] [--seeds 1] [--rng-seed 20261215]\n"
+        "         [--rank-samples 0] [--cma-sigma 0.25]\n"
         "         [--out matched.wav] [--json matched.json] [--report report.md]\n"
         "         [--version]\n");
 }
@@ -94,6 +101,11 @@ struct Args {
     double wSpectrum = 1.0, wDynamics = 1.0;
     int maxEvals = 400;
     double startStep = 0.05, minStep = 0.001, warmupSec = 1.0;
+    std::string optimizer = "compass"; // compass | cma
+    int seeds = 1;
+    unsigned rngSeed = 20261215u;
+    int rankSamples = 0;
+    double cmaSigma0 = 0.25;
 };
 
 struct Managed {
@@ -166,6 +178,12 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--start-step")) a.startStep = std::atof(next("--start-step"));
         else if (!std::strcmp(argv[i], "--min-step"))   a.minStep = std::atof(next("--min-step"));
         else if (!std::strcmp(argv[i], "--warmup-sec")) a.warmupSec = std::atof(next("--warmup-sec"));
+        else if (!std::strcmp(argv[i], "--optimizer")) a.optimizer = next("--optimizer");
+        else if (!std::strcmp(argv[i], "--seeds")) a.seeds = std::atoi(next("--seeds"));
+        else if (!std::strcmp(argv[i], "--rng-seed"))
+            a.rngSeed = (unsigned)std::strtoul(next("--rng-seed"), nullptr, 10);
+        else if (!std::strcmp(argv[i], "--rank-samples")) a.rankSamples = std::atoi(next("--rank-samples"));
+        else if (!std::strcmp(argv[i], "--cma-sigma")) a.cmaSigma0 = std::atof(next("--cma-sigma"));
         else if (!std::strcmp(argv[i], "--out"))    a.out = next("--out");
         else if (!std::strcmp(argv[i], "--json"))   a.json = next("--json");
         else if (!std::strcmp(argv[i], "--report")) a.report = next("--report");
@@ -420,27 +438,85 @@ int main(int argc, char** argv) {
     };
     EvalOut initial = evaluate(theta0);
 
-    std::printf("heddle-match: %d managed param(s), initial cost %.4f "
-                "(spectral %.4f, dynamics %.4f)\n",
-                (int)managed.size(), initial.cost, initial.cSpectral, initial.cDynamics);
+    std::printf("heddle-match: %d managed param(s), optimizer=%s seeds=%d, "
+                "initial cost %.4f (spectral %.4f, dynamics %.4f)\n",
+                (int)managed.size(), a.optimizer.c_str(), a.seeds,
+                initial.cost, initial.cSpectral, initial.cDynamics);
+
+    if (a.optimizer != "compass" && a.optimizer != "cma")
+        return fail("--optimizer must be 'compass' or 'cma'");
+    if (a.seeds < 1)
+        return fail("--seeds must be >= 1");
 
     heddle::mo::OptimizerConfig ocfg;
-    ocfg.maxEvals = a.maxEvals;
+    ocfg.maxEvals = std::max(100, a.maxEvals / std::max(1, a.seeds));
     ocfg.startStep = a.startStep;
     ocfg.minStep = a.minStep;
     ocfg.bounds.assign(managed.size(), {0.0, 1.0});
 
-    const auto opt = heddle::mo::optimize(costFn, theta0, ocfg);
+    // ---- multi-seed search (compass | CMA-ES) --------------------------------
+    struct RunResult { std::vector<double> theta; double cost; bool converged; };
+    std::vector<RunResult> runs;
+    const int kDims = (int)managed.size();
+    for (int s = 0; s < a.seeds; ++s) {
+        std::vector<double> start = theta0;
+        if (a.optimizer == "compass" && s > 0) {
+            // alternate deterministic starts: LHS draws in [0,1]^k (= bounds)
+            const auto pts = heddle::mo::latinHypercube(1, kDims, a.rngSeed + 1000u + (unsigned)s);
+            start = pts[0];
+        }
+        RunResult rr;
+        if (a.optimizer == "cma") {
+            heddle::mo::CmaConfig cc;
+            cc.maxEvals = ocfg.maxEvals;
+            cc.sigma0 = a.cmaSigma0;
+            cc.seed = a.rngSeed + (unsigned)s;
+            cc.bounds = ocfg.bounds;
+            cc.stagnationLimit = 40;
+            const auto r = heddle::mo::cmaMinimize(costFn, start, cc);
+            rr.theta = r.x; rr.cost = r.fx; rr.converged = r.converged;
+        } else {
+            const auto r = heddle::mo::optimize(costFn, start, ocfg);
+            rr.theta = r.theta; rr.cost = r.cost; rr.converged = r.converged;
+        }
+        runs.push_back(rr);
+        std::printf("  seed %d: cost %.4f (%s)\n", s, rr.cost,
+                    rr.converged ? "converged" : "budget");
+    }
+    size_t bestIdx = 0;
+    for (size_t i = 1; i < runs.size(); ++i)
+        if (runs[i].cost < runs[bestIdx].cost) bestIdx = i;
+    const std::vector<double>& bestTheta = runs[bestIdx].theta;
 
-    EvalOut finalEv = evaluate(opt.theta);
+    EvalOut finalEv = evaluate(bestTheta);
     if (finalEv.cost >= kBadCost * 0.5)
         return fail("render failed for the final theta - chain/plugin error");
 
-    std::printf("heddle-match: final cost %.4f after %d eval(s) (%s)\n",
-                finalEv.cost, evalCount, opt.converged ? "converged" : "budget spent");
+    // ---- sampling-rank significance (optional) --------------------------------
+    double rankFrac = -1.0, rankLo = 0.0, rankHi = 0.0;
+    bool rankSignificant = false;
+    if (a.rankSamples > 0) {
+        const auto pts = heddle::mo::latinHypercube(a.rankSamples, kDims, a.rngSeed + 777u);
+        int worse = 0;
+        for (const auto& p : pts)
+            if (evaluate(p).cost >= finalEv.cost) ++worse;
+        rankFrac = double(worse) / double(a.rankSamples);
+        const auto ci = heddle::mo::wilsonInterval(worse, a.rankSamples);
+        rankLo = ci.lo;
+        rankHi = ci.hi;
+        rankSignificant = rankFrac >= 0.95;
+        std::printf("heddle-match: sampling rank: best beats %.1f%% of %d LHS draws "
+                    "(Wilson 95%% CI [%.1f, %.1f]) -> %s\n",
+                    rankFrac * 100.0, a.rankSamples, rankLo * 100.0, rankHi * 100.0,
+                    rankSignificant ? "SIGNIFICANT" : "not significant");
+    }
+
+    std::printf("heddle-match: final cost %.4f after %d eval(s) (best seed %d, %s)\n",
+                finalEv.cost, evalCount, (int)bestIdx,
+                runs[bestIdx].converged ? "converged" : "budget spent");
     for (size_t i = 0; i < managed.size(); ++i)
         std::printf("  %s:%s  %.4f -> %.4f\n", managed[i].slotId.c_str(),
-                    managed[i].name.c_str(), theta0[i], opt.theta[i]);
+                    managed[i].name.c_str(), theta0[i], bestTheta[i]);
 
     // ---- matched.wav ----------------------------------------------------------
     {
@@ -470,7 +546,7 @@ int main(int argc, char** argv) {
         for (size_t i = 0; i < managed.size(); ++i) {
             for (auto& kv : outCfg.slots[managed[i].slotIdx].params)
                 if (kv.first == managed[i].name) {
-                    kv.second.value = heddle::Param::clamp01((float)opt.theta[i]);
+                    kv.second.value = heddle::Param::clamp01((float)bestTheta[i]);
                     kv.second.curve = heddle::Curve{}; // static (managed are static by contract)
                 }
         }
@@ -501,15 +577,36 @@ int main(int argc, char** argv) {
           << "| slot | param | theta0 | theta_best |\n|---|---|---|---|\n";
         for (size_t i = 0; i < managed.size(); ++i)
             f << "| " << managed[i].slotId << " | " << managed[i].name << " | "
-              << theta0[i] << " | " << opt.theta[i] << " |\n";
+              << theta0[i] << " | " << bestTheta[i] << " |\n";
         f << "\n## Cost\n\n"
           << "| | spectral | dynamics | total |\n|---|---|---|---|\n"
           << "| initial | " << initial.cSpectral << " | " << initial.cDynamics << " | " << initial.cost << " |\n"
           << "| final | " << finalEv.cSpectral << " | " << finalEv.cDynamics << " | " << finalEv.cost << " |\n\n"
-          << "evaluations: " << evalCount << " (budget " << a.maxEvals << ", "
-          << (opt.converged ? "converged" : "BUDGET SPENT - not necessarily optimal") << ")\n"
+          << "evaluations: " << evalCount << " (budget " << a.maxEvals << " total, "
+          << ocfg.maxEvals << " per seed)\n"
           << "startStep " << a.startStep << ", minStep " << a.minStep << "\n\n"
-          << "## Per-band spectrum (dB, 24 log bands)\n\n"
+          << "## Optimization\n\n"
+          << "- optimizer: " << a.optimizer << ", seeds: " << a.seeds
+          << ", rng-seed: " << a.rngSeed << ", cma-sigma0: " << a.cmaSigma0 << "\n"
+          << "- per-seed final costs:";
+        for (const auto& r : runs) f << " " << r.cost;
+        f << "\n- best seed: " << bestIdx << " ("
+          << (runs[bestIdx].converged ? "converged" : "BUDGET SPENT - not necessarily optimal")
+          << ")\n\n"
+          << "## Statistical significance\n\n";
+        if (a.rankSamples > 0) {
+            f << "- sampling rank: the best theta beats " << (rankFrac * 100.0) << "% of "
+              << a.rankSamples << " Latin-hypercube draws in [0,1]^" << kDims
+              << " (Wilson 95% CI [" << (rankLo * 100.0) << ", " << (rankHi * 100.0) << "])\n"
+              << "- verdict: "
+              << (rankSignificant
+                      ? "IMPROVEMENT SIGNIFICANT vs the random-draw baseline (>= 95%)"
+                      : "NOT significant vs the random-draw baseline (< 95%) - the landscape may be flat or the budget too small")
+              << "\n- multi-start spread: per-seed costs above; a near-zero spread means a stable optimum\n";
+        } else {
+            f << "- not computed (--rank-samples 0); the per-seed costs above are the only spread evidence\n";
+        }
+        f << "\n## Per-band spectrum (dB, 24 log bands)\n\n"
           << "| band | reference | rendered | delta |\n|---|---|---|---|\n";
         for (size_t b = 0; b < finalEv.specRef.size(); ++b)
             f << "| " << b << " | " << finalEv.specRef[b] << " | " << finalEv.specRender[b]
