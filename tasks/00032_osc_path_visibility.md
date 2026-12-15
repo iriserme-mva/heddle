@@ -260,3 +260,57 @@ else in the call (then: compare against a minimal known-good raw host
 call), or (b) a repaint issue in our UiWindow child hosting (test:
 resize the editor window in the field -- if values snap to current on
 resize, it's repaint, not data).
+
+## The two-path model (research 2026-12-15, user's "there is another mechanism" hunch CONFIRMED)
+
+Field verdicts (user, tonight): chain Pro-Q3 editor -- meters respond to OSC
+(DSP applies the queue) but parameter CONTROLS stay frozen; editor-recycle
+test (close -> fresh createEditor, lifecycle verified in host_main: close
+destroys the window+editor, reopen builds new) shows the FRESH editor also
+reads stale values -> the CONTROLLER STORE is stale, not a repaint issue.
+Melda passes the same test.
+
+SDK-sourced mechanism map (all verified in the vendored tree):
+- QUEUE path (inputParameterChanges in process()): feeds the DSP. Done.
+- EDIT path (IEditController): feeds the controller store + GUI. The spec
+  documents the host-originated sequence (VST3 3.5+, IEditController2):
+  beginEditFromHost -> setParamNormalized -> endEditFromHost. And
+  setParamNormalized's doc is explicit: "The controller must never pass this
+  value-change back to the host via the IComponentHandler. It should update
+  the according GUI element(s) only!" -- the dedicated host->display lever.
+- Why Melda works with queue-only: JUCE-MADE plugin-side wrapper bridges
+  queue -> JUCE params -> GUI listeners internally (host-independent).
+- Why FabFilter freezes: its native GUI reads the controller store; the
+  queue application evidently does not sync it (recycle test: fresh editor
+  stale too).
+
+Access plan (no JUCE patch needed IF QI works): JUCE's own fetchController
+(juce_VST3PluginFormat.cpp ~L1980) QIs the COMPONENT for IEditController
+first, factory-creates only on null. We already hold the raw component
+(slot.audioProcessor_) -> QI IID_IEditController ourselves. If FabFilter's
+component implements the controller (unified), direct access; else fallback
+= tiny JUCE accessor patch (FetchContent PATCH_COMMAND) exposing
+VST3PluginInstance::editController.
+
+Bonus probe unlocked: with the controller in hand, getParamNormalized(id)
+AFTER a wiggle measures the store DIRECTLY (stale-or-not = one log line, no
+screenshot inference). QI result becomes a load-time log line per slot.
+
+Latent bug found en route (UI-edit -> DSP relay): JUCE's
+VST3HostContext::performEdit updates the mirror + caches for JUCE's
+processAudio -- which raw slots NEVER call -> UI edits in chain editors
+move display/model/OSC-peers (refreshModel 5ms poll detects drift, pushes
+/change/ to control) but NEVER the DSP. Fix for 0.1.41: drift -> schedule
+an immediate set (queue), reusing the existing poll; WATCH the
+refreshModel-vs-stale-mirror interaction (with the 0.1.39 relay, mirrors
+update only if the plugin reports; a stale mirror vs fresh model reads as
+phantom drift -- scrutinize onPluginParamChanged's model-write semantics
+before wiring the relay).
+
+SEQUENCING (user decision 2026-12-15): wait for the 0.1.40 field verdict
+(parity fields: valid empty event lists + always-valid changes objects).
+0.1.41 = 00031 dropdown batch (D1 raw rename, D2 unified slots + glyphs,
+D3 name-based chain configs) + whatever the verdict needs: if still frozen,
+the controller-edit-path relay (QI-or-patch + beginEditFromHost/
+setParamNormalized/endEditFromHost on every scheduled set, message thread)
++ the UI-edit->DSP relay fix.
