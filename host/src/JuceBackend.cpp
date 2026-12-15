@@ -20,6 +20,7 @@
 // so this is headers-only here -- no second copy, no ODR clash.
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
+#include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "RawVst3.hpp"
 
 namespace heddle {
@@ -163,6 +164,11 @@ Steinberg::Vst::IAudioProcessor* rawAudioProcessorOf(juce::AudioPluginInstance& 
 // counter makes that visible instead of theoretical.
 static std::atomic<unsigned long long> g_relay{0};
 unsigned long long heddle_relayCount() { return g_relay.load(std::memory_order_relaxed); }
+
+// 0.1.41: cumulative host->GUI edit-path relays (controller store updates via
+// setParamNormalized). Field decider for whether the display path fires.
+static std::atomic<unsigned long long> g_dispRelay{0};
+unsigned long long heddle_displayRelayCount() { return g_dispRelay.load(std::memory_order_relaxed); }
 
 JuceBackend::JuceBackend() = default;
 JuceBackend::~JuceBackend() = default;
@@ -377,9 +383,11 @@ JuceBackend::Slot::Slot(Slot&& other) noexcept
       path(std::move(other.path)),
       instance(std::move(other.instance)),
       audioProcessor_(other.audioProcessor_),
+      editController_(other.editController_),
       rawInCh(other.rawInCh),
       rawOutCh(other.rawOutCh) {
     other.audioProcessor_ = nullptr;  // moved-from holds no COM reference
+    other.editController_ = nullptr;
     other.rawInCh = 1;
     other.rawOutCh = 1;
 }
@@ -390,9 +398,11 @@ JuceBackend::Slot& JuceBackend::Slot::operator=(Slot&& other) noexcept {
         path        = std::move(other.path);
         instance    = std::move(other.instance);
         audioProcessor_ = other.audioProcessor_;
+        editController_   = other.editController_;
         rawInCh           = other.rawInCh;
         rawOutCh          = other.rawOutCh;
         other.audioProcessor_ = nullptr;
+        other.editController_ = nullptr;
         other.rawInCh = 1;
         other.rawOutCh = 1;
     }
@@ -403,6 +413,37 @@ void JuceBackend::Slot::releaseRaw() {
         audioProcessor_->release();
         audioProcessor_ = nullptr;
     }
+    if (editController_ != nullptr) {   // 0.1.41: owned QI reference
+        editController_->release();
+        editController_ = nullptr;
+    }
+}
+
+bool JuceBackend::slotHasController(const std::string& slotId) const {
+    for (const auto& slot : slots_) {
+        if (slot.id == slotId)
+            return slot.editController_ != nullptr;
+    }
+    return false;
+}
+
+bool JuceBackend::relayParamDisplay(const std::string& slotId, uint32_t paramId, float norm) {
+    for (const auto& slot : slots_) {
+        if (slot.id == slotId && slot.editController_ != nullptr) {
+            // Message thread only - see the header. setParamNormalized updates
+            // the controller store (what the plugin GUI reads); per spec the
+            // controller must NOT echo it back, so there is no feedback loop
+            // with the queue path (which already carries the value to the DSP).
+            const auto r = slot.editController_->setParamNormalized(paramId,
+                                                                    (double)norm);
+            if (r == Steinberg::kResultOk) {
+                g_dispRelay.fetch_add(1, std::memory_order_relaxed);
+                return true;
+            }
+            return false;
+        }
+    }
+    return false;
 }
 
 bool JuceBackend::hasRawProcessor(const std::string& slotId) const {
@@ -425,6 +466,16 @@ void JuceBackend::resolveRaw() {
         if (slot.audioProcessor_ != nullptr) {
             slot.rawInCh  = std::max(1, slot.instance->getTotalNumInputChannels());
             slot.rawOutCh = std::max(1, slot.instance->getTotalNumOutputChannels());
+            // 0.1.41: QI for the edit controller (the DISPLAY path). JUCE's own
+            // fetchController tries the component QI first and only
+            // factory-creates a separate controller on null; we mirror that
+            // order. Null here = separate-controller plugin -> the relay is a
+            // no-op and host_main logs QI=none per slot at startup.
+            Steinberg::Vst::IEditController* ctrl = nullptr;
+            const auto rc = slot.audioProcessor_->queryInterface(
+                Steinberg::Vst::IEditController::iid,
+                reinterpret_cast<void**>(&ctrl));
+            slot.editController_ = (rc == Steinberg::kResultOk) ? ctrl : nullptr;
         }
     }
 }

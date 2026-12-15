@@ -357,6 +357,12 @@ static void cpFlushHost() {
         len += std::snprintf(line + len, sizeof line - (size_t) len,
                              " relay=%llu", rly);
     }
+    {   // 0.1.41: host->GUI edit-path relays (controller store updates via
+        // setParamNormalized - the display path's health counter).
+        const unsigned long long drly = heddle::heddle_displayRelayCount();
+        len += std::snprintf(line + len, sizeof line - (size_t) len,
+                             " dispRelay=%llu", drly);
+    }
     double u = 0.0, k = 0.0;
     if (procCpuMs(u, k)) {
         const double tot = (u + k) / wall;   // ms per wall-second
@@ -385,7 +391,7 @@ bool stdinIsConsole() {
 // 0.1.17 build token (product version 0.1.17 -- the rename round: HeddleRack
 // -> HeddleControl, HeddleLink -> HeddleRack; letters tracked fix rounds
 // before the version bump -- same convention as the plugin's kBuildRevision).
-static const char kBuildTag[] = "0.1.40";
+static const char kBuildTag[] = "0.1.41";
 
 // 0.1.17: host registry table -- HKCU\Software\Heddle\Hosts, value name =
 // this host's --ring prefix, data = "<boundPort>,<pid>". The bridge launcher
@@ -708,6 +714,13 @@ public:
                     + std::to_string(ps->params.size()) + " param(s), ids "
                     + std::to_string(mn) + ".." + std::to_string(mx)
                     + " (u32; first u32/int32: " + firsts + ")");
+            // 0.1.41: display-path capability per slot. QI=ok -> the
+            // setParamNormalized relay is live for this slot; QI=none ->
+            // separate-controller plugin (relay is a no-op; the JUCE
+            // accessor patch is the fallback if the field verdict needs it).
+            logInfo("ctrl: slot '" + chain.slotName(i) + "' edit-controller "
+                    + std::string(backend_.slotHasController(chain.slotName(i))
+                                  ? "QI=ok" : "QI=none"));
         }
         // Build the in-block curve scheduler's fixed-size entry table (one per
         // enabled slot's param) from the now-loaded chain. Message thread,
@@ -1665,6 +1678,15 @@ private:
                        "target(%.2f,%.4f) dur=%.2f\n", slotIdx, curBlock,
                        (double)anchorPos, (double)targetPos, v, (double)dur);
         chain.setParamModelById(slotIdx, paramId, v);
+        // 0.1.41 DISPLAY path: the queue waypoints above move the DSP; the
+        // plugin's GUI reads the CONTROLLER store, which queue application
+        // does not sync (field-verified: freshly created editors read stale
+        // values). setParamNormalized is the spec'd host->GUI lever ("update
+        // the according GUI element(s) only!" - no echo, so no loop with the
+        // queue). Target value on the message thread: the display snaps to
+        // the target while the audio ramps. No-op when the plugin's controller
+        // is not QI-able from the component (logged at startup per slot).
+        backend_.relayParamDisplay(chain.slotName(slotIdx), paramId, v);
     }
 
     void clearCurvesForSlot(int slotIdx) {
@@ -2054,7 +2076,14 @@ private:
                     // title after the colon is informational.
                     const uint32_t pid =
                         (uint32_t) std::stoul(pname.substr(0, colon));
-                    if (backend_.setParam(sid, pid, fv)) ++byId;
+                    if (backend_.setParam(sid, pid, fv)) {
+                        ++byId;
+                        // 0.1.41: restored values go to the controller store
+                        // too, so a freshly opened editor shows them. (Legacy
+                        // title keys skip this -- setParams doesn't map back;
+                        // 0.1.37+ files are id-keyed and always relay.)
+                        backend_.relayParamDisplay(sid, pid, fv);
+                    }
                 } else {
                     named.emplace_back(pname, fv);   // legacy title key
                 }
@@ -2338,6 +2367,7 @@ private:
         }
         clearOverrides();
         clearAllCurves();
+        prevMirror_.clear();   // 0.1.41: mirror state is being rebuilt
         reply("/status", "ok chain reset", src);
     }
 
@@ -2370,6 +2400,7 @@ private:
         // cfg_ just swapped (quiesced, audio not running): drop stale curves and
         // rebuild the curve entry table against the new config's param surface.
         clearAllCurves();
+        prevMirror_.clear();   // 0.1.41: cfg_ just swapped; mirrors are new
         if (inblock_) initCurveSlots();
         reply("/status", "ok chain applied (" + std::to_string(next.slots.size()) + " slots)",
               src);
@@ -2411,8 +2442,34 @@ private:
                 const float v = backend_.paramValue(sc.id, modelP.id);
                 if (v < 0.f)
                     continue;
-                if (std::fabs(v - modelP.value) > 1e-5f)
+                // 0.1.41: external-change detection by MIRROR MOVEMENT. The
+                // mirror only moves when something outside the queue path
+                // changed a value: the user edited the plugin's GUI (JUCE's
+                // performEdit handler -> setValueNotifyingHost) or the plugin
+                // reported through outputParameterChanges (0.1.39 relay). A
+                // stationary-but-stale mirror (non-reporting plugins after an
+                // OSC set) is NOT an external change -- pre-0.1.41 the
+                // drift-vs-model check clobbered the model back to it after
+                // every ramp (audio stayed right, which hid it; it also made
+                // the sidecars save load-time values).
+                const uint64_t mkey =
+                    ((uint64_t)(uint32_t) idx << 32) | modelP.id;
+                const auto mit = prevMirror_.find(mkey);
+                const bool moved = mit != prevMirror_.end()
+                                && std::fabs(v - mit->second) > 1e-5f;
+                prevMirror_[mkey] = v;
+                if (!moved)
+                    continue;
+                if (std::fabs(v - modelP.value) > 1e-5f) {
+                    if (dbgWin_ && dbgWinFile_)
+                        std::fprintf(dbgWinFile_, "UI-RELAY slot=%d id=%u v=%.4f\n",
+                                     idx, modelP.id, (double)v);
+                    // Model catch-up + OSC /change notification first...
                     chain.onPluginParamChanged(sc.id, modelP.id, v);
+                    // ...then the DSP: hard snap so the sound follows a GUI
+                    // edit immediately (the queue path is the truth source).
+                    scheduleCurveSet(idx, modelP.id, v, 0.f, 0.f);
+                }
             }
         }
     }
@@ -2430,6 +2487,10 @@ private:
     Args args_;
     ChainConfig cfg_;
     heddle::JuceBackend backend_;
+    // 0.1.41: last-polled mirror value per (slotIdx<<32|paramId) - the
+    // external-change detector for refreshModel (UI-edit -> DSP relay and
+    // the phantom-drift gate). Message thread only. Cleared on reset/apply.
+    std::map<uint64_t, float> prevMirror_;
     Chain chain{backend_};
     juce::AudioDeviceManager adm_;
     OscUdp osc_;

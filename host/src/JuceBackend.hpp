@@ -16,6 +16,7 @@ class AudioProcessor;
 namespace Steinberg {
 namespace Vst {
 class IAudioProcessor;
+class IEditController;
 }
 }
 
@@ -115,6 +116,13 @@ public:
     // (the in-block raw path is available). Pure read of a message-thread-resolved
     // pointer, safe from the audio thread.
     bool hasRawProcessor(const std::string& slotId) const;
+    // 0.1.41: host->display relay. MESSAGE THREAD ONLY (controller calls
+    // belong to the GUI-thread family; scheduleCurveSet/restoreSavedValues/
+    // refreshModel all run there). Pushes the normalized value into the
+    // plugin's edit-controller store so the plugin's own GUI reflects
+    // host-originated sets. True when the controller accepted it.
+    bool relayParamDisplay(const std::string& slotId, uint32_t paramId, float norm);
+    bool slotHasController(const std::string& slotId) const;
 
     // Resolve every slot's raw Vst::IAudioProcessor (VST3 only). Message thread.
     void resolveRaw();
@@ -145,6 +153,17 @@ private:
         // JUCE's ExtensionsVisitor (getIComponentPtr()->queryInterface). We own
         // one COM reference (addRef'd on retrieval) and release it in releaseRaw().
         Steinberg::Vst::IAudioProcessor* audioProcessor_ = nullptr;
+        // 0.1.41: the DISPLAY path. The process queue feeds the DSP; the
+        // plugin's GUI reads the edit-controller store, which queue
+        // application does not sync (field-verified: fresh editors read
+        // stale values). setParamNormalized is the spec'd host->GUI lever
+        // ("update the according GUI element(s) only!" - no echo back, so
+        // no loop with the queue path). QI'd from the same object as
+        // audioProcessor_; owned (addRef'd on retrieval), released in
+        // releaseRaw(). Null when the plugin's controller is a SEPARATE
+        // object (not QI-able from the component) - host_main logs which
+        // case each slot is in.
+        Steinberg::Vst::IEditController* editController_ = nullptr;
         // Bus channel counts (the plugin's real input/output width) at the time
         // the raw accessor was resolved; rawProcess sizes the two
         // AudioBusBuffers to these so an in-place plugin reads/writes every
@@ -184,5 +203,7 @@ private:
 
 // 0.1.39: cumulative plugin-reported parameter changes relayed (CPU-STATS relay=).
 unsigned long long heddle_relayCount();
+// 0.1.41: host->GUI edit-path relays (CPU-STATS dispRelay=).
+unsigned long long heddle_displayRelayCount();
 
 }  // namespace heddle
