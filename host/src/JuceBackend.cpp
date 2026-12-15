@@ -33,9 +33,16 @@
 namespace juce { class AudioPluginInstance; }
 Steinberg::Vst::IEditController* heddleGetVst3EditController(
     juce::AudioPluginInstance*) noexcept;
+
 #include "RawVst3.hpp"
 
 namespace heddle {
+
+// 0.1.43: defined next to paramValue; forward-declared here because the
+// slot-creation path (above it) also builds the index.
+static void fillParamIndex(
+    std::unordered_map<uint32_t, juce::AudioProcessorParameter*>& idx,
+    juce::AudioPluginInstance* inst);
 
 namespace {
 
