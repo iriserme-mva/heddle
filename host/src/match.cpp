@@ -8,6 +8,8 @@
 //                [--optimizer compass|cma] [--seeds 1] [--rng-seed 20261215]
 //                [--rank-samples 0] [--cma-sigma 0.25] [--density-k 5]
 //                [--explore N] [--explore-chains dir] [--explore-top 3]
+//                [--joint-model] [--model-draws 48] [--model-rounds 2]
+//                [--model-per-round 24] [--model-clusters 3]
 //                [--out matched.wav] [--json matched.json] [--report report.md]
 //                [--version]
 //
@@ -76,6 +78,7 @@
 #include "heddle/mo_cma.hpp"
 #include "heddle/mo_density.hpp"
 #include "heddle/mo_fitting.hpp"
+#include "heddle/mo_model.hpp"
 #include "heddle/mo_sampler.hpp"
 #include "heddle/mo_stats.hpp"
 
@@ -100,6 +103,7 @@ void usage() {
         "         [--optimizer compass|cma] [--seeds 1] [--rng-seed 20261215]\n"
         "         [--rank-samples 0] [--cma-sigma 0.25] [--density-k 5]\n"
         "         [--explore N] [--explore-chains dir] [--explore-top 3]\n"
+        "         [--joint-model] [--model-draws 48] [--model-rounds 2] [--model-per-round 24] [--model-clusters 3]\n"
         "         [--out matched.wav] [--json matched.json] [--report report.md]\n"
         "         [--version]\n");
 }
@@ -116,6 +120,11 @@ struct Args {
     int maxEvals = 400;
     double startStep = 0.05, minStep = 0.001, warmupSec = 1.0;
     std::string optimizer = "compass"; // compass | cma
+    bool jointModel = false; // --joint-model: design + SIRS + joint-likelihood fit
+    int modelDraws = 48;
+    int modelRounds = 2;
+    int modelPerRound = 24;
+    int modelClusters = 3;
     int seeds = 1;
     unsigned rngSeed = 20261215u;
     int rankSamples = 0;
@@ -208,6 +217,11 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--explore")) a.exploreN = std::atoi(next("--explore"));
         else if (!std::strcmp(argv[i], "--explore-chains")) a.exploreChains = next("--explore-chains");
         else if (!std::strcmp(argv[i], "--explore-top")) a.exploreTop = std::atoi(next("--explore-top"));
+        else if (!std::strcmp(argv[i], "--joint-model")) a.jointModel = true;
+        else if (!std::strcmp(argv[i], "--model-draws")) a.modelDraws = std::atoi(next("--model-draws"));
+        else if (!std::strcmp(argv[i], "--model-rounds")) a.modelRounds = std::atoi(next("--model-rounds"));
+        else if (!std::strcmp(argv[i], "--model-per-round")) a.modelPerRound = std::atoi(next("--model-per-round"));
+        else if (!std::strcmp(argv[i], "--model-clusters")) a.modelClusters = std::atoi(next("--model-clusters"));
         else if (!std::strcmp(argv[i], "--out"))    a.out = next("--out");
         else if (!std::strcmp(argv[i], "--json"))   a.json = next("--json");
         else if (!std::strcmp(argv[i], "--report")) a.report = next("--report");
@@ -222,6 +236,9 @@ int main(int argc, char** argv) {
         || a.wDensity < 0.0 || a.densityK < 1 || a.exploreN < 0 || a.exploreTop < 1) {
         return fail("numeric options out of range");
     }
+    if (a.jointModel && (a.modelDraws < 1 || a.modelRounds < 0 || a.modelPerRound < 1
+                         || a.modelClusters < 1))
+        return fail("model options out of range");
 
     juce::initialiseJuce_GUI();
 
@@ -705,7 +722,11 @@ int main(int argc, char** argv) {
     };
     EvalOut initial = evaluate(theta0);
 
-    if (a.exploreN > 0)
+    if (a.jointModel)
+        std::printf("heddle-match: %d managed param(s), JOINT-MODEL (design + SIRS refinement), "
+                    "initial cost %.4f",
+                    (int)managed.size(), initial.cost);
+    else if (a.exploreN > 0)
         std::printf("heddle-match: %d managed param(s), explore=%d draws/chain, initial cost %.4f",
                     (int)managed.size(), a.exploreN, initial.cost);
     else
@@ -736,6 +757,11 @@ int main(int argc, char** argv) {
     int exploreChainsUsed = 0;
     size_t bestIdx = 0;
     std::vector<double> bestTheta;
+    // joint-model mode state (filled by the model branch below)
+    heddle::mo::JointLikelihoodModel jointModel;
+    std::vector<std::vector<double>> modelTheta;
+    std::vector<double> modelCosts;
+    std::string modelJsonPath;
     std::string bestChainFile = a.chain;
     const int kDims = (int)managed.size();
     if (a.exploreN > 0) {
@@ -828,6 +854,41 @@ int main(int argc, char** argv) {
             if (const std::string e = setupChain(bestChainFile); !e.empty())
                 return fail("explore best-variant chain '" + bestChainFile + "': " + e);
         }
+    } else if (a.jointModel) {
+        // ---- joint-likelihood model mode (user directive 2026-12-15) --------
+        // Design: centre + face-edge anchors + LHS draws; refinement: SIRS
+        // (likelihood-weighted systematic resampling + Gaussian KDE smoothing)
+        // -> non-uniform spacing where the likelihood mass (information) is.
+        heddle::mo::ModelConfig mcfg;
+        mcfg.lhsDraws = a.modelDraws;
+        mcfg.refineRounds = a.modelRounds;
+        mcfg.refinePerRound = a.modelPerRound;
+        mcfg.nClusters = a.modelClusters;
+        mcfg.rngSeed = (std::uint64_t)a.rngSeed;
+        const auto design = heddle::mo::buildDesign(kDims, mcfg);
+        for (const auto& p : design) {
+            ++evalCount;
+            modelTheta.push_back(p);
+            modelCosts.push_back(evaluate(p).cost);
+        }
+        for (int r = 0; r < mcfg.refineRounds; ++r) {
+            const auto fresh = heddle::mo::refineSamples(
+                modelTheta, modelCosts, mcfg.refinePerRound, mcfg,
+                (std::uint64_t)(a.rngSeed + 7777u * (unsigned)(r + 1)));
+            for (const auto& p : fresh) {
+                ++evalCount;
+                modelTheta.push_back(p);
+                modelCosts.push_back(evaluate(p).cost);
+            }
+        }
+        jointModel = heddle::mo::fitJointModel(modelTheta, modelCosts, mcfg);
+        size_t bIdx = 0;
+        for (size_t i = 1; i < modelCosts.size(); ++i)
+            if (modelCosts[i] < modelCosts[bIdx]) bIdx = i;
+        bestTheta = modelTheta[bIdx];
+        std::printf("heddle-match: joint model: %d design + %d refined eval(s), %d component(s)\n",
+                    (int)design.size(), (int)(modelTheta.size() - design.size()),
+                    (int)jointModel.comps.size());
     } else {
         for (int s = 0; s < a.seeds; ++s) {
             std::vector<double> start = theta0;
@@ -868,7 +929,7 @@ int main(int argc, char** argv) {
     bool rankSignificant = false;
     // explore mode draws LHS variants itself; rank-samples applies to
     // optimizer runs only (kDims is the primary chain's dimensionality)
-    if (a.rankSamples > 0 && a.exploreN == 0) {
+    if (a.rankSamples > 0 && a.exploreN == 0 && !a.jointModel) {
         const auto pts = heddle::mo::latinHypercube(a.rankSamples, kDims, a.rngSeed + 777u);
         int worse = 0;
         for (const auto& p : pts)
@@ -884,7 +945,13 @@ int main(int argc, char** argv) {
                     rankSignificant ? "SIGNIFICANT" : "not significant");
     }
 
-    if (a.exploreN > 0) {
+    if (a.jointModel) {
+        std::printf("heddle-match: best sampled theta cost %.4f after %d eval(s); %d island(s) modelled\n",
+                    finalEv.cost, evalCount, (int)jointModel.comps.size());
+        for (size_t i = 0; i < managed.size(); ++i)
+            std::printf("  %s:%s  %.4f\n", managed[i].slotId.c_str(),
+                        managed[i].name.c_str(), bestTheta[i]);
+    } else if (a.exploreN > 0) {
         std::printf("heddle-match: explore best: cost %.4f (%s) after %d eval(s)\n",
                     finalEv.cost, bestChainFile.c_str(), evalCount);
         for (size_t i = 0; i < managed.size(); ++i)
@@ -903,6 +970,18 @@ int main(int argc, char** argv) {
     // finalEv render by construction - finalEv was evaluated after the search) --
     if (const std::string e = writeRenderWav(a.out); !e.empty()) return fail(e);
     if (const std::string e = writeThetaJson(a.json, bestTheta); !e.empty()) return fail(e);
+    if (a.jointModel) {
+        std::vector<std::string> slotIds, paramNames;
+        for (const auto& m : managed) { slotIds.push_back(m.slotId); paramNames.push_back(m.name); }
+        const juce::File jf(a.json.c_str());
+        const std::string mStem = jf.getFileNameWithoutExtension().toStdString();
+        const std::string mDir = jf.getParentDirectory().getFullPathName().toStdString();
+        modelJsonPath = (mDir.empty() ? std::string() : mDir + "/") + mStem + "_model.json";
+        std::ofstream mf(modelJsonPath, std::ios::trunc);
+        if (!mf) return fail("cannot write " + modelJsonPath);
+        mf << jointModel.toJson(slotIds, paramNames);
+        mf.close();
+    }
 
     // ---- report.md -------------------------------------------------------------
     {
@@ -996,7 +1075,36 @@ int main(int argc, char** argv) {
               << " (a final cost near/below the median means the render sits inside the"
               << " family's own variation; far above it means the match missed)\n\n";
         }
-        if (a.exploreN > 0) {
+        if (a.jointModel) {
+            f << "evaluations: " << evalCount << " (joint-model: design + SIRS refinement)\n\n"
+              << "## Joint likelihood model\n\n"
+              << "- mode: SAMPLING + joint-likelihood modelling (no local search); design = "
+              << "centre + face-edge anchors + LHS draws, refined by likelihood-weighted "
+              << "resampling (SIRS) with Gaussian KDE smoothing - non-uniform spacing where "
+              << "the likelihood mass (information) is\n"
+              << "- components: " << jointModel.comps.size()
+              << " (weighted k-means on likelihood weights; shrunk Gaussians; eigenvalues = "
+              << "effective local dims per island, feeding 00036)\n"
+              << "- model JSON: " << modelJsonPath << "\n\n"
+              << "| # | weight | n | cost min | cost mean | cost max | eff dims | mean theta |\n"
+              << "|---|---|---|---|---|---|---|---|\n";
+            for (size_t c = 0; c < jointModel.comps.size(); ++c) {
+                const auto& comp = jointModel.comps[c];
+                int eff = 0;
+                if (!comp.eigenvalues.empty() && comp.eigenvalues[0] > 0.0) {
+                    for (double e : comp.eigenvalues)
+                        if (e > 0.01 * comp.eigenvalues[0]) ++eff;
+                }
+                f << "| " << c << " | " << comp.weight << " | " << comp.n << " | " << comp.costMin
+                  << " | " << comp.costMean << " | " << comp.costMax << " | " << eff << " | ";
+                for (size_t i = 0; i < comp.mean.size(); ++i)
+                    f << (i ? ", " : "") << comp.mean[i];
+                f << " |\n";
+            }
+            f << "\n- parameter order (mean-theta columns):";
+            for (const auto& m : managed) f << " " << m.slotId << ":" << m.name << ";";
+            f << "\n- best sampled theta -> matched.wav/json (cost " << finalEv.cost << ")\n\n";
+        } else if (a.exploreN > 0) {
             f << "evaluations: " << evalCount << " (explore: " << a.exploreN
               << " LHS draw(s) per chain x " << exploreChainsUsed << " chain(s), plus "
               << "top-artifact re-renders)\n\n"

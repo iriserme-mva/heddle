@@ -395,4 +395,31 @@ weight-resampling + Silverman-bandwidth Gaussian KDE, clipped to box),
 fitJointModel (weighted k-means, informative FPS seeding among upper-weight
 half, shrunk per-component Gaussians, Jacobi eigenvalues = effective local
 dims feeding 00036), mixture densityAt + toJson. Deterministic per seed.
-Matcher integration (--joint-model mode + report section) = next increment.
+Matcher integration: LANDED in match.cpp (--joint-model, --model-draws,
+--model-rounds, --model-per-round, --model-clusters; model JSON artifact
+<json-stem>_model.json; report "## Joint likelihood model" with component
+table incl. effective dims; rank-samples + runs[bestIdx] paths guarded for
+model mode). Core suite 137 cases / 4131 assertions green (6 new cases).
+Harness RUN6 added (multimodal Tilt: >=2 components, 27+24 samples, best
+theta in true basin). Local E2E pending the test-1 run releasing the exe
+lock; commit compiles (MSVC) - CI verifies 3-OS compile.
+
+## Test 2 on REAL kicks (2026-12-15)
+
+14-kick curated family (Creative Kicks x11 + WT_KickA x3), 15 managed
+params incl. comp:Dry Mix, chain with Quality=1.0 (oversampling, user
+directive), CMA x2 seeds, 900 evals:
+- initial 68.1289 (62nd pct of family spread) -> final 38.8037 (45th pct,
+  BELOW the family median 42.23 = inside family variation); seed 1 39.8858
+  (same basin); budget spent.
+- REAL family spread: pairs min 11.02 / median 42.23 / mean 74.40 / max
+  204.46 (2x wider than the synthetic family - real kicks genuinely
+  differ).
+- RAW techno kick = 182.77 (96th pct) - the opposite situation from the
+  synthetic run: here the chain did real constructive work (sculpted a
+  96th-pct outsider to the 45th pct); Dry Mix 0.0 -> 0.6164 was USED by
+  the optimizer (the bypass/blend fix works); Band 2 Gain -> 1.0 max
+  boost, Band 4 Gain -> 0.015 near-cut.
+- Nearest member to the best render: WT_KickA-02 (L2 41.5) - the match
+  settled on the techno side of the family (source is a techno kick).
+- Comparison MP3 sent to user (standing format): reports/test2_real_compare.mp3.
