@@ -35,6 +35,37 @@ current after every session** — last section first.
   fallout of the aborted steps, not separate bugs. Next tick: CI must go
   green on all 3 OSes.
 
+## 0.1.43 shipped: display path FIELD-VERIFIED + perf regression fixed (2026-12-15)
+
+- ✅ **0.1.43 (`eb115d6`) shipped** — 7z sha `c2c6f7169317402b…`, emailed
+  (probe→IMAP→Sent verified), dark 0 errors, preserve 30/30, 3150/3150,
+  apply+sidecar+repro ALL PASS.
+- **0.1.42 field verdict — THE DISPLAY SAGA IS OVER** (user's
+  host-21680 + "it works!!!!"): `ctrl: slot 'ProQ3' edit-controller
+  accessor=ok (JUCE-created, borrowed)` — the JUCE accessor patch
+  reached FabFilter's controller. `ctrl: slot 'MAutoPitch' QI=ok
+  (unified component)` — which also solves the 0.1.41 dispRelay=48
+  mystery: Melda's component implements IEditController directly
+  (unified); Pro-Q3's does not (separate object → the accessor was
+  the missing piece). `dispRelay=677` — all 676 restored values plus
+  the wiggle ACCEPTED (kResultOk); the controls MOVE.
+- **Regression in the same log (mine)**: ungated refreshModel burned
+  72–86% of the message thread IDLE on the 676-param chain — paramValue
+  was O(n) per call (linear param-list scan + dynamic_cast per param)
+  → O(n²) per pass (~11µs/param field-measured). Fixes: per-slot
+  `unordered_map` id→parameter index (`fillParamIndex`, built at slot
+  creation AND resolveRaw; hot-apply recreates instances through the
+  creation path, so no stale pointers) + cadence gate (10 Hz while any
+  UI is live — main window OR plugin editors; 1 Hz otherwise).
+- **Next-session field checks**: model= down two orders of magnitude,
+  oscTimer back to single-digit ms/s, dispRelay throttled ~4 Hz/param
+  while dragging, display follows the OSC.
+- **Full display-freeze lineage**: 0.1.35 ProcessContext → 0.1.38 signed
+  ParamIDs → 0.1.39 outputParameterChanges relay → 0.1.40 call parity +
+  artifact sweep → 0.1.41 QI relay (ctrl log premature = artifact;
+  frozen display proved QI truly null) → 0.1.42 accessor patch + 4 Hz
+  gate + 00031 batch → 0.1.43 perf.
+
 ## 0.1.42 shipped: accessor display relay + 4 Hz throttle + 00031 batch (2026-12-15)
 
 - ✅ **0.1.42 (`a4cbd7f`) shipped** — 7z 20371703 B sha `5537b458bff6467c…`,
