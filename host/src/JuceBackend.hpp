@@ -123,6 +123,9 @@ public:
     // host-originated sets. True when the controller accepted it.
     bool relayParamDisplay(const std::string& slotId, uint32_t paramId, float norm);
     bool slotHasController(const std::string& slotId) const;
+    // 0.1.42: how the controller was reached: 0=none, 1=component QI
+    // (unified), 2=JUCE accessor (separate controller). Startup log.
+    int slotControllerSource(const std::string& slotId) const;
 
     // Resolve every slot's raw Vst::IAudioProcessor (VST3 only). Message thread.
     void resolveRaw();
@@ -158,12 +161,14 @@ private:
         // application does not sync (field-verified: fresh editors read
         // stale values). setParamNormalized is the spec'd host->GUI lever
         // ("update the according GUI element(s) only!" - no echo back, so
-        // no loop with the queue path). QI'd from the same object as
-        // audioProcessor_; owned (addRef'd on retrieval), released in
-        // releaseRaw(). Null when the plugin's controller is a SEPARATE
-        // object (not QI-able from the component) - host_main logs which
-        // case each slot is in.
+        // no loop with the queue path). Reached by component QI when the
+        // plugin is unified (OWNED reference); otherwise - the field verdict
+        // for FabFilter AND Melda: QI=none - by the JUCE accessor in
+        // 0.1.42 (BORROWED: JUCE owns the reference). ctrlSource_ logs which
+        // path won; releaseRaw() releases only owned references.
         Steinberg::Vst::IEditController* editController_ = nullptr;
+        bool editControllerOwned_ = false;
+        int ctrlSource_ = 0;   // 0=none, 1=component QI (unified), 2=JUCE accessor
         // Bus channel counts (the plugin's real input/output width) at the time
         // the raw accessor was resolved; rawProcess sizes the two
         // AudioBusBuffers to these so an in-place plugin reads/writes every

@@ -21,6 +21,17 @@
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
+
+// 0.1.42: accessor DEFINED in the patched juce_VST3PluginFormat.cpp --
+// host/juce-heddle-editcontroller.patch, applied by hand to existing
+// _deps trees and by the FetchContent PATCH_COMMAND (host/CMakeLists.txt)
+// to fresh fetches/CI. Returns the SAME IEditController JUCE's wrapper
+// created in initialise() -- the one the editor is bound to -- as a
+// BORROWED pointer (JUCE owns the reference). Null before initialise()
+// or for non-VST3 instances.
+namespace juce { class AudioPluginInstance; }
+Steinberg::Vst::IEditController* heddleGetVst3EditController(
+    juce::AudioPluginInstance*) noexcept;
 #include "RawVst3.hpp"
 
 namespace heddle {
@@ -384,10 +395,14 @@ JuceBackend::Slot::Slot(Slot&& other) noexcept
       instance(std::move(other.instance)),
       audioProcessor_(other.audioProcessor_),
       editController_(other.editController_),
+      editControllerOwned_(other.editControllerOwned_),
+      ctrlSource_(other.ctrlSource_),
       rawInCh(other.rawInCh),
       rawOutCh(other.rawOutCh) {
     other.audioProcessor_ = nullptr;  // moved-from holds no COM reference
     other.editController_ = nullptr;
+    other.editControllerOwned_ = false;
+    other.ctrlSource_ = 0;
     other.rawInCh = 1;
     other.rawOutCh = 1;
 }
@@ -399,10 +414,14 @@ JuceBackend::Slot& JuceBackend::Slot::operator=(Slot&& other) noexcept {
         instance    = std::move(other.instance);
         audioProcessor_ = other.audioProcessor_;
         editController_   = other.editController_;
+        editControllerOwned_ = other.editControllerOwned_;
+        ctrlSource_         = other.ctrlSource_;
         rawInCh           = other.rawInCh;
         rawOutCh          = other.rawOutCh;
         other.audioProcessor_ = nullptr;
         other.editController_ = nullptr;
+        other.editControllerOwned_ = false;
+        other.ctrlSource_ = 0;
         other.rawInCh = 1;
         other.rawOutCh = 1;
     }
@@ -413,10 +432,20 @@ void JuceBackend::Slot::releaseRaw() {
         audioProcessor_->release();
         audioProcessor_ = nullptr;
     }
-    if (editController_ != nullptr) {   // 0.1.41: owned QI reference
-        editController_->release();
-        editController_ = nullptr;
+    if (editController_ != nullptr && editControllerOwned_) {
+        editController_->release();   // 0.1.42: only OWNED (QI) refs; the
+        }                             // accessor path is borrowed (JUCE owns)
+    editController_ = nullptr;
+    editControllerOwned_ = false;
+    ctrlSource_ = 0;
+}
+
+int JuceBackend::slotControllerSource(const std::string& slotId) const {
+    for (const auto& slot : slots_) {
+        if (slot.id == slotId)
+            return slot.ctrlSource_;
     }
+    return 0;
 }
 
 bool JuceBackend::slotHasController(const std::string& slotId) const {
@@ -428,20 +457,30 @@ bool JuceBackend::slotHasController(const std::string& slotId) const {
 }
 
 bool JuceBackend::relayParamDisplay(const std::string& slotId, uint32_t paramId, float norm) {
-    for (const auto& slot : slots_) {
-        if (slot.id == slotId && slot.editController_ != nullptr) {
-            // Message thread only - see the header. setParamNormalized updates
-            // the controller store (what the plugin GUI reads); per spec the
-            // controller must NOT echo it back, so there is no feedback loop
-            // with the queue path (which already carries the value to the DSP).
-            const auto r = slot.editController_->setParamNormalized(paramId,
-                                                                    (double)norm);
-            if (r == Steinberg::kResultOk) {
-                g_dispRelay.fetch_add(1, std::memory_order_relaxed);
-                return true;
-            }
-            return false;
+    for (auto& slot : slots_) {
+        if (slot.id != slotId)
+            continue;
+        if (slot.editController_ == nullptr && slot.instance != nullptr) {
+            // 0.1.42 lazy retry: the controller appears with initialise();
+            // resolveRaw normally already has it, but a slot resolved around
+            // an unusual init order gets its chance here (message thread).
+            slot.editController_ = heddleGetVst3EditController(slot.instance.get());
+            if (slot.editController_ != nullptr && slot.ctrlSource_ == 0)
+                slot.ctrlSource_ = 2;
         }
+        if (slot.editController_ == nullptr)
+            return false;
+        // Message thread only - see the header. setParamNormalized updates
+        // the controller store (what the plugin GUI reads); per spec the
+        // controller must NOT echo it back, so there is no feedback loop
+        // with the queue path (which already carries the value to the DSP).
+        const auto r = slot.editController_->setParamNormalized(paramId,
+                                                                (double)norm);
+        if (r == Steinberg::kResultOk) {
+            g_dispRelay.fetch_add(1, std::memory_order_relaxed);
+            return true;
+        }
+        return false;
     }
     return false;
 }
@@ -475,7 +514,17 @@ void JuceBackend::resolveRaw() {
             const auto rc = slot.audioProcessor_->queryInterface(
                 Steinberg::Vst::IEditController::iid,
                 reinterpret_cast<void**>(&ctrl));
-            slot.editController_ = (rc == Steinberg::kResultOk) ? ctrl : nullptr;
+            if (rc == Steinberg::kResultOk) {
+                slot.editController_ = ctrl;   // unified: OWNED QI reference
+                slot.ctrlSource_ = 1;
+            } else {
+                // 0.1.42: separate-controller plugin (field verdict 2026-12-15:
+                // FabFilter AND Melda both QI=none). JUCE created its own
+                // controller in initialise(); the patched accessor hands us the
+                // SAME instance the editor is bound to. BORROWED - JUCE owns it.
+                slot.editController_ = heddleGetVst3EditController(slot.instance.get());
+                slot.ctrlSource_ = (slot.editController_ != nullptr) ? 2 : 0;
+            }
         }
     }
 }

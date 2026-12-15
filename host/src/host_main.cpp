@@ -391,7 +391,7 @@ bool stdinIsConsole() {
 // 0.1.17 build token (product version 0.1.17 -- the rename round: HeddleRack
 // -> HeddleControl, HeddleLink -> HeddleRack; letters tracked fix rounds
 // before the version bump -- same convention as the plugin's kBuildRevision).
-static const char kBuildTag[] = "0.1.41";
+static const char kBuildTag[] = "0.1.42";
 
 // 0.1.17: host registry table -- HKCU\Software\Heddle\Hosts, value name =
 // this host's --ring prefix, data = "<boundPort>,<pid>". The bridge launcher
@@ -718,9 +718,11 @@ public:
             // setParamNormalized relay is live for this slot; QI=none ->
             // separate-controller plugin (relay is a no-op; the JUCE
             // accessor patch is the fallback if the field verdict needs it).
+            const int csrc = backend_.slotControllerSource(chain.slotName(i));
             logInfo("ctrl: slot '" + chain.slotName(i) + "' edit-controller "
-                    + std::string(backend_.slotHasController(chain.slotName(i))
-                                  ? "QI=ok" : "QI=none"));
+                    + std::string(csrc == 1 ? "QI=ok (unified component)"
+                                  : csrc == 2 ? "accessor=ok (JUCE-created, borrowed)"
+                                              : "UNREACHABLE (display relay disabled)"));
         }
         // Build the in-block curve scheduler's fixed-size entry table (one per
         // enabled slot's param) from the now-loaded chain. Message thread,

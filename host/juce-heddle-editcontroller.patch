@@ -1,0 +1,35 @@
+--- a/modules/juce_audio_processors/format_types/juce_VST3PluginFormat.cpp
++++ b/modules/juce_audio_processors/format_types/juce_VST3PluginFormat.cpp
+@@ -2477,6 +2477,15 @@
+ class VST3PluginInstance final  : public AudioPluginInstance
+ {
+ public:
++    // Heddle 0.1.42 (host/juce-heddle-editcontroller.patch): expose the
++    // edit controller so the host can relay parameter values into the
++    // controller store -- the display path (setParamNormalized). Returns
++    // a BORROWED pointer (JUCE owns the VSTComSmartPtr reference); null
++    // until initialise() has run.
++    Steinberg::Vst::IEditController* heddleEditController() noexcept
++    {
++        return editController.get();
++    }
+     //==============================================================================
+     struct VST3Parameter final  : public Parameter
+     {
+@@ -4281,4 +4290,16 @@
+ 
+ } // namespace juce
+ 
++// Heddle 0.1.42: extern accessor for the host's display-path relay. The
++// instance class lives in namespace juce (not an anonymous namespace), so
++// this can name it. Declared in host/src/JuceBackend.cpp with matching
++// signature; applied to pre-existing _deps trees by hand and to fresh
++// fetches via the FetchContent PATCH_COMMAND in host/CMakeLists.txt.
++Steinberg::Vst::IEditController* heddleGetVst3EditController(
++    ::juce::AudioPluginInstance* p) noexcept
++{
++    auto* v = dynamic_cast<::juce::VST3PluginInstance*> (p);
++    return v == nullptr ? nullptr : v->heddleEditController();
++}
++
+ #endif // JUCE_PLUGINHOST_VST3

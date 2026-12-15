@@ -7,7 +7,11 @@
 include(FetchContent)
 FetchContent_Declare(juce
     URL https://github.com/juce-framework/JUCE/archive/refs/tags/8.0.4.tar.gz
-    URL_HASH SHA256=0effe9823a6fd8a4f98e5c08be7d308350e417b2d15dcf34011e778fefbbf005)
+    URL_HASH SHA256=0effe9823a6fd8a4f98e5c08be7d308350e417b2d15dcf34011e778fefbbf005
+    # Heddle 0.1.42: expose VST3PluginInstance::editController (the display-path
+    # lever). Applied to fresh fetches/CI here; pre-existing _deps trees were
+    # patched by hand (the patch file is the single source of truth).
+    PATCH_COMMAND git apply "${CMAKE_CURRENT_SOURCE_DIR}/juce-heddle-editcontroller.patch")
 FetchContent_MakeAvailable(juce)
 
 # JUCE's top-level CMakeLists already calls juce_add_modules(ALIAS_NAMESPACE juce)
