@@ -7,7 +7,7 @@
 //                [--warmup-sec 1.0]
 //                [--optimizer compass|cma] [--seeds 1] [--rng-seed 20261215]
 //                [--rank-samples 0] [--cma-sigma 0.25] [--density-k 5]
-//                [--features v0|v2]
+//                [--features v0|v2|v3]
 //                [--explore N] [--explore-chains dir] [--explore-top 3]
 //                [--joint-model] [--model-draws 48] [--model-rounds 2]
 //                [--model-per-round 24] [--model-clusters 3]
@@ -103,7 +103,7 @@ void usage() {
         "         [--w-spectrum 1.0] [--w-dynamics 1.0] [--w-density 1.0] [--max-evals 400]\n"
         "         [--start-step 0.05] [--min-step 0.001] [--warmup-sec 1.0]\n"
         "         [--optimizer compass|cma] [--seeds 1] [--rng-seed 20261215]\n"
-        "         [--rank-samples 0] [--cma-sigma 0.25] [--density-k 5] [--features v0|v2]\n"
+        "         [--rank-samples 0] [--cma-sigma 0.25] [--density-k 5] [--features v0|v2|v3]\n"
         "         [--explore N] [--explore-chains dir] [--explore-top 3]\n"
         "         [--joint-model] [--model-draws 48] [--model-rounds 2] [--model-per-round 24] [--model-clusters 3]\n"
         "         [--out matched.wav] [--json matched.json] [--report report.md]\n"
@@ -133,8 +133,10 @@ struct Args {
     int rankSamples = 0;
     double cmaSigma0 = 0.25;
     int densityK = 5;
-    bool featuresV2 = false;   // --features v2: F1-v2 onset-aligned pooled +
-                               // envelope + mid/side stereo feature space
+    int featureMode = 0;       // --features: 0 = v0 (24-band mean spectrum),
+                               // 2 = v2 (onset-aligned pooled + envelope +
+                               // mid/side), 3 = v3 (v2 + inter-channel
+                               // coherence + M/S trajectory + flux/centroid)
     int exploreN = 0;
     std::string exploreChains;
     int exploreTop = 3;
@@ -221,9 +223,10 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--density-k")) a.densityK = std::atoi(next("--density-k"));
         else if (!std::strcmp(argv[i], "--features")) {
             const std::string fv = next("--features");
-            if (fv == "v0") a.featuresV2 = false;
-            else if (fv == "v2") a.featuresV2 = true;
-            else { std::fprintf(stderr, "heddle-match: --features must be 'v0' or 'v2'\n"); return 2; }
+            if (fv == "v0") a.featureMode = 0;
+            else if (fv == "v2") a.featureMode = 2;
+            else if (fv == "v3") a.featureMode = 3;
+            else { std::fprintf(stderr, "heddle-match: --features must be 'v0', 'v2' or 'v3'\n"); return 2; }
         }
         else if (!std::strcmp(argv[i], "--explore")) a.exploreN = std::atoi(next("--explore"));
         else if (!std::strcmp(argv[i], "--explore-chains")) a.exploreChains = next("--explore-chains");
@@ -328,8 +331,8 @@ int main(int argc, char** argv) {
     // (2*bands)] = 7*bands dims. Stereo width becomes matchable instead of
     // mixed away to mono; the envelope summary carries the dynamics and the
     // per-band attack times carry the transient phase-vs-frequency content.
-    auto featuresV2 = [&](const std::vector<float>& planar, int ch, int64_t frames,
-                          double rate, const heddle::mo::SpectrumConfig& fc) {
+    auto featuresRun = [&](const std::vector<float>& planar, int ch, int64_t frames,
+                           double rate, const heddle::mo::SpectrumConfig& fc, bool v3) {
         const auto bal = heddle::mo::channelBalance(planar, ch, frames);
         std::vector<float> mid, side;
         heddle::mo::midSide(bal, ch, frames, &mid, &side);
@@ -350,6 +353,29 @@ int main(int argc, char** argv) {
         f.insert(f.end(), env.begin(), env.end());
         const auto sp = heddle::mo::pooledSpectrum(envSide, 0, 0);
         f.insert(f.end(), sp.begin(), sp.end());
+        if (v3) {
+            // F1-v3 dims (tasks/00035 F1-v3 items 4-6; wiki
+            // concepts/stereo-width-metering + timbre-descriptors):
+            // per-band inter-channel envelope coherence (L vs R on the
+            // balanced raw channels; mono -> all-zero, z-score-neutral),
+            // M/S balance trajectory {mean, std}, flux + centroid stats (6).
+            std::vector<double> coh;
+            if (ch == 2 && frames > 0) {
+                const std::vector<float> L(bal.begin(),
+                                           bal.begin() + static_cast<long>(frames));
+                const std::vector<float> R(bal.begin() + static_cast<long>(frames),
+                                           bal.end());
+                coh = heddle::mo::envelopeCoherence(heddle::mo::bandEnvelopes(L, fc),
+                                                    heddle::mo::bandEnvelopes(R, fc));
+            } else {
+                coh.assign(static_cast<size_t>(fc.bands), 0.0);
+            }
+            f.insert(f.end(), coh.begin(), coh.end());
+            const auto ms = heddle::mo::msBalanceTrajectory(midA, sideA, (int)rate);
+            f.insert(f.end(), ms.begin(), ms.end());
+            const auto dsc = heddle::mo::fluxAndCentroidStats(envMid, fc);
+            f.insert(f.end(), dsc.begin(), dsc.end());
+        }
         return f;
     };
 
@@ -420,8 +446,9 @@ int main(int argc, char** argv) {
             fc.sampleRate = (int)ff.rate; // own rate for the bin->Hz mapping
             fc.fMax = densFMax;           // common band edges
             if (fc.fMax <= fc.fMin) { folderSkipped.push_back(ff.name + " (rate too low for bands)"); continue; }
-            if (a.featuresV2) {
-                feats.push_back(featuresV2(ff.planar, ff.ch, ff.frames, ff.rate, fc));
+            if (a.featureMode >= 2) {
+                feats.push_back(featuresRun(ff.planar, ff.ch, ff.frames, ff.rate, fc,
+                                            a.featureMode == 3));
             } else {
                 const auto norm = heddle::mo::normalizeRms(ff.mix, -18.0);
                 feats.push_back(heddle::mo::bandSpectrum(norm, fc));
@@ -434,12 +461,12 @@ int main(int argc, char** argv) {
         if (feats.empty())
             return fail("--folder yielded no usable audio files after band setup (skipped " +
                         std::to_string(folderSkipped.size()) + "): " + a.folder);
-        densityModel = a.featuresV2
+        densityModel = a.featureMode >= 2
                 ? heddle::mo::buildDensityModelZ(feats, a.densityK)
                 : heddle::mo::buildDensityModel(feats, a.densityK);
         if (feats.size() >= 2) {
-            // v2: family-spread calibration in the SAME z-space the cost lives in
-            const auto& cal = a.featuresV2 ? densityModel.points : feats;
+            // v2/v3: family-spread calibration in the SAME z-space the cost lives in
+            const auto& cal = a.featureMode >= 2 ? densityModel.points : feats;
             for (size_t i = 0; i < cal.size(); ++i)
                 for (size_t j = i + 1; j < cal.size(); ++j) {
                     double s = 0.0;
@@ -725,8 +752,9 @@ int main(int argc, char** argv) {
         // density term FIRST, on the UNSCALED render (level-invariant by
         // construction: both sides are -18 dBFS-normalized 24-band spectra)
         if (haveFolder) {
-            if (a.featuresV2) {
-                const auto f = featuresV2(renderOut, width, srcTotal, srcRate, scfgDens);
+            if (a.featureMode >= 2) {
+                const auto f = featuresRun(renderOut, width, srcTotal, srcRate, scfgDens,
+                                           a.featureMode == 3);
                 out.cDensity = heddle::mo::densityDistance(densityModel, f);
             } else {
                 const auto densNorm = heddle::mo::normalizeRms(rMix, -18.0);
@@ -1177,7 +1205,9 @@ int main(int argc, char** argv) {
             else
                 f << folderRateMin;
             f << " Hz, " << folderSeconds << " s total\n"
-              << (a.featuresV2
+              << (a.featureMode == 3
+                    ? "- features (F1-v3): v2 space (" + std::to_string(7 * scfgDens.bands) + " dims) + per-band inter-channel envelope coherence (" + std::to_string(scfgDens.bands) + ") + M/S balance trajectory mean/std (2) + flux/centroid descriptor stats (6) = " + std::to_string(8 * scfgDens.bands + 8) + " dims, per-dim z-scored across the family\n"
+                    : a.featureMode == 2
                     ? "- features (F1-v2): channel-balanced mid/side; mid RMS-normalized to -18 dBFS; onset-aligned pooled mid spectrum (" + std::to_string(2 * scfgDens.bands) + ") + mid envelope summary attack/decay/crest (" + std::to_string(3 * scfgDens.bands) + ") + pooled side spectrum (" + std::to_string(2 * scfgDens.bands) + ") = " + std::to_string(7 * scfgDens.bands) + " dims, per-dim z-scored across the family\n"
                     : "- features: 24 log bands, 20 - " + std::to_string(scfgDens.fMax) + " Hz (common fMax = min(20 kHz, 0.49 x lowest rate)); each file RMS-normalized to -18 dBFS\n");
             for (size_t i = 0; i < folderUsed.size(); ++i) f << "  - used: " << folderUsed[i] << "\n";
