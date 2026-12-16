@@ -22,6 +22,21 @@ an uncaught throw - pinned by test).
   for both spaces: reports/reruns/v2_seed101_compare.mp3 +
   v3_seed101_compare.mp3. Nearest-member reporting is now built into
   heddle-match (stdout + report md).
+
+### 2026-12-16 v3-208 comparability run (4 x 4500, modulation spectrum in)
+- Finals: 13.0465 / 12.6145 / **12.1777** (ensemble best, seed 103) /
+  12.8968; seed spread 7.1%. theta0 17.7833 (33.0th pct) -> 12.1777
+  (**9.9th pct**) = **-31.5%**. Nearest member every seed: real_kick_01.
+- Cross-space verdict (percentiles at the practical 4.5k-22.5k budgets):
+  v0@22.5k = 9.9th, v2@4.5k = **7.7th**, v3-203@4.5k = 9.9th,
+  v3-208@4.5k = 9.9th. Absolute costs are NOT comparable across spaces
+  (different dim sets); percentiles are. v2 sits deepest; v3's point is
+  not a deeper minimum but that the cost now HEARS the axes the user
+  flagged (crest/LRA dynamics, stereo width, movement, spectral flux) -
+  a render can no longer win by squashing dynamics while matching bands.
+- Artifact format revised the same day (trim-before-normalize, 300 ms
+  pad, <=20 s total - see "Audio artifact format" below); all three
+  seed-101/v3-208 MP3s regenerated in the new format.
 Family integration: **docs/MATCH_FAMILY.md** - shared substrate (F1-F4 core,
 E1-E4 engines), what changes after integration, build order, risk register.
 
