@@ -1,6 +1,6 @@
 # Heddle OSC protocol
 
-> Last verified against: **0.1.43** (2026-12-15 docs resync audit).
+> Last verified against: **0.1.44** (2026-12-16: morph command surface added).
 
 Transport: **OSC 1.0 over UDP** (the same framing works over TCP).
 Types used: `f` (float32), `i` (int32), `s` (string), `b` (blob).
@@ -77,6 +77,28 @@ after `/chain/query`.
 # hot-apply an inline config
 /chain/config  b('{"sample_rate":48000,"block_size":512,"chain":[]}')
 ```
+
+## Morph (00034, 0.1.44)
+
+Three-state morph engine. States are full snapshots of the live model
+values; the managed set is auto-detected as the params where the captured
+states disagree (no route config needed).
+
+| Command | Effect |
+|---|---|
+| `/morph/capture A\|B\|C` | Snapshot the live values as state A/B/C; auto-saved to `<chain>.morph.json` |
+| `/morph/load A\|B\|C` | Apply a captured state immediately (jump) |
+| `/morph/set <p 0..1>` | Activate the engine and move to position p (p<0.5: A→B, p>=0.5: B→C) |
+| `/morph/stop` | Deactivate; values hold; trim resets to unity |
+| `/morph/status` | Capture stamps, managed count, `pos=`, `active=`, `trimDb=`, and the current interpolated `vals=` per managed target |
+
+Replies arrive at `/reply/morph`. Interpolation domains (per param name /
+VST3 metadata): frequency-like = geometric (log) in raw Hz; gain-like =
+dB-domain; everything else linear; discrete/categorical params snap by
+thirds (no half-states). Constant volume is enforced host-side: a slow
+windowed-RMS trim (250 ms windows, ±12 dB clamp) steers the output toward
+the RMS measured at activation — unity on silent/null-audio hosts.
+E2E: `scratch/morph_e2e_m2.py` (host-side, null-audio).
 
 ## Implementation notes
 

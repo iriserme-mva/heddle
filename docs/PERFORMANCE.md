@@ -1,6 +1,7 @@
 # Heddle — OSC performance
 
-> Last verified against: **0.1.43** (2026-12-15 docs resync audit).
+> Last verified against: **0.1.44** (2026-12-16 docs resync: 00039 adaptive
+> display cadence section added).
 
 Measured performance of the OSC control path, at two layers:
 
@@ -190,6 +191,15 @@ are:
   live, 1 Hz headless): ~0.1% of the message thread on a 676-param
   chain — where the pre-index O(n^2) scan under an ungated 10 Hz
   measured 72–86% (0.1.42 field log). `guiPull` remains window-gated;
+- the **display relay** (`noteParamDisplay`/`flushParamDisplays` - the
+  param→GUI `setParamNormalized` path from 0.1.42) was fixed-rate 4 Hz
+  per param until 0.1.44: task 00039 replaced the fixed window with an
+  adaptive ladder (0.25/0.10/0.05 s = 4/10/20 Hz). A 1 s eval tick gates
+  on throughput (no relay failures, avg flush cost < 1 ms, no dirty-
+  backlog growth); two healthy evals step up, ANY degradation drops
+  straight back to 4 Hz. Field verdict on 0.1.43: fixed 4 Hz "looks like
+  a slideshow and is unusable"; the gate costs ~0.01 ms and 20 Hz is
+  E2E-verified (cadence_poke);
 - Windows message-queue timer granularity.
 
 Whichever dominates, the practical effect is the same: **one control

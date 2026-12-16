@@ -111,7 +111,9 @@ def main():
     docs_ts = sh(["git", "-C", REPO, "log", "-1", "--format=%ct", "--",
                   "README.md", "docs"]).strip()
     if docs_ts:
-        n_src = sh(["git", "-C", REPO, "rev-list", "--count",
+        # git 2.56 quirk: rev-list with pathspecs needs an explicit HEAD
+        # (without it: usage error rc=129 - found via the 0.1.44 ship run).
+        n_src = sh(["git", "-C", REPO, "rev-list", "--count", "HEAD",
                     "--since=@%d" % (int(docs_ts) + 1), "--",
                     "host", "core", "installer"]).strip()
         if n_src and int(n_src) > 0:

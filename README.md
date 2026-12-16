@@ -1,6 +1,7 @@
 # Heddle
 
-> Last verified against: **0.1.43** (2026-12-15 docs resync audit).
+> Last verified against: **0.1.44** (2026-12-16 docs resync: 00039 adaptive
+> display cadence + 00034 M2 morph engine).
 
 **Heddle** — a C++ audio-plugin chain host: load VST 2 / VST 3 plugins into an
 ordered processing chain, drive every parameter live over **OSC**, describe the
@@ -19,8 +20,14 @@ whole setup in a small **JSON** config, and run it offline from a CLI.
 
 | Layer | What it is | State |
 |---|---|---|
-| `core/` | Platform-agnostic C++17 library: param model, chain, JSON config, OSC wire + addressing, UDP transport, time-series params (static or curve), OSC fan-out router | **building & tested** (84/84 test cases, 3150 assertions) |
+| `core/` | Platform-agnostic C++17 library: param model, chain, JSON config, OSC wire + addressing, UDP transport, time-series params (static or curve), OSC fan-out router | **building & tested** (159 test cases) |
 | `host/` | JUCE-based VST3 wrapper backend + `heddle_smoke` introspection CLI + `heddle-render` offline audio→audio CLI | **building & CI-tested** |
+
+**0.1.44 (2026-12-16):** adaptive display cadence (task 00039 — the
+param->GUI relay steps 4→10→20 Hz, gated on relay health with hysteresis,
+instead of a fixed 4 Hz); three-state morph engine (task 00034 M2 —
+`/morph/capture|load|set|stop|status`, piecewise A→B→C interpolation in
+perceptual domains, constant-volume RMS trim; see [docs/OSC.md](docs/OSC.md)).
 
 Progress is tracked in [STATUS.md](STATUS.md).
 
