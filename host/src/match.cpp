@@ -79,6 +79,7 @@
 #include "heddle/mo_cma.hpp"
 #include "heddle/mo_density.hpp"
 #include "heddle/mo_fitting.hpp"
+#include "heddle/mo_loudness.hpp"
 #include "heddle/mo_model.hpp"
 #include "heddle/mo_sampler.hpp"
 #include "heddle/mo_stats.hpp"
