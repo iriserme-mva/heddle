@@ -1,6 +1,7 @@
 // F2 - fitting core implementation (see mo_fitting.hpp for the contract).
 #include "heddle/mo_fitting.hpp"
 
+#include "heddle/mo_analysis.hpp"   // 00033 P2: bandSpectrum/normalizeRms
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -127,6 +128,53 @@ OptimizerResult optimize(const CostFn& cost,
         }
     }
     return r;
+}
+
+MatchCurve matchCorrectionCurve(const std::vector<float>& ref,
+                                const std::vector<float>& wet,
+                                const SpectrumConfig& cfg,
+                                double commonDbfs, int smoothPasses) {
+    if (ref.empty() || wet.empty())
+        throw std::invalid_argument(
+            "mo::matchCorrectionCurve: empty ref or wet input");
+    MatchCurve out;
+    // Level offset BEFORE normalization (the fit must not chase level).
+    auto rmsDb = [](const std::vector<float>& x) {
+        double s = 0.0;
+        for (float v : x) s += (double) v * (double) v;
+        return s > 0.0 ? 10.0 * std::log10(s / (double) x.size()) : -200.0;
+    };
+    out.levelOffsetDb = rmsDb(ref) - rmsDb(wet);
+    const std::vector<float> refN = normalizeRms(ref, commonDbfs);
+    const std::vector<float> wetN = normalizeRms(wet, commonDbfs);
+    const std::vector<double> sr = bandSpectrum(refN, cfg);
+    const std::vector<double> sw = bandSpectrum(wetN, cfg);
+    if (sr.empty() || sw.empty() || sr.size() != sw.size())
+        throw std::invalid_argument(
+            "mo::matchCorrectionCurve: spectrum size mismatch");
+    out.correctionDb.resize(sr.size());
+    for (size_t i = 0; i < sr.size(); ++i)
+        out.correctionDb[i] = sr[i] - sw[i];
+    for (int pass = 0; pass < smoothPasses; ++pass) {
+        std::vector<double> sm(out.correctionDb);
+        for (size_t i = 1; i + 1 < sm.size(); ++i)
+            sm[i] = 0.25 * out.correctionDb[i - 1]
+                  + 0.5 * out.correctionDb[i]
+                  + 0.25 * out.correctionDb[i + 1];
+        out.correctionDb.swap(sm);   // endpoints stay raw (documented)
+    }
+    // Band centers: geometric midpoints of the log-spaced edges (the
+    // bandSpectrum layout: edges = fMin * (fMax/fMin)^(i/bands)).
+    const size_t nb = out.correctionDb.size();
+    out.freqsHz.resize(nb);
+    for (size_t i = 0; i < nb; ++i) {
+        const double e0 = cfg.fMin * std::pow(cfg.fMax / cfg.fMin,
+                                              (double) i / (double) nb);
+        const double e1 = cfg.fMin * std::pow(cfg.fMax / cfg.fMin,
+                                              (double) (i + 1) / (double) nb);
+        out.freqsHz[i] = std::sqrt(e0 * e1);
+    }
+    return out;
 }
 
 } // namespace mo

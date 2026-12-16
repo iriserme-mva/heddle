@@ -17,6 +17,8 @@
 #include <utility>
 #include <vector>
 
+#include "heddle/mo_analysis.hpp"   // 00033 P2: SpectrumConfig/bandSpectrum/normalizeRms
+
 namespace heddle {
 namespace mo {
 
@@ -85,6 +87,28 @@ struct OptimizerResult {
 OptimizerResult optimize(const CostFn& cost,
                          const std::vector<double>& theta0,
                          const OptimizerConfig& cfg = {});
+
+// --- 00033 P2: correction curve from a dry/wet pair ------------------------
+// Level-aware spectral correction: both sides normalized to a common RMS,
+// per-band dB difference (ref - wet = what wet must GAIN), light smoothing.
+// Feed correctionDb on the freqsHz grid into fitBellChain for the
+// parametric-EQ fit. levelOffsetDb reports how much quieter/louder wet was
+// than ref BEFORE normalization (the fit must not chase level - it is
+// reported, not corrected per-band).
+struct MatchCurve {
+    double levelOffsetDb = 0.0;        // rmsDb(ref) - rmsDb(wet); >0 = wet quieter
+    std::vector<double> correctionDb;  // per-band correction (dB), smoothed
+    std::vector<double> freqsHz;       // band centers (geometric, cfg layout)
+};
+
+// ref/wet: mono float buffers, non-empty. smoothPasses: 3-tap
+// [0.25,0.5,0.25] passes over the interior (endpoints stay raw - one-sided
+// smoothing would bias the edges); 0 = raw difference.
+MatchCurve matchCorrectionCurve(const std::vector<float>& ref,
+                                const std::vector<float>& wet,
+                                const SpectrumConfig& cfg,
+                                double commonDbfs = -18.0,
+                                int smoothPasses = 1);
 
 } // namespace mo
 } // namespace heddle

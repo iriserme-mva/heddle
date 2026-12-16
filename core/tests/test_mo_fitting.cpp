@@ -187,3 +187,63 @@ TEST_CASE("mo::optimize: flat cost respects the evaluation budget") {
     CHECK(r.evals <= cfg.maxEvals);
     CHECK(r.cost == 1.0);
 }
+
+// ---- 00033 P2: matchCorrectionCurve (dry/wet -> correction curve) ----------
+namespace {
+std::vector<float> sineAt(double freqHz, int sr, double amp, int secs = 1) {
+    std::vector<float> x((size_t) sr * secs);
+    const double w = 2.0 * 3.14159265358979323846 * freqHz / sr;
+    for (size_t i = 0; i < x.size(); ++i)
+        x[i] = (float) (amp * std::sin(w * (double) i));
+    return x;
+}
+}  // namespace
+
+TEST_CASE("matchCorrectionCurve: identical signals -> ~zero everywhere") {
+    heddle::mo::SpectrumConfig cfg;
+    cfg.sampleRate = 44100;
+    const auto x = sineAt(1000.0, 44100, 0.3);
+    const auto mc = heddle::mo::matchCorrectionCurve(x, x, cfg);
+    REQUIRE(mc.correctionDb.size() == 24);
+    REQUIRE(mc.freqsHz.size() == 24);
+    for (double v : mc.correctionDb) { CHECK(v < 0.5); CHECK(v > -0.5); }
+    CHECK(mc.levelOffsetDb < 0.01);
+    CHECK(mc.levelOffsetDb > -0.01);
+    CHECK(mc.freqsHz[0] > 20.0);
+    CHECK(mc.freqsHz[23] < 20000.0);
+}
+
+TEST_CASE("matchCorrectionCurve: level offset measured, tone untouched") {
+    heddle::mo::SpectrumConfig cfg;
+    cfg.sampleRate = 44100;
+    const auto ref = sineAt(1000.0, 44100, 0.3);
+    std::vector<float> wet = ref;
+    for (auto& v : wet) v *= 0.5f;   // exactly -6.02 dB
+    const auto mc = heddle::mo::matchCorrectionCurve(ref, wet, cfg);
+    CHECK(mc.levelOffsetDb > 5.9);
+    CHECK(mc.levelOffsetDb < 6.2);
+    for (double v : mc.correctionDb) { CHECK(v < 0.5); CHECK(v > -0.5); }
+}
+
+TEST_CASE("matchCorrectionCurve: tone difference lands in the right bands") {
+    heddle::mo::SpectrumConfig cfg;
+    cfg.sampleRate = 44100;
+    const auto ref = sineAt(1000.0, 44100, 0.3);
+    const auto wet = sineAt(100.0, 44100, 0.3);
+    const auto mc = heddle::mo::matchCorrectionCurve(ref, wet, cfg);
+    REQUIRE(mc.correctionDb.size() == 24);
+    // Find the band whose center is nearest 1 kHz / 100 Hz.
+    auto nearBand = [&](double f) {
+        size_t bi = 0;
+        double bd = 1e300;
+        for (size_t i = 0; i < mc.freqsHz.size(); ++i) {
+            const double d = std::fabs(mc.freqsHz[i] - f);
+            if (d < bd) { bd = d; bi = i; }
+        }
+        return bi;
+    };
+    const size_t b1k = nearBand(1000.0), b100 = nearBand(100.0);
+    REQUIRE(b1k != b100);
+    CHECK(mc.correctionDb[b1k] > 10.0);    // ref has 1 kHz, wet does not
+    CHECK(mc.correctionDb[b100] < -10.0);  // wet has 100 Hz, ref does not
+}
