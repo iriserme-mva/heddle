@@ -2631,7 +2631,10 @@ private:
     }
 
     void onMorphRequest(const OscMsg& msg) {
-        // /morph/<cmd>[/<arg>] or /morph/<cmd> with the arg in strs[0]
+        // /morph/<cmd>[/<arg>] or /morph/<cmd> with the arg in strs[0];
+        // float fallback: a plain float arg (floats[0]) also counts, so
+        // surface faders that send /morph/set 0.5 (float, OSC-native) work
+        // without wrapping the value in a string.
         std::string rest = msg.addr.substr(std::string("/morph/").size());
         const size_t slash = rest.find('/');
         const std::string cmd =
@@ -2639,6 +2642,8 @@ private:
         std::string arg;
         if (slash != std::string::npos) arg = rest.substr(slash + 1);
         else if (!msg.strs.empty()) arg = msg.strs[0];
+        else if (!msg.floats.empty())
+            arg = std::to_string(static_cast<double>(msg.floats[0]));
         if (cmd == "capture") morphCapture(arg);
         else if (cmd == "load") morphLoad(arg);
         else if (cmd == "set") morphSetPos(arg);          // 00034 M2
