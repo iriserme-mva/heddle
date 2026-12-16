@@ -157,6 +157,7 @@
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_devices/juce_audio_devices.h>
+#include <juce_audio_formats/juce_audio_formats.h>  // 00033 P3: match capture WAV reading
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_events/juce_events.h>
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -168,7 +169,9 @@
 #include "heddle/chain.hpp"
 #include "heddle/config.hpp"
 #include "heddle/mo_morph.hpp"   // 00034 M2: morphInterp spec + classifier
+#include "heddle/mo_fitting.hpp" // 00033 P3: correction curve -> bells -> band apply
 #include "nlohmann/json.hpp"   // 0.1.31: values sidecar (task 00028)
+#include <cctype>              // 00033 P3: value-text parsing
 #include <fstream>
 #include <cmath>
 #include <ctime>
@@ -2234,6 +2237,7 @@ private:
     uint64_t matchCapTotal_ = 0;          // audio-written before state=2 (release)
     std::string matchRefPath_;
     std::string matchCapLast_ = "none";   // last written capture prefix (status)
+    std::string matchApplyLast_ = "none"; // 00033 P3: last fit&apply summary (status)
     std::mutex  matchMtx_;                // buffer alloc + ref/last metadata
 
     std::string morphFilePath() const {
@@ -2808,16 +2812,502 @@ private:
             }
             reply("/reply/match", "match: ref set to " + arg, lastSrc_);
             logInfo("match: ref -> " + arg);
+        } else if (cmd == "apply") {
+            // 00033 P3: one-shot fit&apply. arg = capture-meta JSON path,
+            // empty = the newest capture in the match dir.
+            matchApply(arg);
         } else if (cmd == "status") {
             std::string s = "match: state=" + std::to_string(matchCapState_.load())
                 + " framesLeft=" + std::to_string(matchCapFramesLeft_.load())
-                + " ref=" + matchRefPath_ + " last=" + matchCapLast_;
+                + " ref=" + matchRefPath_ + " last=" + matchCapLast_
+                + " apply=" + matchApplyLast_;
             reply("/reply/match", s, lastSrc_);
         } else {
             reply("/reply/match",
-                  "match: unknown command '" + cmd + "' (capture|ref|status)",
+                  "match: unknown command '" + cmd
+                      + "' (capture|ref|status|apply)",
                   lastSrc_);
         }
+    }
+
+    // ---- 00033 P3: one-shot fit&apply (capture -> bells -> band params) ----
+    // Parse a plugin value string ("1.25 kHz", "+3.5 dB", "1.40") into a
+    // physical value + unit family. strtod takes the numeric prefix (C
+    // locale; ',' is accepted as a decimal point first - some plugins
+    // format with the system locale); the unit is the first alphabetic run
+    // after it (case-insensitive). Families: "hz" (Hz-normalized), "db",
+    // "none" (plain number), "other" (unusable). No number -> false.
+    static bool parseParamText(const std::string& text, double* outValue,
+                               std::string* outUnit) {
+        std::string t = text;
+        for (auto& c : t)
+            if (c == ',') c = '.';
+        char* end = nullptr;
+        const double v = std::strtod(t.c_str(), &end);
+        if (end == t.c_str()) return false;
+        std::string unit;
+        for (const char* p = end;; ++p) {
+            if (*p == '\0') break;
+            if (std::isspace((unsigned char) *p)) continue;
+            if (std::isalpha((unsigned char) *p)) {
+                unit += (char) std::tolower((unsigned char) *p);
+                continue;
+            }
+            break;   // trailing junk after the unit: ignore
+        }
+        if (unit == "hz")       { *outValue = v;       *outUnit = "hz"; }
+        else if (unit == "khz"
+                 || unit == "k"){ *outValue = v * 1e3; *outUnit = "hz"; }
+        else if (unit == "mhz") { *outValue = v * 1e6; *outUnit = "hz"; }
+        else if (unit == "db")  { *outValue = v;       *outUnit = "db"; }
+        else if (unit.empty())  { *outValue = v;       *outUnit = "none"; }
+        else                    { *outValue = v;       *outUnit = "other"; }
+        return true;
+    }
+
+    // One parameter's physical mapping, probed through the plugin's OWN
+    // value strings (9 evenly spaced norms). A hosted VST3 parameter
+    // surface carries no raw min/max, so the plugin's text conversion is
+    // the only plugin-agnostic source of truth for the physical range.
+    struct ParamCalib {
+        std::vector<double> norms;      // strictly increasing, 0..1
+        std::vector<double> physicals;  // plugin-reported Hz / dB / value
+        std::string unit;               // "hz" | "db" | "none"
+    };
+
+    // Probe + validate one parameter's mapping. Fails (err names the
+    // reason) when the text is unparseable, the units are inconsistent, or
+    // the mapping is not strictly monotone.
+    // expectedUnit: the unit the param TITLE declares ("hz" for Frequency,
+    // "db" for Gain, "none" for Q). Plugins differ: FabFilter-style texts
+    // carry explicit units ("1.25 kHz"), TDR Nova reports bare numbers on
+    // its native scale (field-verified: Nova Band Frequency at norm 0.5 =
+    // "632" = sqrt(20*20000), the geometric mean -> geometric Hz scale).
+    // A bare number is therefore read in the title's unit; an EXPLICIT
+    // unit in the text must match it (a "kHz" on a gain param is a bug,
+    // not a tolerance).
+    bool calibrateParam(int slotIdx, uint32_t paramId, ParamCalib* out,
+                        std::string* err, const char* expectedUnit) const {
+        out->norms.clear();
+        out->physicals.clear();
+        const std::string slotName = chain.slotName(slotIdx);
+        static const double kProbes[9] = {0.0,   0.125, 0.25,  0.375,
+                                          0.5,   0.625, 0.75,  0.875,
+                                          1.0};
+        std::string unit;
+        for (double n : kProbes) {
+            const std::string text =
+                backend_.paramText(slotName, paramId, (float) n);
+            double v = 0.0;
+            std::string u;
+            if (text.empty() || !parseParamText(text, &v, &u)) {
+                if (err != nullptr)
+                    *err = "value text unparseable at norm "
+                           + std::to_string(n) + " ('" + text + "')";
+                return false;
+            }
+            if (u == "none") u = expectedUnit;   // bare number: title unit
+            if (unit.empty()) unit = u;
+            else if (u != unit) {
+                if (err != nullptr)
+                    *err = "inconsistent units (" + unit + " vs " + u
+                           + ", text '" + text + "')";
+                return false;
+            }
+            out->norms.push_back(n);
+            out->physicals.push_back(v);
+        }
+        out->unit = unit;
+        if (unit == "other") {
+            if (err != nullptr)
+                *err = "unsupported unit (text '"
+                     + backend_.paramText(slotName, paramId, 0.5f) + "')";
+            return false;
+        }
+        // Strict monotonicity is solveNormForPhysical's contract; probing
+        // the first physical value exercises exactly that check.
+        double probe = 0.0;
+        bool clamped = false;
+        if (!heddle::mo::solveNormForPhysical(out->norms, out->physicals,
+                                              out->physicals.front(),
+                                              &probe, &clamped)) {
+            if (err != nullptr) *err = "mapping not strictly monotone";
+            return false;
+        }
+        return true;
+    }
+
+    // "Band <n> <What>" (case-insensitive) -> band number + lowercased
+    // kind ("frequency", "gain", "q", "active", "enabled", ...).
+    static bool parseBandTitle(const std::string& title, int* bandNo,
+                               std::string* kind) {
+        std::string t;
+        t.reserve(title.size());
+        for (char c : title)
+            t += (char) std::tolower((unsigned char) c);
+        size_t i = 0;
+        while (i < t.size() && std::isspace((unsigned char) t[i])) ++i;
+        if (t.compare(i, 5, "band ") != 0) return false;
+        i += 5;
+        while (i < t.size() && std::isspace((unsigned char) t[i])) ++i;
+        long n = 0;
+        bool any = false;
+        while (i < t.size() && std::isdigit((unsigned char) t[i])) {
+            n = n * 10 + (t[i] - '0');
+            if (n > 64) return false;   // absurd band number
+            ++i;
+            any = true;
+        }
+        if (!any) return false;
+        while (i < t.size() && std::isspace((unsigned char) t[i])) ++i;
+        *bandNo = (int) n;
+        *kind = t.substr(i);
+        return n >= 1;
+    }
+
+    struct BandIds {
+        uint32_t freq = 0, gain = 0, q = 0, active = 0;  // 0 = absent
+    };
+    struct EqSlot {
+        int slotIdx = -1;
+        std::map<int, BandIds> bands;
+    };
+
+    // The chain's band-EQ slot = the slot with the most "Band <n>
+    // Frequency" params (tie -> first).
+    EqSlot findBandEqSlot() const {
+        EqSlot best;
+        int bestCount = 0;
+        for (int s = 0; s < chain.numSlots(); ++s) {
+            const heddle::ParamSet* ps = chain.slot(s);
+            if (ps == nullptr || !cfg_.slots[s].enabled) continue;
+            std::map<int, BandIds> bands;
+            for (const heddle::Param& p : ps->params) {
+                int n = 0;
+                std::string kind;
+                if (!parseBandTitle(p.title, &n, &kind)) continue;
+                BandIds& b = bands[n];
+                if (kind == "frequency") b.freq = p.id;
+                else if (kind == "gain") b.gain = p.id;
+                else if (kind == "q") b.q = p.id;
+                else if (kind == "active" || kind == "enabled") b.active = p.id;
+            }
+            int freqCount = 0;
+            for (const auto& kv : bands)
+                if (kv.second.freq != 0) ++freqCount;
+            if (freqCount > bestCount) {
+                bestCount = freqCount;
+                best.slotIdx = s;
+                best.bands = bands;
+            }
+        }
+        return best;
+    }
+
+    // 00033 P3: latch one normalized value through the handleSet apply
+    // path: in-block -> hard-snap waypoint (audio-safe, one block later);
+    // legacy -> immediate model + backend set. Manual control outranks
+    // curve automation for the param (same as a user OSC set).
+    void applyMatchParam(int slotIdx, uint32_t paramId, float norm) {
+        if (inblock_) {
+            scheduleCurveSet(slotIdx, paramId, norm, 0.f, 0.f);
+        } else {
+            chain.setParamById(chain.slotName(slotIdx), paramId, norm);
+        }
+        if (const heddle::ParamSet* ps = chain.slot(slotIdx))
+            if (const heddle::Param* p = ps->find(paramId))
+                userLocked_[std::make_pair(slotIdx, p->title)] = true;
+    }
+
+    static std::string fmtDb2(double v) {
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%+.2f", v);
+        return buf;
+    }
+
+    // One-shot fit&apply: read a capture (dry+wet+ref), fit the correction
+    // curve to bells (P2 core), map the bells onto the chain's band-EQ
+    // plugin params (calibrated through the plugin's own value strings),
+    // clamp to the plugin's expressible range, latch, report. Persistence
+    // is the existing values sidecar (written on editor close). arg =
+    // capture-meta JSON path; empty = newest capture in the match dir.
+    void matchApply(const std::string& arg) {
+        // ---- 1. input capture meta -----------------------------------
+        std::string metaPath = arg;
+        if (metaPath.empty()) {
+            // Newest capture-*.json (the name carries the timestamp).
+            const juce::File dir(heddle::paths::matchDir());
+            std::string newestName;
+            if (dir.exists()) {
+                for (const juce::File& f : dir.findChildFiles(
+                         juce::File::findFiles, false, "capture-*.json")) {
+                    const std::string name = f.getFileName().toStdString();
+                    if (name > newestName) {
+                        newestName = name;
+                        metaPath = f.getFullPathName().toStdString();
+                    }
+                }
+            }
+            if (metaPath.empty()) {
+                reply("/reply/match",
+                      "match: no captures in " + heddle::paths::matchDir()
+                      + " (send /chain/match/capture <secs> first)",
+                      lastSrc_);
+                return;
+            }
+        }
+        std::string dryPath, wetPath, refPath;
+        {
+            std::ifstream in(metaPath);
+            if (!in) {
+                reply("/reply/match",
+                      "match: cannot read meta " + metaPath, lastSrc_);
+                return;
+            }
+            try {
+                const auto j = nlohmann::json::parse(in);
+                dryPath = j.value("dry", std::string());
+                wetPath = j.value("wet", std::string());
+                refPath = j.value("ref", std::string());
+            } catch (const std::exception& e) {
+                reply("/reply/match",
+                      std::string("match: meta parse failed: ") + e.what(),
+                      lastSrc_);
+                return;
+            }
+        }
+        if (dryPath.empty() || wetPath.empty() || refPath.empty()) {
+            reply("/reply/match",
+                  "match: meta incomplete (need dry+wet+ref; set the ref "
+                  "with /chain/match/ref <path> before capturing)",
+                  lastSrc_);
+            return;
+        }
+        // ---- 2. read the three WAVs (mono downmix) --------------------
+        std::vector<float> dryM, wetM, refM;
+        double dryR = 0, wetR = 0, refR = 0;
+        std::string err;
+        auto readMono = [&](const std::string& path, std::vector<float>& out,
+                            double& rate) -> bool {
+            juce::AudioFormatManager formats;
+            formats.registerBasicFormats();
+            auto reader = std::unique_ptr<juce::AudioFormatReader>(
+                formats.createReaderFor(juce::File(path.c_str())));
+            if (reader == nullptr) {
+                err = "cannot read audio: " + path;
+                return false;
+            }
+            const int ch = (int) reader->numChannels;
+            const int64_t total = reader->lengthInSamples;
+            if (ch < 1 || total < 1) {
+                err = "empty/invalid audio: " + path;
+                return false;
+            }
+            rate = reader->sampleRate;
+            out.assign((size_t) total, 0.f);
+            juce::AudioBuffer<float> buf(ch, 1024);
+            int64_t pos = 0;
+            while (pos < total) {
+                const int n = (int) std::min<int64_t>(1024, total - pos);
+                buf.clear();
+                if (!reader->read(&buf, 0, n, pos, true, true)) {
+                    err = "read failed at sample " + std::to_string(pos)
+                        + " of " + path;
+                    return false;
+                }
+                for (int c = 0; c < ch; ++c) {
+                    const float* src = buf.getReadPointer(c);
+                    for (int i = 0; i < n; ++i)
+                        out[(size_t) pos + i] += src[i] / (float) ch;
+                }
+                pos += n;
+            }
+            return true;
+        };
+        if (!readMono(dryPath, dryM, dryR) || !readMono(wetPath, wetM, wetR)
+            || !readMono(refPath, refM, refR)) {
+            reply("/reply/match", "match: " + err, lastSrc_);
+            return;
+        }
+        if (std::fabs(dryR - wetR) > 1e-6 || std::fabs(dryR - refR) > 1e-6) {
+            reply("/reply/match",
+                  "match: dry/wet/ref sample rates differ", lastSrc_);
+            return;
+        }
+        // ---- 3. correction curve -> bell fit (P2 core) ----------------
+        heddle::mo::SpectrumConfig scfg;
+        scfg.sampleRate = (int) dryR;
+        scfg.bands = 24;
+        scfg.fMin = 20.0;
+        scfg.fMax = 20000.0;
+        const auto mc = heddle::mo::matchCorrectionCurve(refM, wetM, scfg);
+        const auto fit = heddle::mo::fitBellChain(
+            mc.correctionDb, mc.freqsHz, heddle::mo::BellFitConfig{});
+        const std::string head =
+            "match: fit levelOffset=" + fmtDb2(mc.levelOffsetDb)
+            + " dB residual=" + fmtDb2(fit.residualRmsDb) + " dB bells="
+            + std::to_string(fit.bands.size());
+        if (fit.bands.empty()) {
+            reply("/reply/match",
+                  head + " - nothing to apply (chain already matches)",
+                  lastSrc_);
+            logInfo(head + " (no bands)");
+            return;
+        }
+        // ---- 4. find the band-EQ slot ---------------------------------
+        const EqSlot eq = findBandEqSlot();
+        if (eq.slotIdx < 0) {
+            reply("/reply/match",
+                  head + " - no band-EQ slot in the chain (need 'Band N "
+                         "Frequency' params)",
+                  lastSrc_);
+            return;
+        }
+        std::vector<int> bandNos;
+        for (const auto& kv : eq.bands)
+            if (kv.second.freq != 0) bandNos.push_back(kv.first);
+        std::sort(bandNos.begin(), bandNos.end());
+        const int bandCount = (int) bandNos.size();
+        // ---- 5. calibrate every band's freq/gain (+ optional Q) --------
+        // freq/gain MUST declare hz/db units (a dimensionless "gain" text
+        // could be linear amplitude - a dB target on it would be wrong).
+        // BandRange comes from the first calibratable band (bands of one
+        // plugin share their range; per-band solves use each band's own
+        // curve anyway).
+        struct BandCal {
+            ParamCalib freq, gain, q;
+            bool freqOk = false, gainOk = false, qOk = false;
+            std::string freqErr, gainErr, qErr;
+        };
+        std::map<int, BandCal> cals;
+        heddle::mo::BandRange range;
+        bool haveRange = false;
+        std::string firstErr;
+        for (int n : bandNos) {
+            BandCal& c = cals[n];
+            const BandIds& b = eq.bands.at(n);
+            c.freqOk = calibrateParam(eq.slotIdx, b.freq, &c.freq,
+                                      &c.freqErr, "hz");
+            if (c.freqOk && c.freq.unit != "hz") {
+                c.freqOk = false;
+                c.freqErr = "unit '" + c.freq.unit + "' (need Hz; text '"
+                          + backend_.paramText(chain.slotName(eq.slotIdx),
+                                               b.freq, 0.5f) + "')";
+            }
+            if (b.gain != 0) {
+                c.gainOk = calibrateParam(eq.slotIdx, b.gain, &c.gain,
+                                          &c.gainErr, "db");
+                if (c.gainOk && c.gain.unit != "db") {
+                    c.gainOk = false;
+                    c.gainErr = "unit '" + c.gain.unit + "' (need dB; text '"
+                              + backend_.paramText(chain.slotName(eq.slotIdx),
+                                                   b.gain, 0.5f) + "')";
+                }
+            } else {
+                c.gainErr = "no Band " + std::to_string(n) + " Gain param";
+            }
+            if (b.q != 0)
+                c.qOk = calibrateParam(eq.slotIdx, b.q, &c.q, &c.qErr,
+                                       "none");
+            if (firstErr.empty() && !c.freqOk) firstErr = c.freqErr;
+            if (firstErr.empty() && !c.gainOk) firstErr = c.gainErr;
+            if (c.freqOk && c.gainOk && !haveRange) {
+                range.freqMinHz = *std::min_element(c.freq.physicals.begin(),
+                                                    c.freq.physicals.end());
+                range.freqMaxHz = *std::max_element(c.freq.physicals.begin(),
+                                                    c.freq.physicals.end());
+                range.gainMinDb = *std::min_element(c.gain.physicals.begin(),
+                                                    c.gain.physicals.end());
+                range.gainMaxDb = *std::max_element(c.gain.physicals.begin(),
+                                                    c.gain.physicals.end());
+                haveRange = true;
+            }
+        }
+        if (!haveRange) {
+            reply("/reply/match",
+                  head + " - slot '" + chain.slotName(eq.slotIdx)
+                  + "': no band params could be calibrated; first: "
+                  + firstErr,
+                  lastSrc_);
+            logInfo("match: apply failed - calibration (" + firstErr + ")");
+            return;
+        }
+        // ---- 6. assign bells -> bands, solve norms, apply --------------
+        const auto plan = heddle::mo::assignBellsToBands(fit.bands,
+                                                         bandCount, range);
+        std::string report = head + " -> slot '"
+                           + chain.slotName(eq.slotIdx) + "' ("
+                           + std::to_string(range.freqMinHz) + ".."
+                           + std::to_string(range.freqMaxHz) + " Hz, "
+                           + fmtDb2(range.gainMinDb) + ".."
+                           + fmtDb2(range.gainMaxDb) + " dB)";
+        int appliedBands = 0, qApplied = 0;
+        std::string notes;
+        for (const auto& as : plan.assigned) {
+            const int n = bandNos[(size_t) as.band - 1];
+            const BandIds& b = eq.bands.at(n);
+            BandCal& c = cals[n];
+            if (!c.freqOk || !c.gainOk) {
+                notes += " band " + std::to_string(n) + " skipped ("
+                       + (!c.freqOk ? c.freqErr : c.gainErr) + ")";
+                continue;
+            }
+            double nf = 0, ng = 0;
+            bool cf = false, cg = false;
+            if (!heddle::mo::solveNormForPhysical(
+                    c.freq.norms, c.freq.physicals, as.freqHzClamped,
+                    &nf, &cf)
+                || !heddle::mo::solveNormForPhysical(
+                    c.gain.norms, c.gain.physicals, as.gainDbClamped,
+                    &ng, &cg)) {
+                notes += " band " + std::to_string(n) + " solve failed";
+                continue;
+            }
+            applyMatchParam(eq.slotIdx, b.freq, (float) nf);
+            applyMatchParam(eq.slotIdx, b.gain, (float) ng);
+            // Q: only when the plugin exposes a plain-number Q param
+            // (a unit-bearing Q text could be an octave/bandwidth scale).
+            if (c.qOk && c.q.unit == "none") {
+                double nq = 0;
+                bool cq = false;
+                if (heddle::mo::solveNormForPhysical(c.q.norms,
+                                                     c.q.physicals,
+                                                     as.bell.q, &nq, &cq)) {
+                    applyMatchParam(eq.slotIdx, b.q, (float) nq);
+                    ++qApplied;
+                }
+            }
+            if (b.active != 0)
+                applyMatchParam(eq.slotIdx, b.active, 1.0f);
+            ++appliedBands;
+            char line[192];
+            std::snprintf(line, sizeof(line),
+                          "\n  band %d: %.6g Hz %+.2f dB%s%s%s",
+                          n, as.freqHzClamped, as.gainDbClamped,
+                          as.freqClamped ? " (freq clamped)" : "",
+                          as.gainClamped ? " (gain clamped)" : "",
+                          (cf || cg) ? " (endpoint clamped)" : "");
+            report += line;
+        }
+        if (plan.droppedBells > 0)
+            report += "\n  dropped " + std::to_string(plan.droppedBells)
+                    + " weaker bells (band budget "
+                    + std::to_string(bandCount) + ")";
+        if (qApplied == 0)
+            report += "\n  Q: plugin defaults (no plain-number Band Q "
+                      "calibrated)";
+        if (!notes.empty()) report += "\n " + notes;
+        if (appliedBands == 0) {
+            reply("/reply/match", report + "\n  NOTHING applied", lastSrc_);
+            logInfo("match: apply applied nothing: " + report);
+            return;
+        }
+        // ---- 7. report + state -----------------------------------------
+        matchApplyLast_ = std::to_string(appliedBands) + " bells -> "
+                        + chain.slotName(eq.slotIdx) + ", residual "
+                        + fmtDb2(fit.residualRmsDb) + " dB";
+        reply("/reply/match", report, lastSrc_);
+        logInfo("match: apply " + matchApplyLast_);
     }
 
     void onMorphRequest(const OscMsg& msg) {

@@ -249,6 +249,7 @@ target_link_libraries(heddle-host
         juce::juce_graphics
         juce::juce_gui_basics
         juce::juce_audio_devices
+        juce::juce_audio_formats
         juce::juce_audio_processors
 )
 target_compile_definitions(heddle-host PRIVATE JUCE_WEB_BROWSER=0)

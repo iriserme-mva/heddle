@@ -158,6 +158,16 @@ public:
     // thread-safe for reads.
     float paramValue(const std::string& slotId, uint32_t id) const;
 
+    // 00033 P3: the plugin's OWN value string for a param at a normalized
+    // value (VST3 getParamStringByValue / JUCE getText - e.g. "1.25 kHz",
+    // "+3.5 dB"). The match apply path calibrates physical ranges through
+    // this: a hosted VST3 parameter surface carries no raw min/max, so the
+    // plugin's text conversion is the only plugin-agnostic source of truth.
+    // Message thread only. Empty when the slot/param is unknown or the
+    // plugin provides no text.
+    std::string paramText(const std::string& slotId, uint32_t id,
+                          float norm) const;
+
 private:
     struct Slot {
         std::string id;

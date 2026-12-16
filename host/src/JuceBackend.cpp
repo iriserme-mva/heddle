@@ -754,6 +754,23 @@ float JuceBackend::paramValue(const std::string& slotId, uint32_t id) const {
     return -1.f;  // slot not found
 }
 
+std::string JuceBackend::paramText(const std::string& slotId, uint32_t id,
+                                   float norm) const {
+    for (const auto& slot : slots_) {
+        if (slot.id != slotId || slot.instance == nullptr)
+            continue;
+        // Same O(1) index as paramValue (fillParamIndex at creation).
+        const auto it = slot.paramIndex_.find(id);
+        if (it == slot.paramIndex_.end() || it->second == nullptr)
+            return std::string();  // slot found but param id unknown
+        // JUCE getText takes the NORMALIZED value; for a hosted VST3 param
+        // this is the plugin's own getParamStringByValue (VST3Parameter),
+        // so e.g. "1.25 kHz" / "+3.5 dB" come from the plugin itself.
+        return it->second->getText(norm, 128).toStdString();
+    }
+    return std::string();  // slot not found
+}
+
 juce::AudioProcessor* JuceBackend::processorFor(const std::string& slotId) const {
     for (const auto& s : slots_)
         if (s.id == slotId && s.instance)
