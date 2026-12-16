@@ -81,6 +81,7 @@
 #include "heddle/mo_model.hpp"
 #include "heddle/mo_sampler.hpp"
 #include "heddle/mo_stats.hpp"
+#include "nlohmann/json.hpp"   // F1-v2: pre-gain contract fields in matched.json
 
 #include "heddle_version.hpp"
 #ifndef HEDDLE_VERSION_STRING
@@ -277,6 +278,37 @@ int main(int argc, char** argv) {
         for (float x : v) s += double(x) * x;
         return std::sqrt(s / v.size());
     };
+
+    // ---- F1-v2: standardized chain operating point (user, 2026-12-16) -------
+    // "the overall normalisations should be applied before tuning the eq etc":
+    // the source used to enter the plugins at its NATIVE level, so the
+    // optimizer tuned Threshold/Makeup/Ratio around a level mismatch instead
+    // of timbre, and theta did not transfer across sources. Pre-gain the
+    // planar source ONCE (all channels, stereo balance preserved) so its
+    // mixdown RMS == kSourcePreGainDbfs before any render. Measurement was
+    // already level-invariant (per-file normalization); this standardizes
+    // the INPUT operating point. matched.json + report record the applied
+    // gain: the theta contract is "level source to -18 dBFS RMS, apply
+    // theta". Anchored at RMS (not K-weighted) because the chain's level
+    // detectors are RMS-type (Kotelnikov); K-weighting (mo_loudness) governs
+    // the COMPARISON side.
+    constexpr double kSourcePreGainDbfs = -18.0;
+    double srcPreGainDb = 0.0, srcRmsDbBefore = -240.0;
+    bool srcPreGainApplied = false;
+    {
+        const double rms0 = rmsOf(mixdown(srcData, srcCh, srcTotal));
+        srcRmsDbBefore = (rms0 > 1e-9) ? 20.0 * std::log10(rms0) : -240.0;
+        if (srcRmsDbBefore > -239.0
+            && std::fabs(srcRmsDbBefore - kSourcePreGainDbfs) > 0.01) {
+            srcPreGainDb = kSourcePreGainDbfs - srcRmsDbBefore;
+            const float g = static_cast<float>(std::pow(10.0, srcPreGainDb / 20.0));
+            for (float& v : srcData) v *= g;
+            srcPreGainApplied = true;
+            std::printf("heddle-match: source pre-gain %+.2f dB (%.1f -> %.1f dBFS RMS) "
+                        "before the chain [F1-v2 operating point]\n",
+                        srcPreGainDb, srcRmsDbBefore, kSourcePreGainDbfs);
+        }
+    }
 
     // ---- optional folder: sound-family density model --------------------------
     // (family R6 + 00035 folder-mode spec: "any folder of any sounds".
@@ -709,7 +741,21 @@ int main(int argc, char** argv) {
         }
         std::ofstream f(path, std::ios::trunc);
         if (!f) return "cannot write " + path;
-        f << heddle::config::dump(outCfg);
+        const std::string dumped = heddle::config::dump(outCfg);
+        f << dumped;
+        f.close();
+        // F1-v2: record the pre-gain contract next to the theta so the
+        // artifact is self-describing. Best-effort: a parse failure leaves
+        // the plain chain JSON (still rack-loadable).
+        if (srcPreGainApplied) {
+            try {
+                nlohmann::json j = nlohmann::json::parse(dumped);
+                j["sourcePreGainDb"] = srcPreGainDb;
+                j["sourceRmsDbfsBefore"] = srcRmsDbBefore;
+                std::ofstream out(path, std::ios::trunc);
+                out << j.dump(2);
+            } catch (const std::exception&) {}
+        }
         return {};
     };
 
@@ -1053,6 +1099,14 @@ int main(int argc, char** argv) {
                                 "(timbre-only cost; level is the trim's job - family R5)\n")
                   : std::string("- level policy: no reference; the density cost is "
                                 "level-invariant by construction (-18 dBFS both sides)\n"))
+          << (srcPreGainApplied
+                  ? ("- source pre-gain: " + std::to_string(srcPreGainDb) + " dB applied "
+                     "(source was " + std::to_string(srcRmsDbBefore) + " dBFS RMS -> "
+                     + std::to_string(kSourcePreGainDbfs) + " dBFS before the chain - "
+                     "standardized operating point, F1-v2; theta contract: level source "
+                     "to -18 dBFS RMS, apply theta)\n")
+                  : std::string("- source pre-gain: none (source silent or already at "
+                                "-18.0 dBFS RMS)\n"))
           << "- warmup: " << a.warmupSec << " s of silence per evaluation (state determinism "
              "caveat: plugins with long memories may show evaluation noise)\n\n";
         if (haveFolder) {
