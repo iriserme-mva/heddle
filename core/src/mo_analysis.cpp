@@ -516,6 +516,63 @@ std::vector<double> fluxAndCentroidStats(const std::vector<std::vector<double>>&
     return out;
 }
 
+std::vector<double> modulationSpectrum(const std::vector<std::vector<double>>& envDb,
+                                       double frameMs) {
+    if (envDb.empty() || envDb[0].empty() || !(frameMs > 0.0)) return {};
+    const size_t frames = envDb.size(), bands = envDb[0].size();
+    for (const auto& row : envDb)
+        if (row.size() != bands) return {};
+    if (frames < 4) return {};   // too few frames for a meaningful spectrum
+    // Total linear energy envelope, mean-detrended
+    std::vector<double> e(frames, 0.0);
+    for (size_t t = 0; t < frames; ++t) {
+        double s = 0.0;
+        for (size_t b = 0; b < bands; ++b)
+            s += std::pow(10.0, envDb[t][b] / 10.0);
+        e[t] = s;
+    }
+    double mean = 0.0;
+    for (double v : e) mean += v;
+    mean /= double(frames);
+    for (double& v : e) v -= mean;
+    // Periodic Hann window: a detrended envelope generally does NOT start
+    // and end at the same value, and a rectangular-window DFT leaks hard
+    // from that edge discontinuity (measured: a coherent 5-cycle wobble
+    // spread to only 47% in-band). Windowing concentrates the modulation
+    // energy as modulation-spectrum analysis standardizes.
+    for (size_t t = 0; t < frames; ++t)
+        e[t] *= 0.5 * (1.0 - std::cos(2.0 * kPi * double(t) / double(frames)));
+    // Direct DFT (frames are few; O(N^2) is fine), ONE-SIDED: k = 1..N/2.
+    // A real envelope's bins k > N/2 mirror the negative frequencies
+    // (X[N-k] = conj(X[k)]); counting them as high modulation frequencies
+    // double-counts and splits every band ~50/50 (measured: a coherent
+    // in-band sine read exactly 0.5000 because its mirror landed in the
+    // >16 Hz band). Bands above the envelope Nyquist (rate/2) therefore
+    // stay empty unless frameMs is small - physically honest.
+    const double rateHz = 1000.0 / frameMs;          // envelope sample rate
+    const double binHz = rateHz / double(frames);    // DFT bin spacing
+    const double edges[6] = {0.0, 0.5, 2.0, 6.0, 16.0, 1e9};
+    std::vector<double> bandPow(5, 0.0);
+    const size_t kmax = frames / 2;
+    for (size_t k = 1; k <= kmax; ++k) {             // k=0 is DC (excluded)
+        std::complex<double> acc(0.0, 0.0);
+        for (size_t t = 0; t < frames; ++t) {
+            const double w = 2.0 * kPi * double(k) * double(t) / double(frames);
+            acc += e[t] * std::polar(1.0, -w);
+        }
+        const double pwr = std::norm(acc) / double(frames);   // scaled power
+        const double f = double(k) * binHz;
+        for (int b = 0; b < 5; ++b)
+            if (f >= edges[b] && f < edges[b + 1]) { bandPow[static_cast<size_t>(b)] += pwr; break; }
+    }
+    // Normalize to fractions of total modulation power
+    double total = 0.0;
+    for (double p : bandPow) total += p;
+    if (total <= 1e-24) return std::vector<double>(5, 0.0);   // constant envelope
+    for (double& p : bandPow) p /= total;
+    return bandPow;
+}
+
 namespace {
 // Shared window clamp for the envelope-matrix features: [lo, hi) frame range.
 void clampWindow(size_t nFrames, int startFrame, int windowFrames, int* lo, int* hi) {

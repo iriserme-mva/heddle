@@ -596,3 +596,40 @@ TEST_CASE("F1-v3: fluxAndCentroidStats - spectral change + centroid moments") {
     std::vector<std::vector<double>> ragged = {{-30.0, -30.0}, {-30.0}};
     CHECK(mo::fluxAndCentroidStats(ragged, cfg).empty());
 }
+
+TEST_CASE("F1-v3: modulationSpectrum - movement bands") {
+    const double frameMs = 50.0;   // envelope rate 20 Hz
+    // (a) constant envelope -> all zeros (z-score neutral)
+    const std::vector<std::vector<double>> flat(32, std::vector<double>(4, -30.0));
+    const auto m0 = mo::modulationSpectrum(flat, frameMs);
+    REQUIRE(m0.size() == 5u);
+    for (double v : m0) CHECK(v == 0.0);
+    // (b) coherent 5-cycle wobble at 3.125 Hz (bin-exact at 32 frames /
+    // 50 ms) -> the 2-6 Hz band dominates. NOTE: the wobble is built in the
+    // LINEAR energy domain - oscillating the dB level would make the linear
+    // energy exponential (harmonic-rich), bleeding power into 6-16 Hz
+    // (measured: only 46% in-band for the dB-domain variant).
+    std::vector<std::vector<double>> wob(32, std::vector<double>(4, -240.0));
+    for (int t = 0; t < 32; ++t) {
+        const double lin = 1.0 + 0.5 * std::sin(2.0 * kPi * 3.125 * t * frameMs / 1000.0);
+        wob[static_cast<size_t>(t)][0] = 10.0 * std::log10(lin);
+    }
+    const auto m1 = mo::modulationSpectrum(wob, frameMs);
+    CHECK(m1[2] > 0.8);
+    double sum = 0.0;
+    for (double v : m1) sum += v;
+    CHECK(std::fabs(sum - 1.0) < 1e-9);
+    // (c) slow LINEAR-energy drift, 128 frames = 6.4 s -> <0.5 Hz band wins
+    std::vector<std::vector<double>> ramp(128, std::vector<double>(2, -240.0));
+    for (int t = 0; t < 128; ++t)
+        ramp[static_cast<size_t>(t)][0] = 10.0 * std::log10(1.0 + 0.02 * t);
+    const auto m2 = mo::modulationSpectrum(ramp, frameMs);
+    CHECK(m2[0] > 0.6);
+    // (d) degenerate shapes
+    CHECK(mo::modulationSpectrum({}, frameMs).empty());
+    CHECK(mo::modulationSpectrum(flat, 0.0).empty());
+    const std::vector<std::vector<double>> few(3, std::vector<double>(2, -30.0));
+    CHECK(mo::modulationSpectrum(few, frameMs).empty());
+    const std::vector<std::vector<double>> ragged = {{-30.0, -30.0}, {-30.0}};
+    CHECK(mo::modulationSpectrum(ragged, frameMs).empty());
+}

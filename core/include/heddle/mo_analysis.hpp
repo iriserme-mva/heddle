@@ -148,6 +148,20 @@ std::vector<double> msBalanceTrajectory(const std::vector<float>& mid,
 std::vector<double> fluxAndCentroidStats(const std::vector<std::vector<double>>& envDb,
                                          const SpectrumConfig& cfg);
 
+// F1-v3 modulation spectrum (tasks/00035 F1-v3 item 7; wiki
+// concepts/timbre-descriptors): the "movement" character. Total linear
+// band-energy envelope e_t = sum_b 10^(envDb[t][b]/10), mean-detrended,
+// DFT'd at the envelope rate (1000/frameMs Hz), energy assigned to the
+// modulation bands <0.5 / 0.5-2 / 2-6 / 6-16 / >16 Hz and normalized by
+// the total modulation power -> 5 fractions summing to 1. This is the
+// within-sample smoothness axis: slow drift vs pump vs rhythmic motion.
+// REDUCTION (documented): the total envelope, not per-band - per-band x
+// 5 modulation bands would add 120 dims without a clear payoff at this
+// stage. Constant envelope (zero modulation power) -> all zeros. Fewer
+// than 4 frames or frameMs <= 0 -> {}.
+std::vector<double> modulationSpectrum(const std::vector<std::vector<double>>& envDb,
+                                       double frameMs);
+
 // Pooled per-band spectrum over frames [start, start+window) (window <= 0
 // -> to the end): [median_b | max_b], 2*bands dims, dB scale. The median
 // kills the position/silence artifact of the v0 whole-window mean (measured:

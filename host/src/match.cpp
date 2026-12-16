@@ -387,6 +387,12 @@ int main(int argc, char** argv) {
             f.push_back(lm.lra);
             f.push_back(lm.crest);
             f.push_back(lm.truePeakDbTP);
+            // Modulation spectrum of the aligned mid envelope (F1-v3 step 4,
+            // tasks/00035 item 7): 5 normalized modulation-band fractions
+            // (<0.5/0.5-2/2-6/6-16/>16 Hz) - the "movement" character and
+            // its within-sample smoothness.
+            const auto mod = heddle::mo::modulationSpectrum(envMid, frameMs);
+            f.insert(f.end(), mod.begin(), mod.end());
         }
         return f;
     };
@@ -1244,7 +1250,7 @@ int main(int argc, char** argv) {
                 f << folderRateMin;
             f << " Hz, " << folderSeconds << " s total\n"
               << (a.featureMode == 3
-                    ? "- features (F1-v3): v2 space (" + std::to_string(7 * scfgDens.bands) + " dims) + per-band inter-channel envelope coherence (" + std::to_string(scfgDens.bands) + ") + M/S balance trajectory mean/std (2) + flux/centroid descriptor stats (6) + loudness meter LRA/crest/dBTP (3) = " + std::to_string(8 * scfgDens.bands + 11) + " dims, per-dim z-scored across the family\n"
+                    ? "- features (F1-v3): v2 space (" + std::to_string(7 * scfgDens.bands) + " dims) + per-band inter-channel envelope coherence (" + std::to_string(scfgDens.bands) + ") + M/S balance trajectory mean/std (2) + flux/centroid descriptor stats (6) + loudness meter LRA/crest/dBTP (3) + modulation spectrum (5) = " + std::to_string(8 * scfgDens.bands + 16) + " dims, per-dim z-scored across the family\n"
                     : a.featureMode == 2
                     ? "- features (F1-v2): channel-balanced mid/side; mid RMS-normalized to -18 dBFS; onset-aligned pooled mid spectrum (" + std::to_string(2 * scfgDens.bands) + ") + mid envelope summary attack/decay/crest (" + std::to_string(3 * scfgDens.bands) + ") + pooled side spectrum (" + std::to_string(2 * scfgDens.bands) + ") = " + std::to_string(7 * scfgDens.bands) + " dims, per-dim z-scored across the family\n"
                     : "- features: 24 log bands, 20 - " + std::to_string(scfgDens.fMax) + " Hz (common fMax = min(20 kHz, 0.49 x lowest rate)); each file RMS-normalized to -18 dBFS\n");
