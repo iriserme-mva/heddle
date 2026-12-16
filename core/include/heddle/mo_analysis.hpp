@@ -111,6 +111,28 @@ void alignedSlicePair(const std::vector<float>& a, const std::vector<float>& b,
                       const std::vector<std::vector<double>>& envA, int fftSize,
                       std::vector<float>* outA, std::vector<float>* outB);
 
+// --- F1-v3 stereo dynamics (tasks/00035 F1-v3 items 4-5; wiki
+// concepts/stereo-width-metering) ---------------------------------------
+
+// Per-band INTER-CHANNEL envelope coherence: Pearson correlation of the
+// LINEAR band energies (converted from the dB envelopes) across frames.
+// gamma in [-1,1]; a band that is constant (zero variance) in either
+// channel carries no information -> 0. Same-band L-vs-R - the legitimate
+// cousin of the removed cross-band bandCoherence (see match-feature-space
+// wiki page for why cross-band averaging cancels). Mismatched shapes -> {}.
+std::vector<double> envelopeCoherence(const std::vector<std::vector<double>>& envA,
+                                      const std::vector<std::vector<double>>& envB);
+
+// Side/mid RMS-ratio trajectory: per window (default 400 ms, hop =
+// window/4), ratio = rms(side)/rms(mid); windows with a near-silent mid
+// are skipped. Returns {mean, std} of the trajectory - the width LEVEL
+// and width CONSISTENCY (a within-sample smoothness feature in the
+// two-axes sense). Degenerate input (too short, size mismatch, no valid
+// window) -> {0, 0}.
+std::vector<double> msBalanceTrajectory(const std::vector<float>& mid,
+                                        const std::vector<float>& side,
+                                        int sampleRate, int windowMs = 400);
+
 // Pooled per-band spectrum over frames [start, start+window) (window <= 0
 // -> to the end): [median_b | max_b], 2*bands dims, dB scale. The median
 // kills the position/silence artifact of the v0 whole-window mean (measured:

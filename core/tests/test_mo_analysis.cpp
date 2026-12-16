@@ -505,3 +505,63 @@ TEST_CASE("F1-v2 stereo: alignedSlicePair slices both channels at one offset") {
     mo::alignedSlicePair(a, std::vector<float>(), envA, cfg.fftSize, &oc, nullptr);
     CHECK(!oc.empty());
 }
+
+TEST_CASE("F1-v3: envelopeCoherence - same-band L vs R correlation") {
+    const int frames = 40, bands = 4;
+    auto toDb = [](double e) {
+        return 10.0 * std::log10(std::max(e, 1e-24));   // no floor offset (bandEnvelopes domain)
+    };
+    std::vector<std::vector<double>> a(frames, std::vector<double>(bands, 0.0));
+    std::vector<std::vector<double>> b(frames, std::vector<double>(bands, 0.0));
+    for (int t = 0; t < frames; ++t) {
+        // shared fluctuating energy in linear domain, ~1e-2 scale
+        const double e = 0.01 * (1.0 + std::sin(2.0 * kPi * t / 10.0));
+        a[t][0] = toDb(e);  b[t][0] = toDb(e);                 // identical -> +1
+        const double eMirror = 2.0 * 0.01 - e;                 // linear mirror -> -1
+        a[t][1] = toDb(e);  b[t][1] = toDb(eMirror);
+        a[t][2] = toDb(e);  b[t][2] = toDb(0.01);              // constant -> 0
+        a[t][3] = toDb(e);                                     // pseudo-noise B
+        b[t][3] = toDb(0.005 + 0.001 * ((t * 7919) % 13));
+    }
+    const auto c = mo::envelopeCoherence(a, b);
+    REQUIRE(c.size() == 4u);
+    CHECK(std::fabs(c[0] - 1.0) < 1e-6);
+    CHECK(std::fabs(c[1] + 1.0) < 1e-6);
+    CHECK(std::fabs(c[2]) < 1e-12);
+    CHECK(std::fabs(c[3]) < 0.5);   // near-uncorrelated
+    // shape contracts
+    CHECK(mo::envelopeCoherence(a, {}).empty());
+    CHECK(mo::envelopeCoherence({}, a).empty());
+    std::vector<std::vector<double>> ragged = {{0.0, 1.0}, {0.0}};
+    CHECK(mo::envelopeCoherence(ragged, a).empty());
+}
+
+TEST_CASE("F1-v3: msBalanceTrajectory - width level + consistency") {
+    const int fs = 48000;
+    const int n = fs;   // 1 s
+    std::vector<float> mid(static_cast<size_t>(n), 0.0f), side(static_cast<size_t>(n), 0.0f);
+    for (int i = 0; i < n; ++i) {
+        mid[static_cast<size_t>(i)] = float(0.3 * std::sin(2.0 * kPi * 440.0 * i / fs));
+        side[static_cast<size_t>(i)] = float(0.15 * std::sin(2.0 * kPi * 440.0 * i / fs));
+    }
+    // constant ratio 0.5 -> mean 0.5, std ~ 0
+    const auto t1 = mo::msBalanceTrajectory(mid, side, fs);
+    REQUIRE(t1.size() == 2u);
+    CHECK(std::fabs(t1[0] - 0.5) < 0.02);
+    CHECK(t1[1] < 0.02);
+    // ramping width: side = mid * (0.1 + 0.8*t) -> low consistency
+    std::vector<float> side2(static_cast<size_t>(n), 0.0f);
+    for (int i = 0; i < n; ++i)
+        side2[static_cast<size_t>(i)] =
+            float(mid[static_cast<size_t>(i)] * (0.1 + 0.8 * double(i) / n));
+    const auto t2 = mo::msBalanceTrajectory(mid, side2, fs);
+    CHECK(t2[1] > 0.1);
+    CHECK(t2[0] > 0.3);
+    // degenerate: too short / mismatch -> {0,0}
+    const auto t3 = mo::msBalanceTrajectory(std::vector<float>(100, 0.0f),
+                                            std::vector<float>(100, 0.0f), fs);
+    CHECK(t3[0] == 0.0);
+    CHECK(t3[1] == 0.0);
+    const auto t4 = mo::msBalanceTrajectory(mid, std::vector<float>(n, 0.0f), fs, 400);
+    CHECK(t4[0] == 0.0);   // silent side -> mean 0 is still a valid ratio 0
+}

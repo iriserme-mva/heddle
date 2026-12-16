@@ -370,6 +370,72 @@ void midSide(const std::vector<float>& planar, int ch, int64_t frames,
         (*mid)[f] = static_cast<float>(double((*mid)[f]) / double(ch));
 }
 
+std::vector<double> envelopeCoherence(
+        const std::vector<std::vector<double>>& envA,
+        const std::vector<std::vector<double>>& envB) {
+    if (envA.empty() || envB.empty() || envA.size() != envB.size()) return {};
+    const size_t frames = envA.size();
+    const size_t bands = envA[0].size();
+    if (bands == 0 || envB[0].size() != bands) return {};
+    std::vector<double> out(bands, 0.0);
+    for (size_t b = 0; b < bands; ++b) {
+        // Linear energies from dB (floor -240 dB -> ~1e-24, harmless).
+        std::vector<double> a(frames), c(frames);
+        double sa = 0.0, sc = 0.0;
+        for (size_t t = 0; t < frames; ++t) {
+            a[t] = std::pow(10.0, envA[t][b] / 10.0);
+            c[t] = std::pow(10.0, envB[t][b] / 10.0);
+            sa += a[t];
+            sc += c[t];
+        }
+        const double ma = sa / double(frames), mc = sc / double(frames);
+        double va = 0.0, vc = 0.0, cov = 0.0;
+        for (size_t t = 0; t < frames; ++t) {
+            const double da = a[t] - ma, dc = c[t] - mc;
+            va += da * da;
+            vc += dc * dc;
+            cov += da * dc;
+        }
+        if (va <= 1e-24 || vc <= 1e-24) { out[b] = 0.0; continue; }
+        const double r = cov / std::sqrt(va * vc);
+        out[b] = std::max(-1.0, std::min(1.0, r));
+    }
+    return out;
+}
+
+std::vector<double> msBalanceTrajectory(const std::vector<float>& mid,
+                                        const std::vector<float>& side,
+                                        int sampleRate, int windowMs) {
+    if (sampleRate <= 0 || windowMs <= 0 || mid.empty() || side.empty()
+        || mid.size() != side.size())
+        return {0.0, 0.0};
+    const int64_t W = static_cast<int64_t>(
+        std::lround(double(windowMs) * double(sampleRate) / 1000.0));
+    if (W <= 0) return {0.0, 0.0};
+    const int64_t H = std::max<int64_t>(1, W / 4);
+    const int64_t n = static_cast<int64_t>(mid.size());
+    if (n < W) return {0.0, 0.0};
+    std::vector<double> ratios;
+    for (int64_t s = 0; s + W <= n; s += H) {
+        double sm = 0.0, ss = 0.0;
+        for (int64_t i = s; i < s + W; ++i) {
+            const double m = double(mid[static_cast<size_t>(i)]);
+            const double d = double(side[static_cast<size_t>(i)]);
+            sm += m * m;
+            ss += d * d;
+        }
+        if (sm <= 1e-12) continue;   // silent-mid window: ratio undefined
+        ratios.push_back(std::sqrt(ss / double(W)) / std::sqrt(sm / double(W)));
+    }
+    if (ratios.empty()) return {0.0, 0.0};
+    double sum = 0.0;
+    for (double r : ratios) sum += r;
+    const double mean = sum / double(ratios.size());
+    double v = 0.0;
+    for (double r : ratios) v += (r - mean) * (r - mean);
+    return {mean, std::sqrt(v / double(ratios.size()))};
+}
+
 namespace {
 // Shared window clamp for the envelope-matrix features: [lo, hi) frame range.
 void clampWindow(size_t nFrames, int startFrame, int windowFrames, int* lo, int* hi) {
