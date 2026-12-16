@@ -1,6 +1,8 @@
 # 00034 — Three-state morph: manually configured VST states, interpolated with linear spectral movement and constant volume
-
-Status: PLANNED (design discussion with user 2026-12-15; awaiting GO).
+Status: **M1 SHIPPED + E2E-VERIFIED** (`c149247`, 2026-12-16): capture/load/
+status + sidecar persistence (two root causes fixed: nlohmann `[k]` guard,
+model-read capture for non-reporting plugins). M2 (interpolation engine +
+constant-volume trim) = next in the D3 queue.
 Family integration: **docs/MATCH_FAMILY.md** - shared substrate (F1-F4 core,
 E1-E4 engines), what changes after integration, build order, risk register.
 

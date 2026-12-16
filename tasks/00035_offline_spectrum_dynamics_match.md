@@ -1,6 +1,12 @@
 # 00035 — Offline match: spectrum + dynamics, find parameters, save transformed audio
-
-Status: PLANNED (design discussion with user 2026-12-15; awaiting GO).
+Status: **IN PROGRESS (mainline)**. Shipped: heddle-match CLI, density/folder
+mode, --explore, plugin-model params, joint model (mo_model), history
+instrumentation, 100x budget study (stable; front-loaded; 4.5k-9k evals/seed
+practical), F1-v2 (onset-aligned pooled + envelope + stereo mid/side +
+z-scored density, `--features v2`), F1-v3 metering (LRA/TP/crest, Tech 3342
+compliance-pinned) + coherence/M-S trajectory/flux/centroid + loudness dims
+(`--features v3`, 203 dims). Running: v3-203 seed-101 re-run. Remaining:
+modulation spectrum (step 4), v3 comparability verdict vs v0/v2.
 Family integration: **docs/MATCH_FAMILY.md** - shared substrate (F1-F4 core,
 E1-E4 engines), what changes after integration, build order, risk register.
 
