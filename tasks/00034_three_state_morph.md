@@ -1,8 +1,18 @@
 # 00034 — Three-state morph: manually configured VST states, interpolated with linear spectral movement and constant volume
-Status: **M1 SHIPPED + E2E-VERIFIED** (`c149247`, 2026-12-16): capture/load/
-status + sidecar persistence (two root causes fixed: nlohmann `[k]` guard,
-model-read capture for non-reporting plugins). M2 (interpolation engine +
-constant-volume trim) = next in the D3 queue.
+Status: **M1 + M2 SHIPPED + E2E-VERIFIED** (M1 `c149247` 2026-12-16:
+capture/load/status + sidecar persistence; M2 `4ff601d` 2026-12-16:
+morph engine - /morph/set position (atomic, OSC->audio), per-block
+interpolated waypoint push through the proven raw-queue path
+(allocation-free scalar eval mirroring the tested core mo::morphInterp;
+LogFreq/DbGain in raw space, Linear/Categorical normalized, categorical
+snaps by thirds), constant-volume RMS trim (250 ms windows, 5%/window
+slow steer toward the first real-signal RMS at activation, ±12 dB clamp,
+unity on null-audio), /morph/stop + status vals. E2E morph_e2e_m2.py
+PASS: sweep p=0/0.25/0.5/0.75/1 -> vals exactly piecewise-linear
+(0.2/0.5/0.8/0.6/0.4), sidecar re-capture proves the audio-thread push
+writes the model, stop resets trim. NEXT: M3 (formal spectral-linearity
+verification at 5 positions), then the 0.1.44 release bundle (user:
+"you can bundle everything" - cadence 00039 + morph M2 + all pending).
 Family integration: **docs/MATCH_FAMILY.md** - shared substrate (F1-F4 core,
 E1-E4 engines), what changes after integration, build order, risk register.
 
