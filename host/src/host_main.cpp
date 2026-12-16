@@ -168,6 +168,8 @@
 #include "heddle/config.hpp"
 #include "nlohmann/json.hpp"   // 0.1.31: values sidecar (task 00028)
 #include <fstream>
+#include <cmath>
+#include <ctime>
 #include <set>                 // 0.1.35: once-per-slot raw-failure logging
 #include "heddle/osc.hpp"
 #include "heddle/osc_io.hpp"
@@ -690,6 +692,9 @@ public:
         // 0.1.31 (task 00028): per-chain saved values (sidecar written when
         // an editor window was closed) apply BEFORE audio starts.
         restoreSavedValues();
+        // 00034 M1: morph states load into memory (NOT applied - they are
+        // material for the M2 morph engine / explicit /morph/load).
+        restoreMorphStates();
         // 0.1.38: one-line param id-space summary per slot. The FabFilter
         // field break hinges on the ids the enumeration produces (negative
         // VST3 ids used to fall back to indexes -> the raw queue carried
@@ -1855,6 +1860,8 @@ private:
             onVstDown(msg);   // 0.1.16f: a VST of this chain went away
         } else if (msg.addr == "/heddle/ui") {
             onUiRequest(msg); // 0.1.31 (task 00028): rack double-click
+        } else if (msg.addr.rfind("/morph/", 0) == 0) {
+            onMorphRequest(msg); // 00034 M1: morph state capture/load/status
         } else if (warnedUnknownAddr_.insert(msg.addr).second) {
             // 0.1.34 (task 00032 D4): unknown addresses were dropped silently.
             // (A "full"/"raw" mode misconfig lands here: raw /fader1 etc.)
@@ -2096,6 +2103,11 @@ private:
                         // title keys skip this -- setParams doesn't map back;
                         // 0.1.37+ files are id-keyed and always relay.)
                         backend_.noteParamDisplay(sid, pid, fv);
+                        // 00034 M1: model in lockstep as well - capture reads
+                        // the model, so a startup restore must not leave it
+                        // at config defaults.
+                        const int sidx = chain.resolveSlot(sid);
+                        if (sidx >= 0) chain.setParamModelById(sidx, pid, fv);
                     }
                 } else {
                     named.emplace_back(pname, fv);   // legacy title key
@@ -2109,6 +2121,279 @@ private:
         }
         logInfo("values: restored " + std::to_string(n) + " value(s) to "
                 + std::to_string(slotCount) + " slot(s) from " + path);
+    }
+
+    // ---- 00034 M1: three-state morph capture + persistence ------------------
+    // A morph state = a snapshot of the live normalized values across all
+    // loaded slots (same "<paramId>:<title>" keyspace as the values sidecar,
+    // 0.1.37 id-space). States A/B/C are captured via OSC /morph/capture
+    // <A|B|C>, auto-saved to <configDir>/<chainName>.morph.json, and restored
+    // (NOT applied) at launch. Managed set = union of keys where the captured
+    // states DISAGREE - params nobody touched stay untouched (00034 decision:
+    // auto-detect, no allowlist). Topology warnings flag managed params with
+    // a normalized jump > 0.5 (suspected categorical - cannot interpolate).
+    struct MorphStates {
+        bool has[3] = {false, false, false};
+        std::string at[3];           // capture stamp (local time, human)
+        nlohmann::json values[3];    // {sid: {"<id>:<title>": double}}
+    };
+    MorphStates morph_;
+
+    std::string morphFilePath() const {
+        const std::string name = sanitizeFileName(cfg_.name);
+        if (!name.empty()) {
+            std::string p = configDir();
+            if (!p.empty() && p.back() != '/' && p.back() != '\\') p += '/';
+            return p + name + ".morph.json";
+        }
+        std::string q = args_.configPath;   // unnamed: per-launch keying
+        const std::string ext = ".json";
+        if (q.size() > ext.size()
+            && q.compare(q.size() - ext.size(), ext.size(), ext) == 0)
+            q.erase(q.size() - ext.size());
+        return q + ".morph.json";
+    }
+
+    // Snapshot of the live values (parallel to saveEditorValues, which is
+    // deliberately left untouched - the 0.1.37 id-space path is user-critical).
+    // Source = the MODEL (Param.value), NOT backend_.paramValue: under the
+    // default in-block mode an OSC set becomes a curve waypoint whose chord
+    // reaches the plugin through the raw VST3 queue, which never touches the
+    // JUCE param cache - and a plugin that does not report back
+    // (outputParameterChanges empty; e.g. the smoke plugin) leaves paramValue
+    // frozen at load-time values. The 0.1.41 refreshModel guard encodes the
+    // same fact for the mirror. The model is current on every host-initiated
+    // path: scheduleCurveSet writes it, morphLoad/restoreSavedValues write it,
+    // and refreshModel catches up on genuine plugin reports (mirror movement).
+    nlohmann::json snapshotLiveValues(int* outN = nullptr) {
+        nlohmann::json j;
+        int n = 0;
+        for (int i = 0; i < chain.numSlots(); ++i) {
+            const std::string sid = chain.slotName(i);
+            const ParamSet* ps = chain.slot(i);
+            if (ps == nullptr || ps->params.empty()) continue;
+            for (const auto& p : ps->params) {
+                const float v = p.value;   // model = the host's record of truth
+                j[sid][std::to_string(p.id) + ":" + p.title] = (double) v;
+                ++n;
+            }
+        }
+        if (outN) *outN = n;
+        return j;
+    }
+
+    static std::string morphStamp() {
+        const std::time_t t = std::time(nullptr);
+        char buf[32];
+        std::strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", std::localtime(&t));
+        return buf;
+    }
+
+    // Managed set: "sid|key" entries where the captured states disagree.
+    std::vector<std::string> morphManagedKeys() const {
+        std::vector<std::string> all, managed;
+        for (int s = 0; s < 3; ++s) {
+            if (!morph_.has[s] || !morph_.values[s].is_object()) continue;
+            for (auto& [sid, vals] : morph_.values[s].items()) {
+                if (!vals.is_object()) continue;
+                for (auto& [k, val] : vals.items()) {
+                    const std::string full = sid + "|" + k;
+                    if (std::find(all.begin(), all.end(), full) == all.end())
+                        all.push_back(full);
+                }
+            }
+        }
+        for (const auto& full : all) {
+            const size_t bar = full.find('|');
+            const std::string sid = full.substr(0, bar), k = full.substr(bar + 1);
+            std::vector<double> vals;
+            for (int s = 0; s < 3; ++s) {
+                if (!morph_.has[s]) continue;
+                // values[s] = {slot: {paramKey: number}} - the [k] level is
+                // the number; [sid] alone is an object and get<double> on it
+                // throws type_error.302 (uncaught in the timer -> terminate).
+                if (morph_.values[s].contains(sid)
+                    && morph_.values[s][sid].is_object()
+                    && morph_.values[s][sid].contains(k))
+                    vals.push_back(morph_.values[s][sid][k].get<double>());
+            }
+            bool differs = false;
+            for (size_t i = 1; i < vals.size(); ++i)
+                if (std::fabs(vals[i] - vals[0]) > 1e-9) differs = true;
+            if (differs) managed.push_back(full);
+        }
+        return managed;
+    }
+
+    void morphSaveSidecar() {
+        nlohmann::json j;
+        j["name"] = cfg_.name;
+        j["version"] = 1;
+        for (int s = 0; s < 3; ++s) {
+            const std::string w(1, static_cast<char>('A' + s));
+            j["states"][w] = {{"captured", morph_.has[s]},
+                              {"at", morph_.at[s]},
+                              {"values", morph_.has[s] ? morph_.values[s]
+                                                       : nlohmann::json::object()}};
+        }
+        const auto managed = morphManagedKeys();
+        j["managed"] = managed;
+        std::vector<std::string> warnings;
+        for (const auto& full : managed) {
+            const size_t bar = full.find('|');
+            const std::string sid = full.substr(0, bar), k = full.substr(bar + 1);
+            double lo = 2.0, hi = -1.0;
+            for (int s = 0; s < 3; ++s) {
+                if (!morph_.has[s]) continue;
+                if (morph_.values[s].contains(sid)
+                    && morph_.values[s][sid].is_object()
+                    && morph_.values[s][sid].contains(k)) {
+                    const double v = morph_.values[s][sid][k].get<double>();
+                    lo = std::min(lo, v);
+                    hi = std::max(hi, v);
+                }
+            }
+            if (hi - lo > 0.5)
+                warnings.push_back("large jump (suspected categorical): " + full);
+        }
+        j["warnings"] = warnings;
+        const std::string path = morphFilePath();
+        std::ofstream f(path, std::ios::trunc);
+        if (!f) {
+            logErr("morph: cannot write " + path);
+            return;
+        }
+        f << j.dump(2);
+        logInfo("morph: sidecar saved (" + std::to_string(managed.size())
+                + " managed, " + std::to_string(warnings.size())
+                + " warnings) -> " + path);
+    }
+
+    void morphCapture(const std::string& which) {
+        if (which.empty()
+            || (which[0] != 'A' && which[0] != 'B' && which[0] != 'C')) {
+            reply("/reply/morph", "morph: capture needs A|B|C", lastSrc_);
+            return;
+        }
+        const int s = which[0] - 'A';
+        int n = 0;
+        morph_.values[s] = snapshotLiveValues(&n);
+        morph_.has[s] = true;
+        morph_.at[s] = morphStamp();
+        morphSaveSidecar();
+        reply("/reply/morph",
+              "morph: captured " + std::string(1, which[0]) + " ("
+                  + std::to_string(n) + " params, "
+                  + std::to_string(morphManagedKeys().size()) + " managed)",
+              lastSrc_);
+        logInfo("morph: state " + std::string(1, which[0]) + " captured ("
+                + std::to_string(n) + " params)");
+    }
+
+    // Apply a captured state through the same id-keyed contract as
+    // restoreSavedValues (0.1.37: "<id>:<title>" applied by ParamID +
+    // display relay; morph files are always id-keyed).
+    void morphLoad(const std::string& which) {
+        if (which.empty()
+            || (which[0] != 'A' && which[0] != 'B' && which[0] != 'C')) {
+            reply("/reply/morph", "morph: load needs A|B|C", lastSrc_);
+            return;
+        }
+        const int s = which[0] - 'A';
+        if (!morph_.has[s]) {
+            reply("/reply/morph",
+                  "morph: state " + std::string(1, which[0]) + " not captured",
+                  lastSrc_);
+            return;
+        }
+        int n = 0;
+        for (auto& [sid, vals] : morph_.values[s].items()) {
+            if (!vals.is_object()) continue;
+            for (auto& [pname, v] : vals.items()) {
+                if (!v.is_number()) continue;
+                const size_t colon = pname.find(':');
+                bool idKey = colon != std::string::npos && colon > 0;
+                for (size_t k = 0; idKey && k < colon; ++k)
+                    if (pname[k] < '0' || pname[k] > '9') idKey = false;
+                if (!idKey) continue;
+                const uint32_t pid = (uint32_t) std::stoul(pname.substr(0, colon));
+                const float fv = (float) v.get<double>();
+                if (backend_.setParam(sid, pid, fv)) {
+                    backend_.noteParamDisplay(sid, pid, fv);
+                    // Keep the model in lockstep (morph capture reads it -
+                    // see snapshotLiveValues): a load is a host-initiated
+                    // change like any OSC set.
+                    const int sidx = chain.resolveSlot(sid);
+                    if (sidx >= 0) chain.setParamModelById(sidx, pid, fv);
+                    ++n;
+                }
+            }
+        }
+        reply("/reply/morph",
+              "morph: loaded " + std::string(1, which[0]) + " ("
+                  + std::to_string(n) + " params applied)",
+              lastSrc_);
+        logInfo("morph: state " + std::string(1, which[0]) + " loaded ("
+                + std::to_string(n) + " applied)");
+    }
+
+    void morphStatus() {
+        std::string line;
+        for (int s = 0; s < 3; ++s)
+            line += std::string(1, static_cast<char>('A' + s))
+                    + (morph_.has[s] ? ("@ " + morph_.at[s] + "; ")
+                                     : ": not captured; ");
+        const auto managed = morphManagedKeys();
+        line += "managed=" + std::to_string(managed.size());
+        reply("/reply/morph", line, lastSrc_);
+        for (const auto& k : managed) logInfo("morph managed: " + k);
+    }
+
+    void onMorphRequest(const OscMsg& msg) {
+        // /morph/<cmd>[/<arg>] or /morph/<cmd> with the arg in strs[0]
+        std::string rest = msg.addr.substr(std::string("/morph/").size());
+        const size_t slash = rest.find('/');
+        const std::string cmd =
+            slash == std::string::npos ? rest : rest.substr(0, slash);
+        std::string arg;
+        if (slash != std::string::npos) arg = rest.substr(slash + 1);
+        else if (!msg.strs.empty()) arg = msg.strs[0];
+        if (cmd == "capture") morphCapture(arg);
+        else if (cmd == "load") morphLoad(arg);
+        else if (cmd == "status") morphStatus();
+        else reply("/reply/morph",
+                   "morph: unknown command '" + cmd + "' (capture|load|status)",
+                   lastSrc_);
+    }
+
+    // Launch: load the morph sidecar into memory (NOT applied).
+    void restoreMorphStates() {
+        const std::string path = morphFilePath();
+        std::ifstream f(path);
+        if (!f) return;
+        nlohmann::json j;
+        try {
+            f >> j;
+        } catch (const std::exception& e) {
+            logErr(std::string("morph: sidecar parse failed (") + e.what() + ")");
+            return;
+        }
+        if (!j.contains("states") || !j["states"].is_object()) return;
+        for (int s = 0; s < 3; ++s) {
+            const std::string w(1, static_cast<char>('A' + s));
+            if (!j["states"].contains(w)) continue;
+            const auto& st = j["states"][w];
+            morph_.has[s] = st.contains("captured") && st["captured"].get<bool>();
+            morph_.at[s] = st.contains("at") ? st["at"].get<std::string>()
+                                             : std::string();
+            morph_.values[s] = st.contains("values") ? st["values"]
+                                                     : nlohmann::json::object();
+        }
+        int captured = 0;
+        for (int s = 0; s < 3; ++s) if (morph_.has[s]) ++captured;
+        if (captured > 0)
+            logInfo("morph: restored " + std::to_string(captured)
+                    + " state(s) from " + path);
     }
 
     // ---- 0.1.16f: vst-down lifecycle -------------------------------------
