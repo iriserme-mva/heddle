@@ -4,6 +4,7 @@
 #include "heddle/mo_analysis.hpp"   // 00033 P2: bandSpectrum/normalizeRms
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <stdexcept>
 
 namespace heddle {
@@ -175,6 +176,123 @@ MatchCurve matchCorrectionCurve(const std::vector<float>& ref,
         out.freqsHz[i] = std::sqrt(e0 * e1);
     }
     return out;
+}
+
+// --- 00033 P3: bells -> plugin band application ----------------------------
+
+BellAssignResult assignBellsToBands(const std::vector<EqBand>& bells,
+                                    int bandCount,
+                                    const BandRange& range) {
+    BellAssignResult res;
+    if (bandCount <= 0 || bells.empty()) {
+        res.droppedBells = (int) bells.size();
+        return res;
+    }
+    // Keep the bandCount strongest bells (largest |gain|; stable sort keeps
+    // fit order for ties -> deterministic selection).
+    std::vector<size_t> idx(bells.size());
+    std::iota(idx.begin(), idx.end(), size_t{0});
+    std::stable_sort(idx.begin(), idx.end(), [&](size_t a, size_t b) {
+        return std::fabs(bells[a].gainDb) > std::fabs(bells[b].gainDb);
+    });
+    const int keep = std::min<int>(bandCount, (int) bells.size());
+    std::vector<size_t> kept(idx.begin(), idx.begin() + keep);
+    res.droppedBells = (int) bells.size() - keep;
+    // Ascending frequency -> bands 1..keep (stable: equal frequencies keep
+    // selection order, so the result never depends on sort internals).
+    std::stable_sort(kept.begin(), kept.end(), [&](size_t a, size_t b) {
+        return bells[a].freqHz < bells[b].freqHz;
+    });
+    res.assigned.reserve(kept.size());
+    for (int i = 0; i < keep; ++i) {
+        const EqBand& b = bells[kept[(size_t) i]];
+        BellAssign ba;
+        ba.band = i + 1;
+        ba.bell = b;
+        if (b.freqHz < range.freqMinHz) {
+            ba.freqHzClamped = range.freqMinHz;
+            ba.freqClamped = true;
+        } else if (b.freqHz > range.freqMaxHz) {
+            ba.freqHzClamped = range.freqMaxHz;
+            ba.freqClamped = true;
+        } else {
+            ba.freqHzClamped = b.freqHz;
+        }
+        if (b.gainDb < range.gainMinDb) {
+            ba.gainDbClamped = range.gainMinDb;
+            ba.gainClamped = true;
+        } else if (b.gainDb > range.gainMaxDb) {
+            ba.gainDbClamped = range.gainMaxDb;
+            ba.gainClamped = true;
+        } else {
+            ba.gainDbClamped = b.gainDb;
+        }
+        res.assigned.push_back(ba);
+    }
+    return res;
+}
+
+bool solveNormForPhysical(const std::vector<double>& probeNorms,
+                          const std::vector<double>& probePhysicals,
+                          double target, double* outNorm, bool* outClamped) {
+    const size_t n = probeNorms.size();
+    if (n < 2 || n != probePhysicals.size() || !std::isfinite(target))
+        return false;
+    for (size_t i = 0; i < n; ++i) {
+        if (!std::isfinite(probeNorms[i]) || !std::isfinite(probePhysicals[i]))
+            return false;
+        if (probeNorms[i] < 0.0 || probeNorms[i] > 1.0) return false;
+        if (i > 0 && probeNorms[i] <= probeNorms[i - 1]) return false;
+    }
+    // Strictly monotone physical curve (either direction).
+    bool inc = true, dec = true;
+    for (size_t i = 1; i < n; ++i) {
+        const double d = probePhysicals[i] - probePhysicals[i - 1];
+        if (d <= 0.0) inc = false;
+        if (d >= 0.0) dec = false;
+        if (!inc && !dec) return false;
+    }
+    if (outClamped != nullptr) *outClamped = false;
+    // Endpoint targets clamp to the end probe (exact hit = not clamped).
+    const double p0 = probePhysicals[0];
+    const double pE = probePhysicals[n - 1];
+    if (inc) {
+        if (target < p0) {
+            *outNorm = probeNorms[0];
+            if (outClamped != nullptr) *outClamped = true;
+            return true;
+        }
+        if (target > pE) {
+            *outNorm = probeNorms[n - 1];
+            if (outClamped != nullptr) *outClamped = true;
+            return true;
+        }
+    } else {
+        if (target > p0) {
+            *outNorm = probeNorms[0];
+            if (outClamped != nullptr) *outClamped = true;
+            return true;
+        }
+        if (target < pE) {
+            *outNorm = probeNorms[n - 1];
+            if (outClamped != nullptr) *outClamped = true;
+            return true;
+        }
+    }
+    // Piecewise-linear interpolation inside the probed span.
+    for (size_t i = 1; i < n; ++i) {
+        const double a = probePhysicals[i - 1];
+        const double b = probePhysicals[i];
+        const bool between = (a <= b) ? (target >= a && target <= b)
+                                      : (target <= a && target >= b);
+        if (between) {
+            const double t = (target - a) / (b - a);
+            *outNorm = probeNorms[i - 1]
+                     + t * (probeNorms[i] - probeNorms[i - 1]);
+            return true;
+        }
+    }
+    return false;  // unreachable: endpoint checks above cover every target
 }
 
 } // namespace mo

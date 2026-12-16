@@ -110,5 +110,58 @@ MatchCurve matchCorrectionCurve(const std::vector<float>& ref,
                                 double commonDbfs = -18.0,
                                 int smoothPasses = 1);
 
+// --- 00033 P3: fitted bells -> plugin band application ---------------------
+// The apply path between the offline fit (--fit proof) and the live rack:
+// a bell chain becomes concrete band targets, clamped into what the plugin
+// can express. Plugin-agnostic: the host supplies the plugin's physical
+// ranges (calibrated from the plugin's OWN value strings - a hosted VST3
+// parameter surface carries no raw min/max) and converts targets to
+// normalized values with solveNormForPhysical.
+
+// Physical range one plugin band can express (frequency in Hz, gain in dB).
+struct BandRange {
+    double freqMinHz = 20.0;
+    double freqMaxHz = 20000.0;
+    double gainMinDb = -15.0;
+    double gainMaxDb = 15.0;
+};
+
+struct BellAssign {
+    int    band = 0;             // 1-based band number receiving the bell
+    EqBand bell;                 // the requested bell (BEFORE clamping)
+    double freqHzClamped = 0.0;  // target frequency after range clamping
+    double gainDbClamped = 0.0;  // target gain after range clamping
+    bool   freqClamped = false;  // requested frequency was outside the range
+    bool   gainClamped = false;  // requested gain was outside the range
+};
+
+struct BellAssignResult {
+    std::vector<BellAssign> assigned;  // ascending by band number
+    int droppedBells = 0;              // bells beyond bandCount (weakest |gain|)
+};
+
+// Assign fitted bells to the plugin's bands: keep the bandCount strongest
+// bells (largest |gain|, ties keep fit order), sort ascending by frequency,
+// map to bands 1..bandCount. Targets are clamped into the band's physical
+// range (flags reported per band; the original bells are never mutated).
+// bandCount <= 0 or no bells -> empty result (all bells counted as dropped).
+// Deterministic.
+BellAssignResult assignBellsToBands(const std::vector<EqBand>& bells,
+                                    int bandCount,
+                                    const BandRange& range);
+
+// Solve the normalized value realizing a physical target on the plugin's
+// own monotone calibration curve: probeNorms (strictly increasing, within
+// [0,1]) vs probePhysicals (the plugin's value strings at those points,
+// parsed to physical units host-side). Piecewise-linear between probe
+// points - handles linear AND log mappings without assuming either.
+// Targets outside the probed physical range clamp to the endpoint
+// (*outClamped = true; an exact endpoint hit is NOT clamped). Returns
+// false on invalid input (< 2 points, non-finite, non-increasing norms,
+// non-strictly-monotone physicals).
+bool solveNormForPhysical(const std::vector<double>& probeNorms,
+                          const std::vector<double>& probePhysicals,
+                          double target, double* outNorm, bool* outClamped);
+
 } // namespace mo
 } // namespace heddle
