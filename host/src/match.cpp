@@ -375,6 +375,17 @@ int main(int argc, char** argv) {
             f.insert(f.end(), ms.begin(), ms.end());
             const auto dsc = heddle::mo::fluxAndCentroidStats(envMid, fc);
             f.insert(f.end(), dsc.begin(), dsc.end());
+            // Loudness-meter dims (F1-v3 step 1, tasks/00035 item 1; wiki
+            // concepts/loudness-metering): LRA + crest + true peak of the
+            // CHANNEL-BALANCED signal - the dynamics character the v0
+            // spectrum was blind to (the 100x best render squashed crest
+            // 12.9 -> 3.6 while the user heard it as "way louder"). LRA is
+            // family-constant for one-shot material -> z-score neutral by
+            // construction; crest/dBTP carry the transient headroom shape.
+            const auto lm = heddle::mo::measureLoudness(bal, ch, frames, (int)rate);
+            f.push_back(lm.lra);
+            f.push_back(lm.crest);
+            f.push_back(lm.truePeakDbTP);
         }
         return f;
     };
@@ -1130,6 +1141,32 @@ int main(int argc, char** argv) {
                         managed[i].name.c_str(), theta0[i], bestTheta[i]);
     }
 
+    // ---- nearest family member (the standing audio-compare rule needs the
+    // true nearest for the 4th section; renderOut holds the best render here)
+    std::string nearestName;
+    double nearestDist = 0.0;
+    if (haveFolder && a.featureMode >= 2 && !folderUsed.empty()
+        && !densityModel.points.empty() && !densityModel.dimMean.empty()) {
+        const auto q = featuresRun(renderOut, width, srcTotal, srcRate, scfgDens,
+                                   a.featureMode == 3);
+        if (q.size() == densityModel.points[0].size()) {
+            std::vector<double> z(q.size());
+            for (size_t i = 0; i < q.size(); ++i)
+                z[i] = (q[i] - densityModel.dimMean[i]) / densityModel.dimStd[i];
+            nearestDist = 1e300;
+            for (size_t i = 0; i < densityModel.points.size(); ++i) {
+                double s = 0.0;
+                for (size_t d = 0; d < z.size(); ++d) {
+                    const double e = z[d] - densityModel.points[i][d];
+                    s += e * e;
+                }
+                if (s < nearestDist) { nearestDist = std::sqrt(s); nearestName = folderUsed[i]; }
+            }
+            std::printf("heddle-match: nearest family member: %s (z-L2 %.4f)\n",
+                        nearestName.c_str(), nearestDist);
+        }
+    }
+
     // ---- matched.wav / matched.json (the best variant; renderOut holds the
     // finalEv render by construction - finalEv was evaluated after the search) --
     if (const std::string e = writeRenderWav(a.out); !e.empty()) return fail(e);
@@ -1206,7 +1243,7 @@ int main(int argc, char** argv) {
                 f << folderRateMin;
             f << " Hz, " << folderSeconds << " s total\n"
               << (a.featureMode == 3
-                    ? "- features (F1-v3): v2 space (" + std::to_string(7 * scfgDens.bands) + " dims) + per-band inter-channel envelope coherence (" + std::to_string(scfgDens.bands) + ") + M/S balance trajectory mean/std (2) + flux/centroid descriptor stats (6) = " + std::to_string(8 * scfgDens.bands + 8) + " dims, per-dim z-scored across the family\n"
+                    ? "- features (F1-v3): v2 space (" + std::to_string(7 * scfgDens.bands) + " dims) + per-band inter-channel envelope coherence (" + std::to_string(scfgDens.bands) + ") + M/S balance trajectory mean/std (2) + flux/centroid descriptor stats (6) + loudness meter LRA/crest/dBTP (3) = " + std::to_string(8 * scfgDens.bands + 11) + " dims, per-dim z-scored across the family\n"
                     : a.featureMode == 2
                     ? "- features (F1-v2): channel-balanced mid/side; mid RMS-normalized to -18 dBFS; onset-aligned pooled mid spectrum (" + std::to_string(2 * scfgDens.bands) + ") + mid envelope summary attack/decay/crest (" + std::to_string(3 * scfgDens.bands) + ") + pooled side spectrum (" + std::to_string(2 * scfgDens.bands) + ") = " + std::to_string(7 * scfgDens.bands) + " dims, per-dim z-scored across the family\n"
                     : "- features: 24 log bands, 20 - " + std::to_string(scfgDens.fMax) + " Hz (common fMax = min(20 kHz, 0.49 x lowest rate)); each file RMS-normalized to -18 dBFS\n");
@@ -1318,7 +1355,11 @@ int main(int argc, char** argv) {
             for (const auto& r : runs) f << " " << r.cost;
             f << "\n- best seed: " << bestIdx << " ("
               << (runs[bestIdx].converged ? "converged" : "BUDGET SPENT - not necessarily optimal")
-              << ")\n\n"
+              << ")\n"
+              << (nearestName.empty() ? std::string()
+                  : "- nearest family member: " + nearestName + " (z-L2 "
+                    + std::to_string(nearestDist) + ")\n")
+              << "\n"
               << "## Statistical significance\n\n";
             if (a.rankSamples > 0) {
                 f << "- sampling rank: the best theta beats " << (rankFrac * 100.0) << "% of "
