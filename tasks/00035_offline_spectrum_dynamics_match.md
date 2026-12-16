@@ -498,12 +498,25 @@ normalization (z-space, v2) AND within-sample trajectory-consistency stats.
 Standing delivery: every match run ships a 4-section comparison MP3 to
 Telegram - raw | initial (theta0 render) | best (theta_best render) |
 nearest-target (nearest family member, or the reference in --ref mode);
-each section -18 dBFS-normalized, <=5 s, joined with 30 ms 1 kHz beep +
-100 ms gap. Tool: scratch/match_compare.py (RIFF parser handles PCM16/24/32
-+ extensible float32). Initial render: heddle-render <in.wav> <chain.json>
-<out.wav> --bits 32 with a theta0 chain JSON (declared theta0 values from
-the report; undeclared = plugin defaults). First sample sent:
-reports/test2_compare.mp3 (nearest = house_kick_02, L2 37.7 vs best).
+joined with 30 ms 1 kHz beep + 100 ms gap. Tool: scratch/match_compare.py
+(RIFF parser handles PCM16/24/32 + extensible float32). Initial render:
+heddle-render <in.wav> <chain.json><out.wav> --bits 32 with a theta0 chain
+JSON (declared theta0 values from the report; undeclared = plugin
+defaults). First sample sent: reports/test2_compare.mp3 (nearest =
+house_kick_02, L2 37.7 vs best).
+
+**Format revision (user, 2026-12-16, after the noisy-section-4 report):**
+- Each section: -18 dBFS RMS-normalized, but TRIMMED TO ITS ACTIVE REGION
+  first (10 ms-window RMS above the threshold; default -45 dB rel peak,
+  `--trim-db` tightens). Whole-file normalization amplified room-tone
+  tails - the "lot of noise" the user heard in the nearest-target section:
+  real_kick_01's decay carries 10% HF share vs the body's 1% (recording
+  hiss inherent to the sample, not a tool artifact; trimming alone can't
+  remove it - it spans the decay, and cutting it would cut the kick).
+- NO forced 5 s sections: content length + 300 ms pad (user range
+  100-500 ms). TOTAL <= 20 s hard cap (`--max-total`); long sources
+  truncate proportionally ("dont use long sounds such that test records
+  become >20 sec"). One-shot records now land ~4-5 s total.
 
 Real material (all royalty-free, MusicRadar/SampleRadar CDN zips, license
 manifest updated separately):
