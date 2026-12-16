@@ -131,6 +131,7 @@
 #include <map>
 #include <set>        // 0.1.34 (task 00032): once-per-key OSC diagnostics
 #include <memory>
+#include <mutex>      // 00034 M2: morphTargets_ / trim-state guards
 #include <string>
 #include <thread>
 #include <utility>
@@ -166,6 +167,7 @@
 #include "RawVst3.hpp"
 #include "heddle/chain.hpp"
 #include "heddle/config.hpp"
+#include "heddle/mo_morph.hpp"   // 00034 M2: morphInterp spec + classifier
 #include "nlohmann/json.hpp"   // 0.1.31: values sidecar (task 00028)
 #include <fstream>
 #include <cmath>
@@ -918,6 +920,11 @@ public:
 
         runBlock(runIn, runIns, frames);
 
+        // 00034 M2: constant-volume trim - in-place on workOut_ BEFORE the
+        // outData/ringOut_ staging, so device output, ring output and the
+        // trim measurement all see the same signal (see the function comment).
+        morphTrimUpdateAndApply(frames);
+
         if (outData != nullptr) {
             const int width = std::max(1, numOuts);
             for (int c = 0; c < width; ++c) {
@@ -1300,6 +1307,9 @@ private:
         // rebuild the per-slot working set. runBlock is the sole audio entry
         // point, so no lock. With no active curve, slotsCurve_ is empty and we
         // take the fast single-pass path (identical to the legacy behaviour).
+        // 00034 M2: morph push FIRST - before the counter advances, so
+        // scheduleCurveSet's internal block index matches this block's drain.
+        morphPushBlock();
         const uint32_t curBlock = audioBlock_.fetch_add(1, std::memory_order_relaxed);
         if (inblock_) prepareCurvesForBlock(curBlock);
         const bool haveCurve = !slotsCurve_.empty();
@@ -2138,6 +2148,36 @@ private:
         nlohmann::json values[3];    // {sid: {"<id>:<title>": double}}
     };
     MorphStates morph_;
+    // 00034 M2: morph engine state. Position: atomic double (OSC thread
+    // writes via /morph/set, audio thread reads per block - same pattern as
+    // the curve machinery). Targets: rebuilt under morphMtx_ on activation
+    // and on capture-while-active; the audio push iterates under the same
+    // mutex (holds are short, no allocation on the push path).
+    std::atomic<double> morphPos_{0.0};
+    std::atomic<bool>   morphActive_{false};
+    struct MorphTarget {
+        int slotIdx = -1;
+        uint32_t pid = 0;
+        double a = 0.0, b = 0.0, c = 0.0;   // anchor normalized values [A,B,C]
+        heddle::mo::MorphParamClass cls = heddle::mo::MorphParamClass::Linear;
+        float minV = 0.f, maxV = 1.f;       // raw range (domain transforms)
+    };
+    std::vector<MorphTarget> morphTargets_;
+    std::mutex morphMtx_;
+    // Constant-volume trim (M2 decision 4): windowed RMS on the final output
+    // steers a slow trim gain toward the RMS measured at activation (the
+    // first real-signal window re-arms the target). Unity with no signal -
+    // null-audio hosts never trim. State guarded by morphTrimMtx_ (callback
+    // thread updates; /morph/stop resets from the OSC thread).
+    std::atomic<double> morphTrimGain_{1.0};
+    std::mutex morphTrimMtx_;
+    double morphTrimTargetDb_ = -200.0;
+    double morphTrimDb_ = 0.0;
+    double morphTrimAccum_ = 0.0;
+    uint64_t morphTrimFrames_ = 0;
+    uint64_t morphTrimChCount_ = 0;
+    // 250 ms window @ 44.1 kHz; other SRs scale proportionally (v1 note).
+    static constexpr uint64_t kMorphTrimWindow = 11025;
 
     std::string morphFilePath() const {
         const std::string name = sanitizeFileName(cfg_.name);
@@ -2281,6 +2321,8 @@ private:
         morph_.has[s] = true;
         morph_.at[s] = morphStamp();
         morphSaveSidecar();
+        // 00034 M2: a capture while the engine is live re-anchors the targets.
+        if (morphActive_.load()) rebuildMorphTargets();
         reply("/reply/morph",
               "morph: captured " + std::string(1, which[0]) + " ("
                   + std::to_string(n) + " params, "
@@ -2345,8 +2387,247 @@ private:
                                      : ": not captured; ");
         const auto managed = morphManagedKeys();
         line += "managed=" + std::to_string(managed.size());
+        // 00034 M2: engine state + current interpolated values (same scalar
+        // math as the audio push - the E2E reads these across a sweep).
+        line += " pos=" + std::to_string(morphPos_.load());
+        line += " active=" + std::string(morphActive_.load() ? "1" : "0");
+        line += " trimDb=" + std::to_string(morphTrimDb_);
+        std::string vals;
+        {
+            std::lock_guard<std::mutex> g(morphMtx_);
+            const double p = morphPos_.load();
+            int shown = 0;
+            for (const auto& t : morphTargets_) {
+                if (shown++ >= 24) break;
+                std::string sid = (t.slotIdx >= 0 && t.slotIdx < chain.numSlots())
+                                      ? chain.slotName(t.slotIdx)
+                                      : std::string("?");
+                if (!vals.empty()) vals += ";";
+                vals += sid + "|" + std::to_string(t.pid) + "="
+                      + std::to_string(morphEvalTarget(t, p));
+            }
+        }
+        if (!vals.empty()) line += " vals=" + vals;
         reply("/reply/morph", line, lastSrc_);
         for (const auto& k : managed) logInfo("morph managed: " + k);
+    }
+
+    // ---- 00034 M2: morph engine (targets, eval, push, trim) ---------------
+
+    // Scalar mirror of mo::morphInterp - allocation-free so the per-block
+    // audio push stays allocation-free. Domain rules (M2 plan decision 2):
+    // LogFreq/DbGain interpolate in the RAW space (native Hz / native dB;
+    // VST3 normalized maps linearly to raw, so for linear-mapped params
+    // DbGain == Linear by construction - the class documents intent and
+    // future-proofs non-linear mappings), Linear/Categorical interpolate in
+    // normalized space. Categorical snaps by thirds. The core helper
+    // (mo_morph) stays the tested spec; the M2 E2E pins host<->core parity.
+    static double morphLerp3(double a, double b, double c, double p) {
+        return p < 0.5 ? a + (b - a) * (2.0 * p)
+                       : b + (c - b) * (2.0 * p - 1.0);
+    }
+
+    double morphEvalTarget(const MorphTarget& t, double p) const {
+        p = std::min(1.0, std::max(0.0, p));
+        const double span = (double) (t.maxV - t.minV);
+        double v;
+        switch (t.cls) {
+        case heddle::mo::MorphParamClass::LogFreq: {
+            const double ra = t.minV + t.a * span;
+            const double rb = t.minV + t.b * span;
+            const double rc = t.minV + t.c * span;
+            if (ra > 0.0 && rb > 0.0 && rc > 0.0) {
+                const double raw = std::exp(morphLerp3(std::log(ra),
+                                                       std::log(rb),
+                                                       std::log(rc), p));
+                v = span > 0.0 ? (raw - t.minV) / span : t.a;
+            } else {
+                v = morphLerp3(t.a, t.b, t.c, p);   // non-positive fallback
+            }
+            break;
+        }
+        case heddle::mo::MorphParamClass::DbGain: {
+            const double raw = morphLerp3(t.minV + t.a * span,
+                                          t.minV + t.b * span,
+                                          t.minV + t.c * span, p);
+            v = span > 0.0 ? (raw - t.minV) / span : t.a;
+            break;
+        }
+        case heddle::mo::MorphParamClass::Categorical:
+            v = p < 1.0 / 3.0 ? t.a : (p < 2.0 / 3.0 ? t.b : t.c);
+            break;
+        case heddle::mo::MorphParamClass::Linear:
+        default:
+            v = morphLerp3(t.a, t.b, t.c, p);
+            break;
+        }
+        return std::min(1.0, std::max(0.0, v));
+    }
+
+    // Build the target list from the managed set + the live chain's param
+    // metadata (min/max for the raw-domain transforms, stepCount for
+    // categorical detection, title for the name heuristic). Called on
+    // activation and on capture-while-active (OSC thread).
+    void rebuildMorphTargets() {
+        std::vector<MorphTarget> t;
+        if (morph_.has[0] && morph_.has[1] && morph_.has[2]) {
+            for (const auto& full : morphManagedKeys()) {
+                const size_t bar = full.find('|');
+                if (bar == std::string::npos) continue;
+                const std::string sid = full.substr(0, bar);
+                const std::string key = full.substr(bar + 1);  // "<id>:<title>"
+                const size_t colon = key.find(':');
+                if (colon == std::string::npos || colon == 0) continue;
+                bool digits = true;
+                for (size_t k = 0; k < colon; ++k)
+                    if (key[k] < '0' || key[k] > '9') digits = false;
+                if (!digits) continue;
+                const uint32_t pid = (uint32_t) std::stoul(key.substr(0, colon));
+                const std::string title = key.substr(colon + 1);
+                const int sidx = chain.resolveSlot(sid);
+                if (sidx < 0) continue;
+                const ParamSet* ps = chain.slot(sidx);
+                const Param* pp = (ps != nullptr) ? ps->find(pid) : nullptr;
+                if (pp == nullptr) continue;
+                MorphTarget mt;
+                mt.slotIdx = sidx;
+                mt.pid = pid;
+                auto anchorAt = [&](int s) -> double {
+                    if (morph_.values[s].contains(sid)
+                        && morph_.values[s][sid].is_object()
+                        && morph_.values[s][sid].contains(key)
+                        && morph_.values[s][sid][key].is_number())
+                        return morph_.values[s][sid][key].get<double>();
+                    return (double) pp->value;   // missing anchor -> current
+                };
+                mt.a = anchorAt(0);
+                mt.b = anchorAt(1);
+                mt.c = anchorAt(2);
+                mt.cls = (pp->stepCount > 0)
+                             ? heddle::mo::MorphParamClass::Categorical
+                             : heddle::mo::classifyMorphParam(title);
+                mt.minV = pp->minValue;
+                mt.maxV = pp->maxValue;
+                t.push_back(mt);
+            }
+        }
+        std::lock_guard<std::mutex> g(morphMtx_);
+        morphTargets_ = std::move(t);
+    }
+
+    // /morph/set <pos 0..1> - activate (or reposition) the engine.
+    void morphSetPos(const std::string& arg) {
+        if (!(morph_.has[0] && morph_.has[1] && morph_.has[2])) {
+            reply("/reply/morph", "morph: set needs states A+B+C captured",
+                  lastSrc_);
+            return;
+        }
+        double p = 0.0;
+        try {
+            p = std::stod(arg);
+        } catch (const std::exception&) {
+            reply("/reply/morph", "morph: set needs a position 0..1", lastSrc_);
+            return;
+        }
+        p = std::min(1.0, std::max(0.0, p));
+        rebuildMorphTargets();
+        morphPos_.store(p);
+        const bool wasActive = morphActive_.exchange(true);
+        if (!wasActive) {
+            // Re-arm the trim target: the first real-signal window sets it.
+            std::lock_guard<std::mutex> g(morphTrimMtx_);
+            morphTrimTargetDb_ = -200.0;
+            morphTrimDb_ = 0.0;
+            morphTrimGain_.store(1.0, std::memory_order_relaxed);
+        }
+        size_t nt = 0;
+        {
+            std::lock_guard<std::mutex> g(morphMtx_);
+            nt = morphTargets_.size();
+        }
+        reply("/reply/morph",
+              "morph: p=" + std::to_string(p) + " active ("
+                  + std::to_string(nt) + " managed targets)",
+              lastSrc_);
+        logInfo("morph: active at p=" + std::to_string(p) + " ("
+                + std::to_string(nt) + " targets)");
+    }
+
+    // /morph/stop - deactivate; values hold where they are; trim resets.
+    void morphStop() {
+        morphActive_.store(false);
+        {
+            std::lock_guard<std::mutex> g(morphTrimMtx_);
+            morphTrimDb_ = 0.0;
+            morphTrimTargetDb_ = -200.0;
+            morphTrimGain_.store(1.0, std::memory_order_relaxed);
+        }
+        reply("/reply/morph", "morph: stopped (trim reset)", lastSrc_);
+        logInfo("morph: stopped");
+    }
+
+    // Per-block morph push (runBlock, before the block counter advances):
+    // one curve waypoint per managed target - the proven raw-queue path
+    // (anchor re-resolves the held value at drain; duration = 1 block =>
+    // the ramp spans exactly this block; scheduleCurveSet keeps the model
+    // in lockstep, so captures/E2E read current values).
+    void morphPushBlock() {
+        if (!morphActive_.load(std::memory_order_relaxed)) return;
+        const double p = morphPos_.load(std::memory_order_relaxed);
+        std::lock_guard<std::mutex> g(morphMtx_);
+        for (const auto& t : morphTargets_) {
+            if (t.slotIdx < 0) continue;
+            scheduleCurveSet(t.slotIdx, t.pid, (float) morphEvalTarget(t, p),
+                             0.f, 1.f);
+        }
+    }
+
+    // 00034 M2 constant volume (decision 4): windowed RMS on the final
+    // output steers a slow trim gain (5% per 250 ms window => ~1-2 s
+    // settle - no pumping on fast morphs). Target = the first real-signal
+    // window after activation ("the running signal's own recent RMS at
+    // load"). No signal -> unity (null-audio hosts never trim). Applied
+    // in-place on workOut_ BEFORE the outData/ringOut_ staging so device
+    // output, ring output and the measurement all agree.
+    void morphTrimUpdateAndApply(int frames) {
+        if (!morphActive_.load(std::memory_order_relaxed)) return;
+        const int nch = workOut_.getNumChannels();
+        if (nch <= 0 || frames <= 0) return;
+        float gain;
+        {
+            std::lock_guard<std::mutex> g(morphTrimMtx_);
+            for (int c = 0; c < nch; ++c) {
+                const float* ptr = workOut_.getReadPointer(c);
+                for (int f = 0; f < frames; ++f)
+                    morphTrimAccum_ += (double) ptr[f] * (double) ptr[f];
+                morphTrimChCount_ += (uint64_t) frames;
+            }
+            morphTrimFrames_ += (uint64_t) frames;
+            if (morphTrimFrames_ >= kMorphTrimWindow) {
+                const double meanSq = morphTrimAccum_
+                    / (double) std::max<uint64_t>(1, morphTrimChCount_);
+                const double rmsDb =
+                    meanSq > 0.0 ? 10.0 * std::log10(meanSq) : -200.0;
+                if (rmsDb > -60.0) {
+                    if (morphTrimTargetDb_ < -100.0)
+                        morphTrimTargetDb_ = rmsDb;   // first real window
+                    morphTrimDb_ += (morphTrimTargetDb_ - rmsDb) * 0.05;
+                    morphTrimDb_ = std::min(12.0, std::max(-12.0, morphTrimDb_));
+                }
+                const double ng = std::pow(10.0, morphTrimDb_ / 20.0);
+                morphTrimGain_.store(ng, std::memory_order_relaxed);
+                morphTrimAccum_ = 0.0;
+                morphTrimFrames_ = 0;
+                morphTrimChCount_ = 0;
+                gain = (float) ng;
+            } else {
+                gain = (float) morphTrimGain_.load(std::memory_order_relaxed);
+            }
+        }
+        if (gain != 1.0f) {
+            for (int c = 0; c < nch; ++c)
+                workOut_.applyGain(c, 0, frames, gain);
+        }
     }
 
     void onMorphRequest(const OscMsg& msg) {
@@ -2360,9 +2641,12 @@ private:
         else if (!msg.strs.empty()) arg = msg.strs[0];
         if (cmd == "capture") morphCapture(arg);
         else if (cmd == "load") morphLoad(arg);
+        else if (cmd == "set") morphSetPos(arg);          // 00034 M2
+        else if (cmd == "stop") morphStop();              // 00034 M2
         else if (cmd == "status") morphStatus();
         else reply("/reply/morph",
-                   "morph: unknown command '" + cmd + "' (capture|load|status)",
+                   "morph: unknown command '" + cmd
+                       + "' (capture|load|set|stop|status)",
                    lastSrc_);
     }
 
