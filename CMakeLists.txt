@@ -21,6 +21,7 @@ add_library(heddle_core STATIC
     core/src/ring.cpp
     core/src/proxy.cpp
     core/src/mo_analysis.cpp
+    core/src/mo_loudness.cpp
     core/src/mo_fitting.cpp
     core/src/mo_sampler.cpp
     core/src/mo_stats.cpp
@@ -52,6 +53,7 @@ add_executable(heddle_core_tests
   core/tests/test_proxy.cpp
   core/tests/test_paths.cpp
   core/tests/test_mo_analysis.cpp
+  core/tests/test_mo_loudness.cpp
   core/tests/test_mo_fitting.cpp
   core/tests/test_mo_sampler.cpp
   core/tests/test_mo_stats.cpp
