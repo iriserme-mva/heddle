@@ -376,6 +376,94 @@ etc, what do you think?" -> both confirmed against code, scope now:
    MID + SIDE (mid: pooled + envelope summary; side: pooled spectrum) -
    width/stereo character becomes matchable instead of mixed away to mono.
 
+## F1-v3 metric expansion (research 2026-12-16, user msg 28067)
+
+Directive: search mixing/mastering tutorials, sound-engineering books and the
+digital-audio literature; derive WHICH features must be monitored by WHICH
+tools over WHICH time spans/resolutions. Governing principle (user): some
+features **drastically vary between samples but must vary consistently /
+smoothly within each sample** -> the metric needs BOTH family-spread
+normalization (z-space, v2) AND within-sample trajectory-consistency stats.
+
+### Sources (retrieved/verified 2026-12-16)
+- **EBU Tech 3342 v2 (2011)** - Loudness Range; full algorithm + reference
+  MATLAB + compliance tests (PDF retrieved locally).
+- **ITU-R BS.1770-4/-5** - K-weighting (already in `mo_loudness`); gating
+  blocks Tg = 400 ms with 75% overlap (momentary 400 ms / short-term 3 s per
+  EBU Tech 3341 EBU Mode); **true peak** = -12.04 dB -> x4 oversample ->
+  lowpass -> abs -> 20log10 -> +12.04 dB (BS.1770-4 chain, per Essentia docs).
+- **Peeters et al. 2011, "The Timbre Toolbox", JASA 130(5):2903** - canonical
+  low-level descriptor set (centroid, spectral flux, crest, ZCR, attack...)
+  and the key pattern: **distribution stats (std/skew/kurtosis) of the
+  time-varying descriptors**, not just means.
+- **Temporal modulation literature** ("Temporal modulations in speech and
+  music", 2017 review; STM features 2025) - modulation spectrum of the
+  envelope = how sound "moves"; roughness/pump perception lives in modulation
+  bands.
+- **Stereo metering practice** (correlation-meter guides 2026: aubiomix,
+  CMUSE, mixanalytic) - phase correlation (+1..-1), M/S ratio, PER-BAND and
+  time-varying width, mono fold-down safety.
+- **Generation-eval surveys (2025)** - FAD (VGGish embeddings), KLD/MFCC,
+  CLAP score, chroma cosine: embedding-based, weak human-preference
+  correlation documented; R8 research layer only (pretrained weights - NOT a
+  core dependency).
+
+### Exact algorithms to implement (v3)
+1. **LRA** (Tech 3342 §3.1 verbatim): BS.1770 loudness in 3 s sliding
+   windows (>=66% overlap; hop 1 s) -> absolute gate >= -70 LUFS ->
+   abs-gated integrated level -> keep >= integrated - 20 LU ->
+   LRA = P95 - P10 of gated distribution (index sorted[round((n-1)*p/100+1)]).
+   Units: LU. (K-weighting already available in mo_loudness.)
+2. **True peak** (dBTP): 4x-oversampled LP-abs chain; **crest factor** =
+   dBTP - LUFS (industry metering convention).
+3. **Loudness curves** (M 400 ms / 100 ms hop; S 3 s / 1 s hop) -> gated
+   S-curve trajectory stats: std, skew (within-sample smoothness), plus
+   LRA itself.
+4. **Per-band INTER-CHANNEL coherence**: gamma^2 = |S_LR|^2 / (S_LL * S_RR)
+   per band, smoothed over frames - the CORRECTED cousin of the removed
+   bandCoherence (same-band L-vs-R, not cross-band: cross-band averaged
+   coherence cancels for frequency-distinct content; stays removed).
+5. **Spectral flux** (Timbre Toolbox): sum_b |mag_t(b) - mag_{t-1}(b)| per
+   hop -> mean + std of the trajectory.
+6. **Centroid trajectory stats**: mean/std/skew/kurtosis of the per-frame
+   (log-band) spectral centroid - the Timbre Toolbox pattern applied to the
+   existing band machinery.
+7. **Modulation spectrum**: per-band envelope -> FFT of the envelope ->
+   modulation energy in bands <0.5 / 0.5-2 / 2-6 / 6-16 / >16 Hz - the
+   "movement" character and its within-sample smoothness.
+
+### Monitoring matrix (feature -> tool -> window -> role)
+| Feature | Tool | Window/hop | Role |
+|---|---|---|---|
+| Integrated loudness | K-weighted gated (BS.1770) | full, 400 ms blocks | level match (upgrades -18 dBFS RMS) |
+| M / S loudness curves | BS.1770 M=400ms, S=3s | 100 ms / 1 s | trajectory smoothness |
+| LRA | P95-P10 gated S | 3 s windows | macro-dynamics character |
+| True peak / crest | 4x OS LP-abs; dBTP-LUFS | full | transient headroom + punch |
+| Pooled spectrum | 24 log bands (v2, done) | onset-aligned frames | timbre |
+| Envelope attack/decay/crest | per band (v2, done) | frames | transients |
+| Spectral flux | mag STFT diffs | frames | rate of spectral change |
+| Centroid stats | log-band centroid | frames | timbre-evolution smoothness |
+| Inter-channel coherence | same-band complex gamma^2 | bands x frames | width / mono compatibility |
+| M/S balance trajectory | side/mid RMS ratio | 400 ms | width consistency over time |
+| Modulation energy | envelope FFT bands | envelope rate | "movement" character |
+
+### Design principle (user): two axes, one space
+- **Between samples** (family spread): what SHOULD differ across family
+  members - per-dim z-scoring (v2) normalizes it.
+- **Within sample** (consistency/smoothness): trajectory stats (std/skew of
+  loudness/centroid/flux curves, modulation energy, LRA percentile widths,
+  coherence stability) - new v3 dims. Both enter the same z-scored kNN
+  space, so the optimizer is pushed toward renders that have the family's
+  timbre AND the family's temporal character.
+
+### Implementation order (v3)
+1. LRA + true peak + crest + M/S curves (cheapest, standard-pinned,
+   mo_loudness extension).
+2. Inter-channel coherence + M/S balance trajectory (stereo path).
+3. Spectral flux + centroid trajectory stats (band machinery extension).
+4. Modulation spectrum (envelope FFT; needs a window choice decision).
+5. Re-run the 100x protocol with v3 features for comparability (item 6 above).
+
 ## Audio artifact format (user, 2026-12-15) + real-material round
 
 Standing delivery: every match run ships a 4-section comparison MP3 to
