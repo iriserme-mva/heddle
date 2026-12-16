@@ -404,7 +404,21 @@ etc, what do you think?" -> both confirmed against code, scope now:
    comparison + MP3-section normalization to K-weighted (BS.1770/LUFS,
    anchored ~-18 for continuity), and onset-windowed section normalization
    in match_compare.py so padding silence cannot skew section levels.
-6. Re-run the identical 100x protocol afterwards for comparability.
+6. Re-run the identical 100x protocol (same chain/params/optimizer/seeds)
+   in the v2/v3 space for comparability.
+   - PITFALL (found 2026-12-16, 99Sounds test): heddle-match's DEFAULT
+     --params manages only the 6 always-on static flags (Quality, Band N
+     Active) - stuck at 1.0, optimizer "converges" in ~73 evals. The
+     real 15-param set must be passed explicitly (comp:Attack, Dry Mix,
+     Makeup, Ratio, Release RMS, Soft Knee, Threshold + eq:Band 1-4
+     Frequency/Gain), as the v2/v3_4500 runs did.
+   - 99Sounds family test (new material, 2026-12-16): family = 14 pack1
+     kicks, held-out source kick-tron.wav, v3 208-dim, CMA 4500 evals
+     seed 101: initial 197.628 (100th pct of family spread, median
+     15.348) -> final 11.777 (18.7th pct, BELOW the family median) -
+     nearest member kick-808.wav (z-L2 23.13). Compare MP3:
+     reports/99sounds_v3/compare_99sounds.mp3. Broken first attempt
+     (wrong params default) preserved as *_broken* in the same dir.
 7. **Stereo + channel levels** (user, 2026-12-16: "levels - ensure similar
    on all channels by default if not mono, for stereo match mid+side"):
    per-channel RMS equalization by default (channel imbalance is an
@@ -627,3 +641,42 @@ stand-in), 12 managed params, CMA x2 seeds, 900 evals:
   (both terms moved); --ref mode = the mic-matching task as specified
   ("matching another mic from multimic drum recording with any free eq +
   MB compression vst").
+
+## 99 Drum Samples I - licence check for model training (2026-12-16, msg #175)
+
+User directive (email 2026-12-16 11:34, "Re: 99 Drum Samples I"): "off you
+go, delete from here to have space, check if licence allows for model
+training - in our case sound embeddings".
+
+Licence (99sounds.org/license/, text as archived 2026-08-21,
+web.archive.org/web/20260821172208 - live site WAF-blocks datacenter
+fetches):
+- RIGHTS: royalty-free personal AND commercial; "you may use the audio
+  files ... in any number of personal and commercial projects for yourself
+  or a client"; "you may modify audio files according to your requirements
+  and use them for projects like game development, YouTube videos,
+  composition, music production, podcasts, sound design, and more".
+- PROHIBITIONS: (1) sell or redistribute (even free) the audio files on
+  their own or as a separate attachment from any of your work; (2) use in
+  "noise apps / white noise apps / sleep sound apps" and similar software.
+- ATTRIBUTION: not required. DONATIONS: optional.
+
+Verdict for our use (embedding extraction / matcher family material):
+NOT explicitly covered - the licence is SILENT on ML/AI training - but
+nothing prohibits it: extracting sound embeddings is "modify + use ... and
+more", it is internal (no redistribution of the raw files), and Heddle is
+not a noise/sleep app. Risk assessment: low by omission; the derived
+models/embeddings are processed data, not redistributed audio files.
+Hard constraints that stay: the pack never enters the git repo and is
+never redistributed (LICENSES.md manifest entry, match_assets only); if a
+definitive answer is ever needed, the licence page says to contact
+99Sounds directly.
+
+Open items from the same msg:
+- "off you go" = green light for the pack; acquisition still pending -
+  nothing (attachment/Drive link) arrived in the mailbox as of 12:35.
+  Working free-source path remains the MusicRadar CDN zips (see note
+  above); Gumroad $0 checkout stays blocked by reCAPTCHA for Iris.
+- "delete from here to have space" is AMBIGUOUS (delete what, from where)
+  - NOT actioned; asked user for clarification via mail agent digest
+  2026-12-16. No mail/file deletions without explicit scope.
