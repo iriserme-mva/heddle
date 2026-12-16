@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <cstdint>
 #include <numeric>
 #include <random>
 #include <stdexcept>
@@ -265,4 +266,161 @@ TEST_CASE("mo::gainProfiles: a band-specific boost stays in its band") {
     }
     CHECK_THROWS_AS(mo::gainProfiles(std::vector<float>(100), std::vector<float>(101), cfg, 4),
                     std::invalid_argument);
+}
+
+// --- F1-v2 features (tasks/00035: onset-aligned pooled spectrum, envelope
+// summary, inter-band coherence - the position-artifact + dynamics-blindness
+// + phase-blindness fixes) ------------------------------------------------------
+
+namespace {
+// Deterministic kick surrogate: 100 Hz sine, exponential decay (tau),
+// 250 ms long, starting at startMs inside a mostly-silent file.
+std::vector<float> kickLike(double startMs, double tauMs = 60.0, int totalMs = 600) {
+    const int n = static_cast<int>(kFs * totalMs / 1000.0);
+    std::vector<float> x(static_cast<size_t>(n), 0.0f);
+    const int s0 = static_cast<int>(kFs * startMs / 1000.0);
+    const int len = static_cast<int>(kFs * 250.0 / 1000.0);
+    for (int i = 0; i < len && s0 + i < n; ++i) {
+        const double t = static_cast<double>(i) / kFs;
+        x[static_cast<size_t>(s0 + i)] = static_cast<float>(
+            std::exp(-t / (tauMs / 1000.0)) * std::sin(2.0 * kPi * 100.0 * t));
+    }
+    return x;
+}
+// The v2 assembly path (what match.cpp will do per file): onset-align the
+// slice (transient at a fixed relative position, zero-padded front), then
+// re-frame.
+std::vector<std::vector<double>> onsetAlignedEnvelopes(const std::vector<float>& x,
+                                                       const mo::SpectrumConfig& cfg) {
+    const auto env0 = mo::bandEnvelopes(x, cfg);
+    return mo::bandEnvelopes(mo::onsetAlignedSlice(x, env0, cfg.fftSize), cfg);
+}
+} // namespace
+
+TEST_CASE("F1-v2: onset detection + aligned slice") {
+    mo::SpectrumConfig cfg; cfg.sampleRate = kFs;
+    const auto x = kickLike(100.0);
+    const auto env = mo::bandEnvelopes(x, cfg);
+    const int o = mo::detectOnsetFrame(env);
+    const int expected = static_cast<int>(kFs * 100.0 / 1000.0) / (cfg.fftSize / 2);
+    CHECK(std::abs(o - expected) <= 2);   // frames overlap: +/-1 frame ok
+    // The aligned slice puts the loudest sample (the transient attack) at
+    // exactly fftSize/4 into the output.
+    auto argmaxOf = [](const std::vector<float>& v, size_t limit) {
+        int64_t am = 0; double bv = -1.0;
+        for (size_t i = 0; i < std::min(limit, v.size()); ++i) {
+            const double a = std::fabs(double(v[i]));
+            if (a > bv) { bv = a; am = static_cast<int64_t>(i); }
+        }
+        return am;
+    };
+    const auto xs = mo::onsetAlignedSlice(x, env, cfg.fftSize);
+    CHECK(std::abs(argmaxOf(xs, 2 * cfg.fftSize) - cfg.fftSize / 4) <= 4);
+    // Alignment position-invariance: bursts at 100 vs 125 ms land at the
+    // same relative position.
+    const auto x2 = kickLike(125.0);
+    const auto xs2 = mo::onsetAlignedSlice(x2, mo::bandEnvelopes(x2, cfg), cfg.fftSize);
+    CHECK(std::abs(argmaxOf(xs2, 2 * cfg.fftSize) - argmaxOf(xs, 2 * cfg.fftSize)) <= 3);
+    CHECK(mo::detectOnsetFrame({}) == 0);
+    const std::vector<float> zeros(static_cast<size_t>(kFs / 2), 0.0f);
+    CHECK(mo::detectOnsetFrame(mo::bandEnvelopes(zeros, cfg)) == 0);
+    CHECK(mo::onsetAlignedSlice({}, env, cfg.fftSize).empty());
+}
+
+TEST_CASE("F1-v2: pooled spectrum position-invariant where the v0 mean is not") {
+    mo::SpectrumConfig cfg; cfg.sampleRate = kFs;
+    // Click-like 8 ms burst near the file head: 2 ms vs 27 ms offset. The
+    // v0 whole-window mean sees the Hann-taper difference (edge frame);
+    // onset-aligned + sliced pooling sees the same relative event.
+    const auto makeClick = [&](double startMs) {
+        const int n = static_cast<int>(kFs * 600 / 1000.0);
+        std::vector<float> x(static_cast<size_t>(n), 0.0f);
+        const int s0 = static_cast<int>(kFs * startMs / 1000.0);
+        const int len = static_cast<int>(kFs * 8.0 / 1000.0);
+        for (int i = 0; i < len && s0 + i < n; ++i) {
+            const double t = static_cast<double>(i) / kFs;
+            x[static_cast<size_t>(s0 + i)] = static_cast<float>(
+                std::exp(-t / 0.004) * std::sin(2.0 * kPi * 800.0 * t));
+        }
+        return x;
+    };
+    const auto x1 = makeClick(2.0), x2 = makeClick(27.0);
+    const double v0 = mo::spectralDistance(mo::bandSpectrum(x1, cfg),
+                                           mo::bandSpectrum(x2, cfg));
+    const auto p1 = mo::pooledSpectrum(onsetAlignedEnvelopes(x1, cfg), 0, 0);
+    const auto p2 = mo::pooledSpectrum(onsetAlignedEnvelopes(x2, cfg), 0, 0);
+    REQUIRE(p1.size() == p2.size());
+    double worst = 0.0;
+    for (size_t i = 0; i < p1.size(); ++i)
+        worst = std::max(worst, std::fabs(p1[i] - p2[i]));
+    INFO("v0 whole-window mean distance: " << v0 << " | v2 pooled worst dim: " << worst);
+    CHECK(v0 > 3.0);        // the artifact is real for the v0 mean
+    CHECK(worst < v0);      // v2 strictly more position-robust
+    CHECK(worst < 6.0);     // and within a few dB
+}
+
+TEST_CASE("F1-v2: envelopeSummary recovers a known attack/decay") {
+    mo::SpectrumConfig cfg; cfg.sampleRate = kFs;
+    // Burst at 100 ms (leading silence -> clean onset): 150 ms linear rise,
+    // then exponential decay tau = 80 ms. 440 Hz carrier.
+    const int n = static_cast<int>(kFs * 800 / 1000.0);
+    std::vector<float> x(static_cast<size_t>(n), 0.0f);
+    for (int i = 0; i < n; ++i) {
+        const double t = static_cast<double>(i) / kFs;
+        if (t < 0.1) continue;
+        const double u = t - 0.1;
+        const double a = (u < 0.15) ? u / 0.15 : std::exp(-(u - 0.15) / 0.080);
+        x[static_cast<size_t>(i)] = static_cast<float>(
+            0.5 * a * std::sin(2.0 * kPi * 440.0 * t));
+    }
+    const auto env = mo::bandEnvelopes(x, cfg);
+    const double frameMs = 500.0 * cfg.fftSize / kFs;   // ~46.4 ms
+    const int onset = mo::detectOnsetFrame(env);
+    const auto s = mo::envelopeSummary(env, onset, 0, frameMs);
+    REQUIRE(s.size() == 3u * cfg.bands);
+    const int b = bandContaining(440.0, cfg);
+    INFO("onset frame " << onset << " | attack " << s[static_cast<size_t>(b)] * 100
+                        << " ms | decay " << s[static_cast<size_t>(cfg.bands) + b] * 100
+                        << " ms | crest " << s[static_cast<size_t>(2 * cfg.bands) + b] * 10
+                        << " dB");
+    // Attack: 150 ms rise, frame-quantized (~+/-46 ms)
+    CHECK(s[static_cast<size_t>(b)] > 0.5);
+    CHECK(s[static_cast<size_t>(b)] < 2.2);
+    // Decay: 20 dB = 2.3*tau = 184 ms after the peak, frame-quantized
+    CHECK(s[static_cast<size_t>(cfg.bands) + b] > 1.0);
+    CHECK(s[static_cast<size_t>(cfg.bands) + b] < 3.4);
+    CHECK(s[static_cast<size_t>(2 * cfg.bands) + b] > 0.3);   // crest positive
+}
+
+TEST_CASE("F1-v2: feature edge cases") {
+    mo::SpectrumConfig cfg; cfg.sampleRate = kFs;
+    CHECK(mo::pooledSpectrum({}, 0, 0).empty());
+    CHECK(mo::envelopeSummary({}, 0, 0, 46.0).empty());
+    const auto x = kickLike(100.0);
+    const auto env = mo::bandEnvelopes(x, cfg);
+    const auto p = mo::pooledSpectrum(env, static_cast<int>(env.size()) + 5, 0);
+    CHECK(p.size() == 2 * cfg.bands);             // clamped window -> floor dims
+    const auto e = mo::envelopeSummary(env, static_cast<int>(env.size()) + 5, 0, 46.0);
+    CHECK(e.size() == 3 * cfg.bands);
+    // Steady tone: median ~= max across frames in the tone's band
+    std::vector<float> tone(static_cast<size_t>(kFs), 0.0f);
+    for (size_t i = 0; i < tone.size(); ++i)
+        tone[i] = static_cast<float>(0.2 * std::sin(2.0 * kPi * 440.0
+                                                    * static_cast<double>(i) / kFs));
+    const auto te = mo::bandEnvelopes(tone, cfg);
+    const auto tp = mo::pooledSpectrum(te, 0, 0);
+    REQUIRE(tp.size() == 2 * cfg.bands);
+    const int bTone = bandContaining(440.0, cfg);
+    INFO("tone band " << bTone << ": median " << tp[static_cast<size_t>(bTone)]
+                      << " max " << tp[static_cast<size_t>(cfg.bands) + bTone]);
+    CHECK(std::fabs(tp[static_cast<size_t>(bTone)]
+                  - tp[static_cast<size_t>(cfg.bands) + bTone]) < 6.0);
+    // diagnostic: which band (if any) shows the largest median/max gap
+    double worst = 0.0;
+    int worstB = -1;
+    for (size_t b = 0; b < cfg.bands; ++b) {
+        const double dd = std::fabs(tp[b] - tp[cfg.bands + b]);
+        if (dd > worst) { worst = dd; worstB = static_cast<int>(b); }
+    }
+    INFO("worst band " << worstB << " median/max gap " << worst);
 }

@@ -20,6 +20,7 @@
 #pragma once
 
 #include <complex>
+#include <cstdint>
 #include <vector>
 
 namespace heddle {
@@ -59,6 +60,49 @@ std::vector<double> bandSpectrum(const std::vector<float>& x,
 // (every row has cfg.bands entries).
 std::vector<std::vector<double>> bandEnvelopes(const std::vector<float>& x,
                                                const SpectrumConfig& cfg);
+
+// --- F1-v2 features (tasks/00035: onset-aligned, pooled, envelope-aware,
+// coherence; the position-artifact + dynamics-blindness fixes) ---------------
+// All windowed features share the bandEnvelopes framing (fftSize Hann,
+// hop = fftSize/2, frame duration frameMs = 500*fftSize/sampleRate).
+
+// Onset frame: the first frame whose mean non-floor band level rises above
+// the file's quiet reference (20th percentile of per-frame levels) + riseDb.
+// One-shots with leading silence -> first audible frame; this is what makes
+// the pooled features position-invariant. Returns 0 when nothing exceeds
+// the threshold (near-silent input) or env is empty.
+int detectOnsetFrame(const std::vector<std::vector<double>>& env,
+                     double riseDb = 6.0);
+
+// Onset-aligned slice (F1-v2 assembly entry point): detect the onset frame
+// in env, refine to the loudest sample within that frame's extent, then
+// return the signal starting fftSize/4 samples BEFORE the onset (zero-
+// padded front when the onset is earlier). The transient always lands at
+// the same relative position in the first analysis frame (Hann weight
+// ~0.5 there) - the edge taper that made v0 position-sensitive (+192.5 for
+// a 25 ms delay) cannot occur. Returns {} for empty input.
+std::vector<float> onsetAlignedSlice(const std::vector<float>& x,
+                                     const std::vector<std::vector<double>>& env,
+                                     int fftSize);
+
+// Pooled per-band spectrum over frames [start, start+window) (window <= 0
+// -> to the end): [median_b | max_b], 2*bands dims, dB scale. The median
+// kills the position/silence artifact of the v0 whole-window mean (measured:
+// 25 ms delay -> +192.5); the max keeps transient peak content.
+std::vector<double> pooledSpectrum(const std::vector<std::vector<double>>& env,
+                                   int startFrame, int windowFrames);
+
+// Per-band envelope summary over the window: [attack_ms/100, decay_ms/100,
+// crest_db/10] per band, 3*bands dims (bounded scales for kNN balance).
+// attack = (peak frame - start)*frameMs; decay = peak -> 20 dB below peak
+// (censored at window end); crest = peak - window mean. frameMs = frame
+// duration in ms. The per-band attack IS the transient arrival time per
+// frequency band - the phase-vs-frequency content of a local transient
+// (inter-band coherence, by contrast, cancels under frame averaging for
+// frequency-distinct content: the phase rotates 2*pi*df*hop/sr per frame).
+std::vector<double> envelopeSummary(const std::vector<std::vector<double>>& env,
+                                    int startFrame, int windowFrames,
+                                    double frameMs);
 
 // Gain-vs-level profiles: bin frames by their INPUT level into equal-count
 // quantile bins, then average (output band level - input band level) per

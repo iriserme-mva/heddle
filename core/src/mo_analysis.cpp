@@ -90,6 +90,12 @@ void frameBandAmpSq(const std::vector<double>& frame, const SpectrumConfig& cfg,
     }
 }
 
+// Per-frame COMPLEX band sums were prototyped here for inter-band coherence
+// (F1-v2), but frame-averaged cross-band coherence cancels for
+// frequency-distinct content (phase rotates 2*pi*df*hop/sr per frame) - the
+// transient phase-vs-frequency content lives in the per-band ATTACK times
+// (envelopeSummary) instead. See tasks/00035 F1-v2 scope item 3.
+
 // Empty bands (bin mask == 0) take the nearest non-empty neighbor's value;
 // a fully empty row floors at kDbFloor.
 void fillEmptyBands(std::vector<double>& row, const std::vector<int>& bins) {
@@ -231,6 +237,130 @@ std::vector<std::vector<double>> bandEnvelopes(const std::vector<float>& x,
     }
     return out;
 }
+
+// --- F1-v2 features ----------------------------------------------------------
+
+int detectOnsetFrame(const std::vector<std::vector<double>>& env, double riseDb) {
+    if (env.empty()) return 0;
+    // Per-frame level = mean of the non-floor bands (dB mean; floor values
+    // only occur for empty rows, which fillEmptyBands already repaired).
+    std::vector<double> lvl(env.size());
+    for (size_t f = 0; f < env.size(); ++f) {
+        double s = 0.0;
+        int c = 0;
+        for (double v : env[f])
+            if (v > -200.0) { s += v; ++c; }
+        lvl[f] = (c > 0) ? s / double(c) : -240.0;
+    }
+    std::vector<double> sorted = lvl;
+    std::sort(sorted.begin(), sorted.end());
+    const double q = sorted[sorted.size() / 5];   // 20th percentile
+    const double thr = q + riseDb;
+    for (size_t f = 0; f < lvl.size(); ++f)
+        if (lvl[f] >= thr && lvl[f] > -200.0)
+            return static_cast<int>(f);
+    return 0;   // nothing exceeded the threshold (near-silent)
+}
+
+std::vector<float> onsetAlignedSlice(const std::vector<float>& x,
+                                     const std::vector<std::vector<double>>& env,
+                                     int fftSize) {
+    if (x.empty() || fftSize <= 0) return {};
+    const int o = detectOnsetFrame(env);
+    const int64_t hop = fftSize / 2;
+    const int64_t base = std::max<int64_t>(0, int64_t(o) * hop);
+    // Loudest sample within the detected frame's extent (+ a hop/4 margin
+    // before it): the transient's attack point, sample-accurate.
+    const int64_t lo = std::max<int64_t>(0, base - hop / 4);
+    const int64_t hi = std::min<int64_t>(int64_t(x.size()), base + fftSize);
+    int64_t onset = base;
+    double bv = -1.0;
+    for (int64_t i = lo; i < hi; ++i) {
+        const double v = std::fabs(double(x[static_cast<size_t>(i)]));
+        if (v > bv) { bv = v; onset = i; }
+    }
+    // Slice so the onset lands fftSize/4 into the output (zero-padded front
+    // when the onset sits earlier): the transient always lands at the same
+    // relative position in the first analysis frame (Hann weight ~0.5).
+    const int64_t pad = fftSize / 4;
+    const int64_t start = std::max<int64_t>(0, onset - pad);
+    const int64_t front = pad - (onset - start);   // 0 when onset >= pad
+    const int64_t take = int64_t(x.size()) - start;
+    std::vector<float> y(static_cast<size_t>(front + take), 0.0f);
+    for (int64_t i = 0; i < take; ++i)
+        y[static_cast<size_t>(front + i)] = x[static_cast<size_t>(start + i)];
+    return y;
+}
+
+namespace {
+// Shared window clamp for the envelope-matrix features: [lo, hi) frame range.
+void clampWindow(size_t nFrames, int startFrame, int windowFrames, int* lo, int* hi) {
+    *lo = std::max(0, startFrame);
+    int h = (windowFrames > 0) ? std::min(*lo + windowFrames, (int)nFrames)
+                               : (int)nFrames;
+    *hi = std::max(*lo, std::min(h, (int)nFrames));
+}
+} // namespace
+
+std::vector<double> pooledSpectrum(const std::vector<std::vector<double>>& env,
+                                   int startFrame, int windowFrames) {
+    const size_t n = env.empty() ? 0u : env[0].size();
+    std::vector<double> out(2 * n, kDbFloor);
+    if (env.empty()) return out;
+    int lo = 0, hi = 0;
+    clampWindow(env.size(), startFrame, windowFrames, &lo, &hi);
+    if (lo >= (int)env.size()) return out;
+    std::vector<std::vector<double>> col(n);
+    for (int f = lo; f < hi; ++f)
+        for (size_t b = 0; b < n; ++b)
+            col[b].push_back(env[static_cast<size_t>(f)][b]);
+    for (size_t b = 0; b < n; ++b) {
+        auto& v = col[b];
+        if (v.empty()) continue;
+        const size_t m = v.size() / 2;
+        std::nth_element(v.begin(), v.begin() + static_cast<long>(m), v.end());
+        double med = v[m];
+        if (v.size() % 2 == 0)
+            med = 0.5 * (v[m] + *std::max_element(v.begin(), v.begin() + static_cast<long>(m)));
+        out[b] = med;
+        out[n + b] = *std::max_element(v.begin(), v.end());
+    }
+    return out;
+}
+
+std::vector<double> envelopeSummary(const std::vector<std::vector<double>>& env,
+                                    int startFrame, int windowFrames, double frameMs) {
+    const size_t n = env.empty() ? 0u : env[0].size();
+    std::vector<double> out(3 * n, 0.0);
+    if (env.empty() || !(frameMs > 0.0)) return out;
+    int lo = 0, hi = 0;
+    clampWindow(env.size(), startFrame, windowFrames, &lo, &hi);
+    if (lo >= (int)env.size()) return out;
+    const double nf = double(hi - lo);
+    for (size_t b = 0; b < n; ++b) {
+        int peak = lo;
+        double pk = env[static_cast<size_t>(lo)][b];
+        double sum = 0.0;
+        for (int f = lo; f < hi; ++f) {
+            const double v = env[static_cast<size_t>(f)][b];
+            sum += v;
+            if (v > pk) { pk = v; peak = f; }
+        }
+        int decayEnd = hi;   // censored at the window end
+        for (int f = peak + 1; f < hi; ++f)
+            if (env[static_cast<size_t>(f)][b] < pk - 20.0) { decayEnd = f; break; }
+        out[b]         = double(peak - lo) * frameMs / 100.0;
+        out[n + b]     = double(decayEnd - peak) * frameMs / 100.0;
+        out[2 * n + b] = (pk - sum / nf) / 10.0;
+    }
+    return out;
+}
+
+// bandCoherence was removed before shipping: frame-averaged cross-band
+// coherence cancels for frequency-distinct content (the phase rotates
+// 2*pi*df*hop/sr per frame, so |mean cross-spectrum| -> ~1/sqrt(N)). The
+// transient phase-vs-frequency content is captured by the per-band ATTACK
+// times in envelopeSummary instead. See tasks/00035 F1-v2 item 3.
 
 LevelProfile gainProfiles(const std::vector<float>& in, const std::vector<float>& out,
                           const SpectrumConfig& cfg, int bins) {
