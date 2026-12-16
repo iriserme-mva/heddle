@@ -925,6 +925,35 @@ public:
         // trim measurement all see the same signal (see the function comment).
         morphTrimUpdateAndApply(frames);
 
+        // 00035 live capture (00033 P1): dry = this block's input, wet = the
+        // final post-trim output. Fixed-capacity buffers, no allocation here.
+        if (matchCapState_.load(std::memory_order_acquire) == 1) {
+            const int ch = std::max(1, std::min(matchCapCh_,
+                             std::min(runIns, workOut_.getNumChannels())));
+            const uint64_t w = matchCapWritten_.load(std::memory_order_relaxed);
+            const uint64_t capHalf = kMatchCapMaxFrames;
+            for (int c = 0; c < ch; ++c) {
+                const float* dry = (c < runIns) ? runIn[c] : nullptr;
+                const float* wet = (c < workOut_.getNumChannels())
+                                       ? workOut_.getReadPointer(c) : nullptr;
+                for (uint64_t f = 0; f < (uint64_t) frames; ++f) {
+                    const uint64_t idx = (w + f) * 2u + (uint64_t) c;
+                    if (idx >= capHalf * 2u) break;
+                    matchDryBuf_[idx] = dry ? dry[f] : 0.f;
+                    matchWetBuf_[idx] = wet ? wet[f] : 0.f;
+                }
+            }
+            const uint64_t nw = std::min(w + (uint64_t) frames, capHalf);
+            matchCapWritten_.store(nw, std::memory_order_relaxed);
+            const uint64_t left = matchCapTotal_ > nw ? matchCapTotal_ - nw : 0;
+            matchCapFramesLeft_.store(left, std::memory_order_relaxed);
+            if (left == 0) {
+                matchCapCh_ = ch;
+                matchCapTotal_ = nw;
+                matchCapState_.store(2, std::memory_order_release);
+            }
+        }
+
         if (outData != nullptr) {
             const int width = std::max(1, numOuts);
             for (int c = 0; c < width; ++c) {
@@ -980,6 +1009,10 @@ public:
 
     // ---- juce::Timer (OSC poll, message thread) ----------------------------
     void timerCallback() override {
+        // 00035 live capture: write-pending handoff (message thread; keeps
+        // the WAV file I/O off the audio thread).
+        if (matchCapState_.load(std::memory_order_acquire) == 2)
+            matchCaptureWriteOut();
         heddle::CpScope _cpTimer(cphost::S.oscTimer);
         OscMsg msg;
         OscUdp::SourceAddr src;
@@ -1833,6 +1866,12 @@ private:
     }
 
     void handleOsc(const OscMsg& msg, const OscUdp::SourceAddr& src) {
+        // 00035 live capture (00033 P1 folded in): routed BEFORE the core
+        // classify(), which would read /chain/match/* as slot "match".
+        if (msg.addr.rfind("/chain/match/", 0) == 0) {
+            onMatchRequest(msg);
+            return;
+        }
         const osc_addr::ParamAction a = osc_addr::classify(msg);
         switch (a.op) {
         case osc_addr::ParamAction::Op::QueryChain:
@@ -2178,6 +2217,24 @@ private:
     uint64_t morphTrimChCount_ = 0;
     // 250 ms window @ 44.1 kHz; other SRs scale proportionally (v1 note).
     static constexpr uint64_t kMorphTrimWindow = 11025;
+    // ---- 00035 live capture mode (00033 P1 folded in) ----------------------
+    // Dry/wet window taps for the match workflow: the audio thread fills
+    // fixed-capacity buffers (stride-2 interleaved, max stereo); the message
+    // thread (timerCallback) writes 16-bit WAV + meta once the window
+    // elapses. State: 0 idle -> 1 capturing -> 2 write-pending -> 0.
+    // Plain buffer writes happen-before the release stores of state 2; the
+    // writer acquires on state, so the audio path needs no lock.
+    static constexpr uint64_t kMatchCapMaxFrames = 44100ull * 30;  // spec 5-30 s
+    std::atomic<int>      matchCapState_{0};
+    std::atomic<uint64_t> matchCapFramesLeft_{0};
+    std::atomic<uint64_t> matchCapWritten_{0};
+    std::vector<float>    matchDryBuf_;   // capacity kMatchCapMaxFrames * 2
+    std::vector<float>    matchWetBuf_;
+    int      matchCapCh_ = 2;
+    uint64_t matchCapTotal_ = 0;          // audio-written before state=2 (release)
+    std::string matchRefPath_;
+    std::string matchCapLast_ = "none";   // last written capture prefix (status)
+    std::mutex  matchMtx_;                // buffer alloc + ref/last metadata
 
     std::string morphFilePath() const {
         const std::string name = sanitizeFileName(cfg_.name);
@@ -2627,6 +2684,139 @@ private:
         if (gain != 1.0f) {
             for (int c = 0; c < nch; ++c)
                 workOut_.applyGain(c, 0, frames, gain);
+        }
+    }
+
+    // ---- 00035 live capture mode (00033 P1 folded in): OSC surface ---------
+
+    // Minimal 16-bit PCM WAV writer (interleaved float input, x86 little-endian
+    // host ints written raw). Capacity buffers may hold up to kMatchCapMaxFrames
+    // frames; only `frames` are written.
+    static bool writeWav16(const std::string& path, const std::vector<float>& buf,
+                           uint64_t frames, int ch, uint32_t sr) {
+        std::ofstream f(path, std::ios::binary);
+        if (!f) return false;
+        const uint32_t dataBytes = (uint32_t) (frames * (uint64_t) ch * 2u);
+        auto u32 = [&f](uint32_t v) { f.write((const char*) &v, 4); };
+        auto u16 = [&f](uint16_t v) { f.write((const char*) &v, 2); };
+        u32(0x46464952u); u32(8u + 36u + dataBytes); u32(0x45564157u);   // RIFF/WAVE
+        u32(0x20746d66u); u32(16u); u16(1); u16((uint16_t) ch);          // fmt PCM
+        u32(sr); u32((uint32_t) ((uint64_t) sr * ch * 2u)); u16((uint16_t) (ch * 2u)); u16(16);
+        u32(0x61746164u); u32(dataBytes);                                // data
+        for (uint64_t i = 0; i < frames * (uint64_t) ch; ++i) {
+            float s = buf[i];
+            s = s < -1.f ? -1.f : (s > 1.f ? 1.f : s);
+            const int32_t v = (int32_t) std::llround((double) s * 2147483647.0);
+            u16((uint16_t) (int16_t) v);
+        }
+        return (bool) f;
+    }
+
+    // state==2 handoff (message thread): the buffers are complete (the audio
+    // thread's plain writes happen-before its release store of state 2; this
+    // acquire-load sees them). Writes dry/wet WAV + meta JSON, then back to 0.
+    void matchCaptureWriteOut() {
+        const uint64_t frames = matchCapTotal_;
+        const int ch = std::max(1, matchCapCh_);
+        const uint32_t sr = (uint32_t) std::max(1, cfg_.sampleRate);
+        std::lock_guard<std::mutex> g(matchMtx_);
+        char ts[32];
+        const std::time_t t = std::time(nullptr);
+        std::strftime(ts, sizeof(ts), "%Y%m%d-%H%M%S", std::localtime(&t));
+        const std::string dir = heddle::paths::matchDir();
+        const std::string dryPath = dir + "/capture-" + ts + "-dry.wav";
+        const std::string wetPath = dir + "/capture-" + ts + "-wet.wav";
+        const std::string metaPath = dir + "/capture-" + ts + ".json";
+        if (!writeWav16(dryPath, matchDryBuf_, frames, ch, sr)
+            || !writeWav16(wetPath, matchWetBuf_, frames, ch, sr)) {
+            logErr("match: capture WAV write failed -> " + dir);
+            matchCapLast_ = "write-failed";
+            matchCapState_.store(0, std::memory_order_release);
+            return;
+        }
+        std::ofstream m(metaPath, std::ios::trunc);
+        // JSON-safe path form (matchDir joins with backslashes on Windows;
+        // forward slashes are universally accepted by the consumers).
+        auto jpath = [](const std::string& s) {
+            std::string o = s;
+            for (auto& c : o) if (c == '\\') c = '/';
+            return o;
+        };
+        m << "{\n  \"kind\": \"match-capture\",\n  \"version\": 1,\n"
+          << "  \"at\": \"" << ts << "\",\n"
+          << "  \"frames\": " << frames << ",\n"
+          << "  \"sample_rate\": " << sr << ",\n"
+          << "  \"channels\": " << ch << ",\n"
+          << "  \"chain\": \"" << cfg_.name << "\",\n"
+          << "  \"ref\": \"" << matchRefPath_ << "\",\n"
+          << "  \"dry\": \"" << jpath(dryPath) << "\",\n"
+          << "  \"wet\": \"" << jpath(wetPath) << "\"\n}\n";
+        matchCapLast_ = std::string("capture-") + ts;
+        logInfo("match: captured " + std::to_string(frames) + " frames ("
+                + std::to_string(ch) + " ch, " + std::to_string(sr)
+                + " Hz) -> " + dir);
+        matchCapState_.store(0, std::memory_order_release);
+    }
+
+    void matchCaptureStart(const std::string& secsArg) {
+        if (matchCapState_.load() != 0) {
+            reply("/reply/match", "match: capture already running", lastSrc_);
+            return;
+        }
+        double secs = 10.0;
+        try {
+            secs = std::stod(secsArg);
+        } catch (const std::exception&) {
+            reply("/reply/match", "match: capture needs seconds (1..30)",
+                  lastSrc_);
+            return;
+        }
+        secs = std::min(30.0, std::max(1.0, secs));
+        {
+            std::lock_guard<std::mutex> g(matchMtx_);
+            if (matchDryBuf_.empty()) {
+                matchDryBuf_.assign(kMatchCapMaxFrames * 2u, 0.f);
+                matchWetBuf_.assign(kMatchCapMaxFrames * 2u, 0.f);
+            }
+            const int wch = workOut_.getNumChannels();
+            matchCapCh_ = std::max(1, std::min(2, wch > 0 ? wch : 2));
+        }
+        matchCapTotal_ = (uint64_t) (secs * (double) std::max(1, cfg_.sampleRate));
+        matchCapWritten_.store(0);
+        matchCapFramesLeft_.store(matchCapTotal_);
+        matchCapState_.store(1, std::memory_order_release);
+        reply("/reply/match", "match: capturing " + std::to_string(secs)
+              + " s (dry+wet)", lastSrc_);
+        logInfo("match: capture started (" + std::to_string(secs) + " s)");
+    }
+
+    void onMatchRequest(const OscMsg& msg) {
+        std::string rest = msg.addr.substr(std::string("/chain/match/").size());
+        const size_t slash = rest.find('/');
+        const std::string cmd =
+            slash == std::string::npos ? rest : rest.substr(0, slash);
+        std::string arg;
+        if (slash != std::string::npos) arg = rest.substr(slash + 1);
+        else if (!msg.strs.empty()) arg = msg.strs[0];
+        else if (!msg.floats.empty()) arg = std::to_string(msg.floats[0]);
+        if (cmd == "capture") {
+            matchCaptureStart(arg);
+        } else if (cmd == "ref") {
+            {
+                std::lock_guard<std::mutex> g(matchMtx_);
+                matchRefPath_ = arg;
+            }
+            reply("/reply/match", "match: ref set to " + arg, lastSrc_);
+            logInfo("match: ref -> " + arg);
+        } else if (cmd == "status") {
+            std::string s = "match: state=" + std::to_string(matchCapState_.load())
+                + " framesLeft=" + std::to_string(matchCapFramesLeft_.load())
+                + " ref=" + matchRefPath_ + " last=" + matchCapLast_;
+            reply("/reply/match", s, lastSrc_);
+        } else {
+            reply("/reply/match",
+                  "match: unknown command '" + cmd + "' (capture|ref|status)",
+                  lastSrc_);
         }
     }
 

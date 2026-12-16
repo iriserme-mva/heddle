@@ -100,6 +100,14 @@ inline std::string dumpsDir() {
     return d;
 }
 
+// 00035 live capture mode (00033 P1 folded in): dry/wet match-capture
+// windows + refs land here (user-data home, task 00029).
+inline std::string matchDir() {
+    const std::string d = detail::join(root(), "match");
+    detail::ensureDir(d);
+    return d;
+}
+
 inline std::string configsDir() {
     const std::string d = detail::join(root(), "configs");
     detail::ensureDir(d);

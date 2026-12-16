@@ -6,7 +6,16 @@ practical), F1-v2 (onset-aligned pooled + envelope + stereo mid/side +
 z-scored density, `--features v2`), F1-v3 metering (LRA/TP/crest, Tech 3342
 compliance-pinned) + coherence/M-S trajectory/flux/centroid + loudness dims
 (`--features v3`, 208 dims). Running: v3-208 4x4500 comparability run.
-Remaining: v3-vs-v0/v2 verdict + MP3. Step 4 (modulation spectrum) shipped
+Remaining: v3-vs-v0/v2 verdict + MP3. **LIVE CAPTURE MODE P1 SHIPPED**
+(2026-12-16; 00033 folded-in design): `/chain/match/capture <secs 1..30>`,
+`/chain/match/ref <path>`, `/chain/match/status` - dry+wet window taps
+(audio thread fills fixed-capacity buffers, message thread writes via
+release/acquire state handoff) -> 16-bit WAV + meta JSON in
+`%USERPROFILE%\Heddle\match` (paths::matchDir); routed BEFORE core
+classify (else /chain/match/* reads as slot "match"). E2E
+match_capture_e2e.py PASS. Next: P2 one-shot fit&apply (00033 design
+record: correction curve = 20*log10(|Ref|/|Wet|) per band -> greedy bell
+placement + coordinate-descent refinement). Step 4 (modulation spectrum) shipped
 in `5dc930c` + short-file crash fix (frames<4 -> neutral zeros, never {}:
 real_kick_11.wav is 0.08 s and a ragged 203/208-dim mix killed the run as
 an uncaught throw - pinned by test).
