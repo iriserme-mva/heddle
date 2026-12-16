@@ -3,6 +3,31 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## CI auto-fix: perf_commit trend-SVG rebase conflict (2026-12-16)
+
+- 🔨 **CI run `49796602450` (sha `a344f57`, 0.1.44) RED on 1/8 jobs —
+  auto-fix attempt 1/3.** `core`+`host` green on all 3 OSes (7/7); only
+  `perf_commit` failed. Root cause (job log): the run's perf-bot commit
+  raced a concurrent perf-bot push (`3e2d9cd`, report for `25f4ca5`) that
+  landed on main mid-run. Both commits rewrite the same **derived**
+  `perf_reports/trends/*.svg` (regenerated from the whole JSON history
+  every run), so the rebase-tolerant push loop hit a content conflict;
+  the old code did `git rebase --abort` and retried from the stale HEAD →
+  all 5 attempts rejected (non-fast-forward) → job failed. Per-commit
+  report files have unique timestamped names and never conflict — only the
+  trend charts can. Fix (`.github/workflows/ci.yml`, perf_commit push
+  loop): on rebase conflict, keep our side for `perf_reports/`, regenerate
+  the trend charts with `tools/perf_infographic.py --repo .` from the FULL
+  merged JSON history (both runs' data dirs auto-merge cleanly), then
+  `GIT_EDITOR=true git rebase --continue`; abort only if that fails. The
+  exact sequence was verified in a scratch two-diverging-commits repo sim
+  (conflict → resolve → continue → fast-forward push OK). No JUCE/build
+  constraints touched. Next run re-runs the full matrix (ci.yml is a code
+  path) and the new perf_commit must survive the next race.
+- Side note: local main carried an unpushed docs commit (`c18faaf`) while
+  origin had moved to `3e2d9cd`; integrated with a plain rebase (no force
+  push; docs-only, no overlap) → `9d05132`, pushed together with this fix.
+
 ## CI auto-fix: JUCE patch EOL + learn-list UDP wait (2026-12-15)
 
 - 🔨 **CI run `49548153479` (sha `c47c849`, 0.1.42) RED on 2/8 jobs — auto-fix
@@ -1652,6 +1677,7 @@ current after every session** — last section first.
 | host: `heddle-host` `--gui` param-control window (t3inc2) | ✅ **CI GREEN** (run 38733502466, `de0c36c`): local 4/4 verified 2026-10-15 (core 57/57, smoke, OSC 4/4, `--gui` clean exit) + full CI green: `ChainGuiContent` + `HeddleHostWindow` (ResizableWindow) spliced into `host_main.cpp` (~1143 lines); CMake `+juce_graphics`/`juce_gui_basics` on heddle-host; **deadlock fix**: `guiStart()` before audio-thread start (GUI ctor takes `chainLock_` blocking once; audio thread try-locks per 512-sample block → post-startup GUI uses `GenericScopedTryLock` only) |
 | host: CMake (JUCE 8.0.4 sha256-pinned, opt-in HEDDLE_BUILD_HOST) | ✅ pushed; FORMATS VST3 wrapper fix pending CI verification |
 | host: CI (3-OS matrix + smoke param assertions) | 🔨 run 49548153479 (`c47c849`): host-ubuntu RED — 0.1.42 JUCE accessor patch LF-blob vs CRLF-tarball (strict in-repo git apply; Windows autocrlf masked it), host-macos cancelled (fail-fast); attempt 1 = `--ignore-whitespace` in PATCH_COMMAND (verified in-repo for both patch variants). Prev: run 48281125582 (`003b1f4`) windows.h include fix, landed; run 45458546552 proxy-plugin include, fixed |
+| CI infra: `perf_commit` job (perf_reports bot push loop) | 🔨 run 49796602450 (`a344f57`, 0.1.44): RED on perf_commit ONLY (core+host 7/7 green all 3 OSes) — concurrent perf-bot push (`3e2d9cd`) raced on derived `perf_reports/trends/*.svg`; rebase conflict → old code `--abort`ed and retried stale HEAD → 5× rejected. Fix: on conflict, regenerate trends from merged JSON history + `GIT_EDITOR=true git rebase --continue` (sequence verified in scratch repo sim). See top section 2026-12-16 |
 | cli: `heddle-render` offline audio→audio (item 8) | ✅ **CI GREEN** (run 38021890348, `df334c1`): param-push + stride-invariant render + CMake + CI render job (WAV selftest + `DryMix=0.5` gain-ratio assert on all 3 OSes). First compile red 3/3 (bare `int64` + const `createWriterFor`) fixed in the same commit |
 | prebuilt binaries / distribution | ✅ **CODE-ONLY policy** (decision 2026-10-15, Miha): all binary assets purged from GitHub (3 release assets from v0.1.5 + 15 workflow artifacts deleted 2026-10-15); `release.yml` removed; new manual-only `build.yml` (workflow_dispatch, 3-OS, 7-day artifact retention) + `heddle-ci-artifact-fetch` skill (fetch locally → delete from GH); README re-written (no "quick start binaries"; License section documents JUCE AGPL/commercial + VST3 SDK constraint). Long term: code-only, or buy JUCE commercial licence if we ever distribute commercially |
 | packaging (item 8f) | ✅ root LICENSE (MIT), `--version` + CMake version stamp 0.1.0, README render docs + JUCE AGPLv3/commercial license correction |

@@ -479,7 +479,19 @@ jobs:
             echo "push rejected (attempt $i) - rebasing onto origin/main"
             git fetch origin main
             if ! git rebase origin/main; then
-              git rebase --abort || true
+              # A concurrent perf-bot commit can only conflict in
+              # perf_reports/trends/*.svg: derived charts regenerated every
+              # run (per-commit files have unique timestamped names and
+              # merge cleanly). Keep our side, then regenerate the trends
+              # from the FULL merged JSON history (both runs' data dirs are
+              # in the tree) and continue the rebase. Without this the
+              # abort leaves HEAD stale and every retry is rejected again.
+              git checkout --theirs -- perf_reports/ 2>/dev/null || true
+              python tools/perf_infographic.py --repo . || true
+              git add -A perf_reports/
+              if ! GIT_EDITOR=true git rebase --continue; then
+                git rebase --abort || true
+              fi
             fi
             sleep $((i * 5))
           done
