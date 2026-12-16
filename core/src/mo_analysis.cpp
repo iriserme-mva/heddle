@@ -436,6 +436,86 @@ std::vector<double> msBalanceTrajectory(const std::vector<float>& mid,
     return {mean, std::sqrt(v / double(ratios.size()))};
 }
 
+std::vector<double> fluxAndCentroidStats(const std::vector<std::vector<double>>& envDb,
+                                         const SpectrumConfig& cfg) {
+    if (envDb.empty() || envDb[0].empty()) return {};
+    const size_t frames = envDb.size(), bands = envDb[0].size();
+    for (const auto& row : envDb)
+        if (row.size() != bands) return {};
+    // Geometric band centers (same log-spacing convention as the spectra)
+    std::vector<double> centers(bands, 0.0);
+    const double lo = cfg.fMin > 0.0 ? cfg.fMin : 20.0;
+    const double hi = cfg.fMax > lo ? cfg.fMax : lo * 100.0;
+    for (size_t b = 0; b < bands; ++b) {
+        const double e0 = lo * std::pow(hi / lo, double(b) / double(bands));
+        const double e1 = lo * std::pow(hi / lo, double(b + 1) / double(bands));
+        centers[b] = std::sqrt(e0 * e1);
+    }
+    // Linear energies (dB envelope -> power)
+    std::vector<std::vector<double>> e(frames, std::vector<double>(bands, 0.0));
+    for (size_t t = 0; t < frames; ++t)
+        for (size_t b = 0; b < bands; ++b)
+            e[t][b] = std::pow(10.0, envDb[t][b] / 10.0);
+    std::vector<double> out;
+    // Flux trajectory stats
+    std::vector<double> flux;
+    if (frames >= 2) {
+        for (size_t t = 1; t < frames; ++t) {
+            double num = 0.0, tot = 0.0;
+            for (size_t b = 0; b < bands; ++b) {
+                num += std::fabs(e[t][b] - e[t - 1][b]);
+                tot += 0.5 * (e[t][b] + e[t - 1][b]);
+            }
+            flux.push_back(num / (tot + 1e-12));
+        }
+    }
+    if (!flux.empty()) {
+        double s = 0.0;
+        for (double v : flux) s += v;
+        const double m = s / double(flux.size());
+        double va = 0.0;
+        for (double v : flux) va += (v - m) * (v - m);
+        out.push_back(m);
+        out.push_back(std::sqrt(va / double(flux.size())));
+    } else {
+        out.push_back(0.0);
+        out.push_back(0.0);
+    }
+    // Centroid trajectory stats
+    std::vector<double> cent;
+    for (size_t t = 0; t < frames; ++t) {
+        double num = 0.0, den = 0.0;
+        for (size_t b = 0; b < bands; ++b) {
+            num += centers[b] * e[t][b];
+            den += e[t][b];
+        }
+        if (den <= 1e-18) continue;   // silent frame: no centroid
+        cent.push_back(num / den);
+    }
+    if (cent.size() >= 2) {
+        double s = 0.0;
+        for (double v : cent) s += v;
+        const double m = s / double(cent.size());
+        double m2 = 0.0, m3 = 0.0, m4 = 0.0;
+        for (double v : cent) {
+            const double d = v - m;
+            m2 += d * d; m3 += d * d * d; m4 += d * d * d * d;
+        }
+        const double n = double(cent.size());
+        const double sd = std::sqrt(m2 / n);
+        out.push_back(m);
+        out.push_back(sd);
+        out.push_back(sd > 1e-9 ? (m3 / n) / (sd * sd * sd) : 0.0);
+        out.push_back(sd > 1e-9 ? (m4 / n) / (sd * sd * sd * sd) : 0.0);
+    } else {
+        out.push_back(cent.empty() ? 0.0 : cent[0]);
+        out.push_back(0.0);
+        out.push_back(0.0);
+        out.push_back(0.0);
+    }
+    return out;
+}
+
 namespace {
 // Shared window clamp for the envelope-matrix features: [lo, hi) frame range.
 void clampWindow(size_t nFrames, int startFrame, int windowFrames, int* lo, int* hi) {

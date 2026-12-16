@@ -133,6 +133,21 @@ std::vector<double> msBalanceTrajectory(const std::vector<float>& mid,
                                         const std::vector<float>& side,
                                         int sampleRate, int windowMs = 400);
 
+// F1-v3 descriptor stats over band-energy envelopes (tasks/00035 F1-v3
+// item 6; wiki concepts/timbre-descriptors - the Timbre Toolbox pattern of
+// distribution stats over time-varying descriptors):
+// - Relative spectral flux on the LINEAR band energies:
+//     flux_t = sum_b |e_t(b) - e_{t-1}(b)| / (0.5*(sum_b e_t(b) +
+//     sum_b e_{t-1}(b)) + 1e-12)
+//   -> {mean, std}: rate of spectral change + its stability.
+// - Per-frame spectral centroid (geometric band centers weighted by linear
+//   energy; near-silent frames skipped) -> {mean, std, skew, kurtosis}
+//   (kurtosis = plain beta2, not excess; degenerate spread -> 0).
+// Returns 6 dims: [fluxMean, fluxStd, centMean, centStd, centSkew,
+// centKurt]. Empty/ragged envelope -> {}.
+std::vector<double> fluxAndCentroidStats(const std::vector<std::vector<double>>& envDb,
+                                         const SpectrumConfig& cfg);
+
 // Pooled per-band spectrum over frames [start, start+window) (window <= 0
 // -> to the end): [median_b | max_b], 2*bands dims, dB scale. The median
 // kills the position/silence artifact of the v0 whole-window mean (measured:

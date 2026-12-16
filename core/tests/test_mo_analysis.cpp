@@ -565,3 +565,34 @@ TEST_CASE("F1-v3: msBalanceTrajectory - width level + consistency") {
     const auto t4 = mo::msBalanceTrajectory(mid, std::vector<float>(n, 0.0f), fs, 400);
     CHECK(t4[0] == 0.0);   // silent side -> mean 0 is still a valid ratio 0
 }
+
+TEST_CASE("F1-v3: fluxAndCentroidStats - spectral change + centroid moments") {
+    mo::SpectrumConfig cfg; cfg.sampleRate = 44100; cfg.bands = 8;
+    cfg.fMin = 100.0; cfg.fMax = 8000.0;
+    // (a) steady flat envelope -> zero flux, zero-spread centroid
+    std::vector<std::vector<double>> flat(20, std::vector<double>(8, -30.0));
+    const auto s1 = mo::fluxAndCentroidStats(flat, cfg);
+    REQUIRE(s1.size() == 6u);
+    CHECK(std::fabs(s1[0]) < 1e-9);   // flux mean
+    CHECK(std::fabs(s1[1]) < 1e-9);   // flux std
+    CHECK(s1[3] < 1e-6);              // centroid std ~ 0
+    CHECK(s1[4] == 0.0);              // skew degenerate
+    CHECK(s1[5] == 0.0);              // kurtosis degenerate
+    CHECK(s1[2] > 100.0);             // centroid inside [fMin, fMax]
+    CHECK(s1[2] < 8000.0);
+    // (b) a hot band migrating low->high: strong flux, wide centroid spread
+    std::vector<std::vector<double>> bright(20, std::vector<double>(8, -60.0));
+    for (int t = 0; t < 20; ++t) {
+        const int shift = t * 7 / 19;   // 0..7
+        bright[static_cast<size_t>(t)][static_cast<size_t>(std::min(7, shift))] = -10.0;
+    }
+    const auto s2 = mo::fluxAndCentroidStats(bright, cfg);
+    CHECK(s2[0] > 0.1);                // large frame-to-frame change
+    CHECK(s2[3] > 500.0);              // centroid migrated across bands
+    CHECK(s2[5] > 1.0);                // beta2 of a near-uniform walk
+    CHECK(std::isfinite(s2[4]));
+    // (c) degenerate shapes
+    CHECK(mo::fluxAndCentroidStats({}, cfg).empty());
+    std::vector<std::vector<double>> ragged = {{-30.0, -30.0}, {-30.0}};
+    CHECK(mo::fluxAndCentroidStats(ragged, cfg).empty());
+}
