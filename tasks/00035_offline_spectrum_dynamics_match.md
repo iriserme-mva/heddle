@@ -338,6 +338,38 @@ mag-scaling offset):
   (kills the position artifact), envelope-aware density cost, coherence /
   constant-Q ridge features for sweep tracking.
 
+### F1-v2 consolidated scope (2026-12-16, user inputs folded in)
+
+User (msg re 100x study): "we discussed phase vs freq components to
+consider. If I listen to them, the target kick is way louder and boxy; I
+think the overall normalisations should be applied before tuning the eq
+etc, what do you think?" -> both confirmed against code, scope now:
+
+1. **Onset alignment + pooled frame stats** - max/percentile pooling over
+   frames (kills the +192.5 position artifact); onset-detection windows.
+2. **Envelope-aware density** - attack/decay/crest + per-band envelope
+   curve features inside the kNN feature vector (folder mode currently
+   scores STATIC spectra only; F2 dynamics is ref-based and inert there).
+3. **Coherence / phase features** (from the phase-vs-freq discussion:
+   power spectrum is phase-blind - polarity invert delta +0.000; inter-band
+   phase coherence and transient phase-vs-frequency (sweep trajectories)
+   structurally invisible) - coherence matrix + constant-Q ridge features.
+4. **Normalization BEFORE the chain** (user): source currently enters the
+   plugins at native level - normalization is applied only at MEASURE time
+   (render scaled to ref RMS / per-file -18 dBFS). Consequence: theta is
+   level-confounded (Threshold/Makeup/Ratio compensate source-level
+   mismatch, not timbre) and non-portable across sources. Fix: pre-gain
+   source to a standard operating level before the chain; matched.json
+   records the pre-gain so the theta contract is "level source to X,
+   apply theta".
+5. **Perceptual loudness normalization** (user's "way louder and boxy"
+   observation): -18 dBFS RMS treats boxy midrange as equal to dark sub
+   energy; the ear reads boxy louder (equal-loudness contours). Upgrade
+   comparison + MP3-section normalization to K-weighted (BS.1770/LUFS,
+   anchored ~-18 for continuity), and onset-windowed section normalization
+   in match_compare.py so padding silence cannot skew section levels.
+6. Re-run the identical 100x protocol afterwards for comparability.
+
 ## Audio artifact format (user, 2026-12-15) + real-material round
 
 Standing delivery: every match run ships a 4-section comparison MP3 to
