@@ -20,6 +20,7 @@
 // caller's job (same contract as mo_analysis).
 #pragma once
 
+#include <cstdint>
 #include <vector>
 
 namespace heddle {
@@ -37,6 +38,40 @@ double kWeightedLoudness(const std::vector<float>& x, int sampleRate);
 // input -> returned unchanged (a gain on silence is meaningless).
 std::vector<float> normalizeKWeighted(const std::vector<float>& x,
                                       double targetLKFS, int sampleRate);
+
+// --- F1-v3 metering (EBU Tech 3341/3342 + ITU-R BS.1770-4; tasks/00035
+// F1-v3 spec: LRA, true peak, crest, momentary/short-term curves) ---------
+
+struct LoudnessMeter {
+    // K-weighted integrated loudness (BS.1770 mean-square sum over channels,
+    // G = 1.0 per channel; full-signal, NO gating - consistent with
+    // kWeightedLoudness). -240.0 = digital silence floor.
+    double integratedLUFS = -240.0;
+    // EBU Tech 3342 LRA (LU): P95 - P10 of the 3 s short-term loudness
+    // distribution after cascaded gating (absolute -70 LUFS, then relative
+    // -20 LU below the abs-gated integrated level). Files shorter than one
+    // full 3 s window fall back to a single whole-file window -> LRA = 0
+    // (a one-shot kick simply has no macro dynamics; documented).
+    double lra = 0.0;
+    // ITU-R BS.1770-4 true peak (dBTP): band-limited 4x oversampled max |x|
+    // over all channels. Simplified interpolator: 32-tap Hamming-windowed
+    // sinc lowpass at fs_orig/2, DC-gain normalized - accuracy ~0.1 dB,
+    // suitable for matching costs, NOT delivery compliance.
+    double truePeakDbTP = -240.0;
+    // Crest factor = truePeakDbTP - integratedLUFS (industry metering
+    // convention); -240.0 when either side is silent.
+    double crest = -240.0;
+    // Momentary (400 ms window / 100 ms hop) and short-term (3 s / 1 s hop)
+    // loudness curves in LUFS. Empty when the file is shorter than one full
+    // window (short-term has the single-window LRA fallback instead).
+    std::vector<double> momentary, shortTerm;
+};
+
+// Full meter over a planar channel-major signal (x[c*frames + f]; ch == 1
+// is a plain mono vector). Throws std::invalid_argument on sampleRate <= 0,
+// ch < 1 or ragged input; empty/silent input returns the -240 defaults.
+LoudnessMeter measureLoudness(const std::vector<float>& planar, int ch,
+                              int64_t frames, int sampleRate);
 
 } // namespace mo
 } // namespace heddle

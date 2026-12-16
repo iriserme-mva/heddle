@@ -7,6 +7,7 @@
 #include "heddle/mo_loudness.hpp"
 
 #include <cmath>
+#include <stdexcept>
 #include <vector>
 
 // C++17 has no std::numbers; the core builds at gnu++17.
@@ -128,4 +129,104 @@ TEST_CASE("sample-rate consistency") {
     // loudness must stay within ~1 dB (the weighting curve is smooth there)
     const double l48 = kWeightedLoudness(x, 48000);
     CHECK(std::abs(l48 - l44) < 1.0);
+}
+
+// --- F1-v3 metering (EBU Tech 3341/3342 + ITU-R BS.1770-4) ---------------
+namespace {
+// Stereo sine (same phase in both channels), per-channel peak amplitude.
+std::vector<float> stereoSine(int fs, double freq, double peak, double secs) {
+    const int64_t n = (int64_t)std::lround(fs * secs);
+    std::vector<float> x(static_cast<size_t>(2 * n), 0.0f);
+    for (int64_t i = 0; i < n; ++i) {
+        const double s = peak * std::sin(2.0 * kPi * freq * double(i) / double(fs));
+        x[static_cast<size_t>(i)] = float(s);
+        x[static_cast<size_t>(n + i)] = float(s);
+    }
+    return x;
+}
+// Time-concatenate two stereo segments (planar channel-major: L|L R|R).
+std::vector<float> concatStereo(const std::vector<float>& a,
+                                const std::vector<float>& b, int64_t n) {
+    std::vector<float> x(static_cast<size_t>(4 * n), 0.0f);
+    for (int64_t i = 0; i < n; ++i) {
+        x[static_cast<size_t>(i)] = a[static_cast<size_t>(i)];
+        x[static_cast<size_t>(n + i)] = b[static_cast<size_t>(i)];
+        x[static_cast<size_t>(2 * n + i)] = a[static_cast<size_t>(n + i)];
+        x[static_cast<size_t>(3 * n + i)] = b[static_cast<size_t>(n + i)];
+    }
+    return x;
+}
+} // namespace
+
+TEST_CASE("F1-v3 LRA: Tech 3342 compliance test 1 (-20/-30 dBFS x 20 s -> 10 LU)") {
+    const int fs = 48000;
+    const int64_t n = 20 * fs;
+    const auto a = stereoSine(fs, 1000.0, std::pow(10.0, -20.0 / 20.0), 20.0);
+    const auto b = stereoSine(fs, 1000.0, std::pow(10.0, -30.0 / 20.0), 20.0);
+    const auto x = concatStereo(a, b, n);
+    const auto m = heddle::mo::measureLoudness(x, 2, 2 * n, fs);
+    CHECK(std::fabs(m.lra - 10.0) < 1.0);
+    CHECK(m.integratedLUFS > -30.0);
+    CHECK(m.integratedLUFS < -15.0);
+}
+
+TEST_CASE("F1-v3 LRA: compliance test 2 (-20/-15 dBFS -> 5 LU)") {
+    const int fs = 48000;
+    const int64_t n = 20 * fs;
+    const auto a = stereoSine(fs, 1000.0, std::pow(10.0, -20.0 / 20.0), 20.0);
+    const auto b = stereoSine(fs, 1000.0, std::pow(10.0, -15.0 / 20.0), 20.0);
+    const auto x = concatStereo(a, b, n);
+    const auto m = heddle::mo::measureLoudness(x, 2, 2 * n, fs);
+    CHECK(std::fabs(m.lra - 5.0) < 1.0);
+}
+
+TEST_CASE("F1-v3 true peak + crest: band-limited, scaled, identity holds") {
+    const int fs = 48000;
+    // full-scale 1 kHz sine: samples hit +-1.0 exactly (48 samples/period)
+    const auto x = stereoSine(fs, 1000.0, 1.0, 1.0);
+    const auto m = heddle::mo::measureLoudness(x, 2, fs, fs);
+    CHECK(m.truePeakDbTP > -0.5);   // ~= 0 dBTP, no under-read
+    CHECK(m.truePeakDbTP < 1.0);
+    // crest identity (exact by construction)
+    CHECK(std::fabs(m.crest - (m.truePeakDbTP - m.integratedLUFS)) < 1e-9);
+    // a synthetic steady stereo sine has ~zero crest under the LUFS
+    // convention (K-weight + channel summing offset the -3 dB sine factor);
+    // real program material reads ~10-20. Just bound the synthetic case.
+    CHECK(std::fabs(m.crest) < 5.0);
+    // half-scale sine: TP = -6.02 dB
+    const auto y = stereoSine(fs, 1000.0, 0.5, 1.0);
+    const auto m2 = heddle::mo::measureLoudness(y, 2, fs, fs);
+    CHECK(std::fabs(m2.truePeakDbTP - (-6.02)) < 0.3);
+}
+
+TEST_CASE("F1-v3 curves: momentary/short-term windows + short-file fallback") {
+    const int fs = 48000;
+    const auto x = stereoSine(fs, 1000.0, 0.5, 1.0);   // 1 s stereo
+    const auto m = heddle::mo::measureLoudness(x, 2, fs, fs);
+    // momentary: 400 ms window / 100 ms hop over 1 s -> (48000-19200)/4800+1 = 7
+    CHECK(m.momentary.size() == 7);
+    // short-term: 3 s window > 1 s file -> single-window fallback, LRA = 0
+    CHECK(m.shortTerm.size() == 1);
+    CHECK(m.lra == 0.0);
+    // steady sine: every momentary value ~= integrated
+    for (double v : m.momentary)
+        CHECK(std::fabs(v - m.integratedLUFS) < 0.5);
+    // 10 s file: short-term count = (480000-144000)/48000+1 = 8; steady -> LRA ~ 0
+    const auto big = stereoSine(fs, 1000.0, 0.5, 10.0);
+    const auto mb = heddle::mo::measureLoudness(big, 2, 10 * fs, fs);
+    CHECK(mb.shortTerm.size() == 8);
+    CHECK(mb.lra < 0.5);
+}
+
+TEST_CASE("F1-v3 meter: silence + throw contracts") {
+    const int fs = 48000;
+    const std::vector<float> z(static_cast<size_t>(fs), 0.0f);
+    const auto m = heddle::mo::measureLoudness(z, 1, fs, fs);
+    CHECK(m.integratedLUFS == -240.0);
+    CHECK(m.truePeakDbTP == -240.0);
+    CHECK(m.crest == -240.0);
+    CHECK(m.lra == 0.0);
+    CHECK_THROWS_AS(heddle::mo::measureLoudness(z, 1, fs, 0), std::invalid_argument);
+    CHECK_THROWS_AS(heddle::mo::measureLoudness(z, 0, fs, fs), std::invalid_argument);
+    CHECK_THROWS_AS(heddle::mo::measureLoudness(z, 2, fs, fs), std::invalid_argument);
 }
