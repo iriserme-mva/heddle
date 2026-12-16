@@ -117,3 +117,41 @@ the existing M1-M3 linearity/constant-volume checks.
 - Exactly 3 states (engine generalizes to N later): CONFIRMED.
 - Faders first, x/y pad later: CONFIRMED.
 - Managed set auto-detected (no allowlist): CONFIRMED.
+
+## M1 progress (2026-12-16) — capture + persistence DONE, E2E-verified
+
+Shipped (commit `c149247`): `/morph/capture A|B|C` (address-embedded or
+string arg), `/morph/load A|B|C`, `/morph/status`; sidecar
+`<chain>.morph.json` (states/captured/at/values in the 0.1.37 `id:title`
+keyspace, managed set = cross-state disagreements, categorical-jump
+warnings); `restoreMorphStates` at startup (in-memory only, NOT applied —
+explicit `/morph/load` applies). E2E on the null-audio host: capture A →
+OSC set → capture B → managed detects exactly the differing param → load A
+→ capture C verifies the load round-trip → clean exit. PASS.
+
+Two root causes found + fixed on the way (both E2E-pinned):
+
+1. **Host-kill crash in capture**: `morphManagedKeys`/sidecar read
+   `values[s][sid].get<double>()` — missing the `[k]` level, so nlohmann
+   threw type_error.302 on an object; uncaught in the juce::Timer callback
+   → `std::terminate` killed the host on the first capture (silent death,
+   no sidecar). Fixed with `[k]` + `is_object` guards.
+2. **Stale readback under default in-block mode**: an OSC set becomes a
+   curve waypoint; the chord reaches the plugin via the raw VST3 queue,
+   which never touches the JUCE param cache. A plugin that does not report
+   back (empty outputParameterChanges; e.g. the smoke plugin — verified:
+   CPU-STATS `relay=0` after a set) leaves `paramValue` frozen at load-time
+   values, so captures saved 1.0 instead of 0.2. The 0.1.41 refreshModel
+   mirror-movement guard already encoded this fact. Fix: capture reads the
+   MODEL (`Param.value` — current on every host-initiated path), and
+   `morphLoad` + `restoreSavedValues` now write the model in lockstep.
+   Note: `saveEditorValues` (0.1.37, user-critical) still reads paramValue —
+   fine for reporting plugins (real-world), stale for non-reporting ones;
+   follow-up candidate, deliberately untouched in M1.
+
+Also diagnosed (not a bug): probe "dead host" reports were (a) messages
+sent before the socket bound under CPU load — gate probes on the `ready,`
+log line — and (b) MSYS vs Win32 pid namespaces in bash job reports.
+
+Next: M2 interpolation engine + constant-volume trim, anchors per D2
+(most distant + orthogonal in repr space from the dataset).
