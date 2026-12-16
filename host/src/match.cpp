@@ -129,6 +129,10 @@ struct Args {
     int modelPerRound = 24;
     int modelClusters = 3;
     int stagnationLimit = 40; // CMA gens without a new best -> stop; 0 = off (budget studies)
+    // 00033 P2 fit mode: --fit dry.wav wet.wav ref.wav -> correction curve ->
+    // bell chain (offline proof of the capture-mode matcher; no chain needed).
+    bool fitMode = false;
+    std::string fitDry, fitWet, fitRef;
     int seeds = 1;
     unsigned rngSeed = 20261215u;
     int rankSamples = 0;
@@ -241,7 +245,54 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--out"))    a.out = next("--out");
         else if (!std::strcmp(argv[i], "--json"))   a.json = next("--json");
         else if (!std::strcmp(argv[i], "--report")) a.report = next("--report");
+        else if (!std::strcmp(argv[i], "--fit")) {
+            a.fitMode = true;
+            if (i + 3 < argc) {
+                a.fitDry = argv[i + 1]; a.fitWet = argv[i + 2]; a.fitRef = argv[i + 3];
+                i += 3;
+            }
+        }
         else { std::fprintf(stderr, "heddle-match: unknown option '%s'\n", argv[i]); usage(); return 2; }
+    }
+    // ---- 00033 P2 fit mode: dry/wet/ref -> correction curve -> bell chain ----
+    if (a.fitMode) {
+        if (a.fitDry.empty() || a.fitWet.empty() || a.fitRef.empty()) {
+            std::fprintf(stderr, "heddle-match: --fit needs dry.wav wet.wav ref.wav\n");
+            return 2;
+        }
+        std::vector<float> dryD, wetD, refD;
+        double dryR = 0, wetR = 0, refR = 0;
+        int dryC = 0, wetC = 0, refC = 0;
+        int64_t dryN = 0, wetN = 0, refN = 0;
+        std::string e;
+        if (!readWavPlanar(a.fitDry, 2, &dryD, &dryR, &dryC, &dryN, &e)) return fail(e);
+        if (!readWavPlanar(a.fitWet, 2, &wetD, &wetR, &wetC, &wetN, &e)) return fail(e);
+        if (!readWavPlanar(a.fitRef, 2, &refD, &refR, &refC, &refN, &e)) return fail(e);
+        if (std::fabs(dryR - wetR) > 1e-6 || std::fabs(dryR - refR) > 1e-6)
+            return fail("--fit: all three WAVs must share the sample rate");
+        auto mono = [](const std::vector<float>& d, int ch, int64_t n) {
+            std::vector<float> m((size_t) n, 0.f);
+            for (int c = 0; c < ch; ++c)
+                for (int64_t f = 0; f < n; ++f)
+                    m[(size_t) f] += d[(size_t) c * n + f];
+            if (ch > 0) for (auto& v : m) v /= (float) ch;
+            return m;
+        };
+        const std::vector<float> refM = mono(refD, refC, refN);
+        const std::vector<float> wetM = mono(wetD, wetC, wetN);
+        heddle::mo::SpectrumConfig scfg;
+        scfg.sampleRate = (int) dryR;
+        scfg.bands = 24;      // design: 24-32 log bands; v1 = 24, full range
+        scfg.fMin = 20.0;
+        scfg.fMax = 20000.0;
+        const auto mc = heddle::mo::matchCorrectionCurve(refM, wetM, scfg);
+        heddle::mo::BellFitConfig bcfg;   // defaults: 8 bands, 0.5 dB floor, 0.25 RMS stop
+        const auto fit = heddle::mo::fitBellChain(mc.correctionDb, mc.freqsHz, bcfg);
+        std::printf("heddle-match fit: levelOffsetDb=%.2f residualRmsDb=%.3f bands=%d\n",
+                    mc.levelOffsetDb, fit.residualRmsDb, (int) fit.bands.size());
+        for (const auto& b : fit.bands)
+            std::printf("  bell %8.1f Hz %+6.2f dB q=%.2f\n", b.freqHz, b.gainDb, b.q);
+        return 0;
     }
     if (!haveSource || !haveChain) { usage(); return 2; }
     if (!haveRef && !haveFolder) {
