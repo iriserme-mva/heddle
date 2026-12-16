@@ -469,4 +469,19 @@ jobs:
           fi
           n=$(git diff --cached --numstat | wc -l)
           git commit -m "perf: run results + infographics for ${GITHUB_SHA:0:7} ($n files)"
-          git push origin HEAD:main
+          # Rebase-tolerant push: main can move during a run (races with
+          # developer pushes). Re-fetch + rebase + retry, up to 5 attempts.
+          for i in 1 2 3 4 5; do
+            if git push origin HEAD:main; then
+              echo "perf report pushed on attempt $i"
+              exit 0
+            fi
+            echo "push rejected (attempt $i) - rebasing onto origin/main"
+            git fetch origin main
+            if ! git rebase origin/main; then
+              git rebase --abort || true
+            fi
+            sleep $((i * 5))
+          done
+          echo "perf report push failed after 5 attempts"
+          exit 1
