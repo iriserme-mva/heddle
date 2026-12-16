@@ -90,6 +90,54 @@ the existing M1-M3 linearity/constant-volume checks.
   topology validation (categorical mismatch warnings).
 - **M2 Morph engine v1**: managed-set detection, log-f/dB-gain interpolation,
   per-block waypoint push, OSC position control, host-side RMS trim.
+
+## M2 implementation plan (2026-12-16, grounded in the M1 machinery)
+
+Design decisions (v1):
+1. **Path**: one position p in [0,1]; p < 0.5 -> lerp(A,B), p >= 0.5 ->
+   lerp(B,C) (B is the middle anchor). 2-D morph rejected for v1 - the
+   user's requirement is a three-state path.
+2. **Interpolation domains** (name-heuristic per managed param):
+   - `*Freq*` / Hz-like -> LOG-frequency interpolation (equal-ratio moves,
+     perceptually linear);
+   - `*Gain*` / dB-like -> dB-domain lerp (0 dB = unity);
+   - everything else (Q, ratio, attack/release ms, mix, categorical-ish
+     floats) -> plain lerp. Categorical/discrete params: snap to the anchor
+     value at p-crossing (no half-states) - warn in status.
+3. **Per-block push**: morph position = atomic float (OSC thread writes,
+   audio thread reads per block - same pattern the curve machinery uses).
+   Each block computes the interpolated managed-set values and pushes them
+   through the RAW VST3 queue (the proven non-reporting-plugin path from
+   M1; the JUCE param cache stays stale by design - capture reads the
+   model, M1 fix `c149247`).
+4. **Constant volume (host-side RMS trim)**: feedback auto-gain AFTER the
+   chain: windowed RMS tracker (1-2 s constant) steers a trim gain toward
+   the target = mean of the three anchors' measured RMS (measured at
+   morph-load time with a short reference burst per state, or the running
+   signal's own recent RMS at load). Slow-acting => no pumping on fast
+   morphs; trim dB reported in status.
+5. **OSC surface**: `/morph/load <name>`, `/morph/set <pos 0..1>`,
+   `/morph/status` -> JSON {states, managed set, position, trimDb,
+   warnings}.
+6. **E2E**: morph sweep at 5 positions -> assert (a) spectral movement is
+   monotone/roughly linear between anchors (M3 does the formal linearity
+   proof; v1 asserts no jumps > threshold), (b) RMS within +-0.5 dB across
+   the sweep (requirement #2), (c) state restore after reload.
+
+Steps:
+1. core/host pure helper `morphInterp(anchorA, anchorB, anchorC, p, classes)
+   -> values` + unit tests (log-f midpoint = geometric mean, dB midpoint,
+   snap behavior).
+2. Host: position atomic + per-block waypoint push (reuse curve path).
+3. OSC commands + status JSON.
+4. Feedback RMS trim + target measurement at load.
+5. E2E harness morph sweep (extend scratch/match_e2e.py pattern / host
+   E2E port 9098 harness).
+6. Docs: 00034 progress + STATUS.md + KB if a durable fact lands.
+
+Limits to state to the user (already in the task doc): linear-in-parameter
+!= linear-in-percept for arbitrary plugin chains; M4 (00033 P2 fitted
+states) is the upgrade path when true spectral linearization is wanted.
 - **M3 Verification**: spectral linearity measurement at 5 positions +
   status reporting (this is what PROVES the user's requirement #1).
 - **M4 Linearization (optional, needs 00033 P2)**: N-position fitted states.
