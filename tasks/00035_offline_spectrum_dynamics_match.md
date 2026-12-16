@@ -5,8 +5,11 @@ instrumentation, 100x budget study (stable; front-loaded; 4.5k-9k evals/seed
 practical), F1-v2 (onset-aligned pooled + envelope + stereo mid/side +
 z-scored density, `--features v2`), F1-v3 metering (LRA/TP/crest, Tech 3342
 compliance-pinned) + coherence/M-S trajectory/flux/centroid + loudness dims
-(`--features v3`, 203 dims). Running: v3-203 seed-101 re-run. Remaining:
-modulation spectrum (step 4), v3 comparability verdict vs v0/v2.
+(`--features v3`, 208 dims). Running: v3-208 4x4500 comparability run.
+Remaining: v3-vs-v0/v2 verdict + MP3. Step 4 (modulation spectrum) shipped
+in `5dc930c` + short-file crash fix (frames<4 -> neutral zeros, never {}:
+real_kick_11.wav is 0.08 s and a ragged 203/208-dim mix killed the run as
+an uncaught throw - pinned by test).
 
 ### 2026-12-16 rerun results (seed 101, 4500 evals, stagnation off)
 - v2: **9.7685** reproduced exactly (determinism check ✓), 7.7th pct of the

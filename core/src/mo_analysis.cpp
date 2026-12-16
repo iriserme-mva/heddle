@@ -522,7 +522,11 @@ std::vector<double> modulationSpectrum(const std::vector<std::vector<double>>& e
     const size_t frames = envDb.size(), bands = envDb[0].size();
     for (const auto& row : envDb)
         if (row.size() != bands) return {};
-    if (frames < 4) return {};   // too few frames for a meaningful spectrum
+    // Short files (< 4 frames) have no measurable modulation: return the
+    // neutral ZEROS, never {} - a ragged feature vector would poison the
+    // whole family model (real_kick_11.wav is 0.08 s = 1-2 frames; this
+    // exact mismatch crashed an early v3 smoke as an uncaught ragged throw).
+    if (frames < 4) return std::vector<double>(5, 0.0);
     // Total linear energy envelope, mean-detrended
     std::vector<double> e(frames, 0.0);
     for (size_t t = 0; t < frames; ++t) {

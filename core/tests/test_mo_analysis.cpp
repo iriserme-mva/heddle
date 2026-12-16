@@ -625,11 +625,14 @@ TEST_CASE("F1-v3: modulationSpectrum - movement bands") {
         ramp[static_cast<size_t>(t)][0] = 10.0 * std::log10(1.0 + 0.02 * t);
     const auto m2 = mo::modulationSpectrum(ramp, frameMs);
     CHECK(m2[0] > 0.6);
-    // (d) degenerate shapes
+    // (d) degenerate shapes: empty/ragged/bad-frameMs -> {}; SHORT files
+    // (1-3 frames) -> neutral zeros, never {} (ragged-vector crash guard)
     CHECK(mo::modulationSpectrum({}, frameMs).empty());
     CHECK(mo::modulationSpectrum(flat, 0.0).empty());
     const std::vector<std::vector<double>> few(3, std::vector<double>(2, -30.0));
-    CHECK(mo::modulationSpectrum(few, frameMs).empty());
+    const auto mf = mo::modulationSpectrum(few, frameMs);
+    REQUIRE(mf.size() == 5u);
+    for (double v : mf) CHECK(v == 0.0);
     const std::vector<std::vector<double>> ragged = {{-30.0, -30.0}, {-30.0}};
     CHECK(mo::modulationSpectrum(ragged, frameMs).empty());
 }
