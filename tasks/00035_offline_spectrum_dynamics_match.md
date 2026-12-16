@@ -15,8 +15,8 @@ release/acquire state handoff) -> 16-bit WAV + meta JSON in
 classify (else /chain/match/* reads as slot "match"). E2E
 match_capture_e2e.py PASS. **P2+P3 SHIPPED (2026-12-16)**:
 matchCorrectionCurve core (b4ec8d8) + heddle-match --fit offline proof
-(97613b0) + `/chain/match/apply` one-shot fit&apply (core 7f449c9, host
-b20a261): bells -> plugin band params via calibration through the
+(97613b0) + `/chain/match/apply` one-shot fit&apply (core 906544a, host
+3b3f555): bells -> plugin band params via calibration through the
 plugin's OWN value strings (hosted VST3 surfaces carry no raw min/max;
 Nova field-verified: geometric 10..40 kHz, +-18 dB), range-clamped with
 per-band flags, hard-snap latch via the curve scheduler; E2E

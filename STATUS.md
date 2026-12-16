@@ -7,7 +7,7 @@ current after every session** — last section first.
 
 - 🔨 **Watchdog resume of the dropped P3 turn** (workstate stale 47 min at
   22:00; tree was clean at the P2 commit — nothing had landed). Resumed to
-  completion: core `7f449c9` + host `b20a261`.
+  completion: core `906544a` + host `3b3f555`.
 - **Core** (`mo_fitting`): `assignBellsToBands` (keep the bandCount
   strongest bells by |gain|, freq-ordered band map, range clamping with
   per-band flags) + `solveNormForPhysical` (monotone calibration curve ->

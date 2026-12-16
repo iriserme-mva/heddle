@@ -83,8 +83,8 @@ F1/F2 foundation); no separate build. See docs/MATCH_FAMILY.md R7.
   WAV+meta, E2E PASS).
 - P2 matcher: b4ec8d8 (matchCorrectionCurve core) + 97613b0
   (heddle-match --fit offline proof on real material).
-- P3 apply: 7f449c9 (core: assignBellsToBands + solveNormForPhysical) +
-  b20a261 (host: `/chain/match/apply` one-shot fit&apply; plugin-text
+- P3 apply: 906544a (core: assignBellsToBands + solveNormForPhysical) +
+  3b3f555 (host: `/chain/match/apply` one-shot fit&apply; plugin-text
   calibration; range clamping; E2E PASS on TDR Nova).
 - P4 closed loop (re-capture + residual re-fit): NOT built - optional
   per the family doc ("thin delta, last").
