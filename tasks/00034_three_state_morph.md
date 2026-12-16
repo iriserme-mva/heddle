@@ -10,9 +10,18 @@ slow steer toward the first real-signal RMS at activation, ±12 dB clamp,
 unity on null-audio), /morph/stop + status vals. E2E morph_e2e_m2.py
 PASS: sweep p=0/0.25/0.5/0.75/1 -> vals exactly piecewise-linear
 (0.2/0.5/0.8/0.6/0.4), sidecar re-capture proves the audio-thread push
-writes the model, stop resets trim. NEXT: M3 (formal spectral-linearity
-verification at 5 positions), then the 0.1.44 release bundle (user:
-"you can bundle everything" - cadence 00039 + morph M2 + all pending).
+writes the model, stop resets trim. **M3 VERIFIED** (2026-12-16,
+scratch/morph_linearity_m3.py): offline 5-position proof on the TDR
+test-2 chain (Kotelnikov+Nova, 3 anchor states, 15 managed params) -
+spectral deviation vs the per-segment chord at mid positions:
+A->B mean 0.85 dB / max 2.02 dB; B->C mean 0.66 dB / max 1.79 dB
+(criterion mean<3, max<8) => requirement #1 ("spectral picture
+interpolates roughly linearly") HOLDS WITH MARGIN, compressor+EQ
+nonlinearity included (end-to-end output spectra). Report:
+match_assets/reports/morph_m3/m3_report.md (band-level table).
+0.1.44 bundle SHIPPED (email, probe-verified; user reviewing the field
+test). NEXT: 00033 P1 capture (GO granted 2026-12-16: "Do not await my
+go-es, just go!"), then M4 when 00033 P2 lands.
 Family integration: **docs/MATCH_FAMILY.md** - shared substrate (F1-F4 core,
 E1-E4 engines), what changes after integration, build order, risk register.
 

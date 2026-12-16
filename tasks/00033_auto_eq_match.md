@@ -1,6 +1,8 @@
 # 00033 — Auto-EQ match: "make my bass sound like the reference"
 
-Status: PLANNED (design discussion with user 2026-12-15; awaiting GO).
+Status: PLANNED - **GO granted 2026-12-16** (user: "Do not await my go-es,
+just go!"). Build order after 00034 M3: P1 capture -> P2 matcher (the
+shared substrate 00034 M4 needs).
 Family integration: **docs/MATCH_FAMILY.md** - shared substrate (F1-F4 core,
 E1-E4 engines), what changes after integration, build order, risk register.
 
