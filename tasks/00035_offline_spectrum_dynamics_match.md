@@ -13,9 +13,16 @@ Remaining: v3-vs-v0/v2 verdict + MP3. **LIVE CAPTURE MODE P1 SHIPPED**
 release/acquire state handoff) -> 16-bit WAV + meta JSON in
 `%USERPROFILE%\Heddle\match` (paths::matchDir); routed BEFORE core
 classify (else /chain/match/* reads as slot "match"). E2E
-match_capture_e2e.py PASS. Next: P2 one-shot fit&apply (00033 design
-record: correction curve = 20*log10(|Ref|/|Wet|) per band -> greedy bell
-placement + coordinate-descent refinement). Step 4 (modulation spectrum) shipped
+match_capture_e2e.py PASS. **P2+P3 SHIPPED (2026-12-16)**:
+matchCorrectionCurve core (b4ec8d8) + heddle-match --fit offline proof
+(97613b0) + `/chain/match/apply` one-shot fit&apply (core 7f449c9, host
+b20a261): bells -> plugin band params via calibration through the
+plugin's OWN value strings (hosted VST3 surfaces carry no raw min/max;
+Nova field-verified: geometric 10..40 kHz, +-18 dB), range-clamped with
+per-band flags, hard-snap latch via the curve scheduler; E2E
+match_apply_e2e.py PASS (real Nova, synthesized capture, -40 dB notch
+clamped, deterministic re-apply). Details: STATUS.md "00033 P3" section.
+Step 4 (modulation spectrum) shipped
 in `5dc930c` + short-file crash fix (frames<4 -> neutral zeros, never {}:
 real_kick_11.wav is 0.08 s and a ragged 203/208-dim mix killed the run as
 an uncaught throw - pinned by test).

@@ -1,6 +1,7 @@
 # Heddle OSC protocol
 
-> Last verified against: **0.1.44** (2026-12-16: morph command surface added).
+> Last verified against: **0.1.44** (2026-12-16: morph command surface +
+> match command surface `/chain/match/*` P1-P3).
 
 Transport: **OSC 1.0 over UDP** (the same framing works over TCP).
 Types used: `f` (float32), `i` (int32), `s` (string), `b` (blob).
@@ -99,6 +100,31 @@ thirds (no half-states). Constant volume is enforced host-side: a slow
 windowed-RMS trim (250 ms windows, ±12 dB clamp) steers the output toward
 the RMS measured at activation — unity on silent/null-audio hosts.
 E2E: `scratch/morph_e2e_m2.py` (host-side, null-audio).
+
+## Match (00033/00035, P1-P3)
+
+Auto-EQ match: capture the chain's dry+wet against a reference, fit the
+correction curve to a bell chain (core F2), and apply it to the chain's
+band-EQ plugin in one shot. All replies at `/reply/match`.
+
+| Command | Effect |
+|---|---|
+| `/chain/match/capture <secs 1..30>` | Ring-tap window: dry (pre-chain) + wet (post-chain) -> 16-bit WAV + meta JSON in `%USERPROFILE%\Heddle\match` |
+| `/chain/match/ref <path>` | Set the reference WAV (analyzed offline; no sync needed) |
+| `/chain/match/apply [<meta.json path>]` | One-shot fit&apply on a capture (arg = meta JSON; empty = newest in the match dir): correction curve -> bells -> band-EQ slot -> calibrated band params (range-clamped) -> hard-snap latch + report |
+| `/chain/match/status` | Capture state, framesLeft, ref, `last=` (last capture), `apply=` (last apply summary) |
+
+Apply-path calibration: a hosted VST3 parameter surface carries no raw
+min/max, so the plugin's OWN value strings (getParamStringByValue via
+`JuceBackend::paramText`) are probed at 9 normalized points; bare numbers
+are read in the param title's unit (Frequency -> Hz, Gain -> dB —
+field-verified on TDR Nova: geometric 10..40 kHz, ±18 dB). Targets outside
+the probed span clamp to the endpoint (reported per band). Q is set only
+when the plugin exposes a plain-number Band Q param; otherwise Q stays at
+the plugin default (reported). Values persist like any setting (the values
+sidecar writes on editor close). E2E: `scratch/match_apply_e2e.py`
+(host-side, null-audio, TDR Nova; synthesized capture with a known bell
+set incl. an out-of-range notch that must clamp).
 
 ## Implementation notes
 

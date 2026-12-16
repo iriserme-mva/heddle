@@ -76,3 +76,17 @@ restarts, and stays phone-nudgeable — no import/export dance.
 one-shot fit-and-apply). This task remains as the design record for the
 capture layer (P1 ring-tap windows) and the matcher notes (P2 -> family
 F1/F2 foundation); no separate build. See docs/MATCH_FAMILY.md R7.
+
+## Execution (2026-12-16): P1-P3 SHIPPED inside 00035
+
+- P1 capture: 3e9c677 (`/chain/match/capture|ref|status`, ring taps ->
+  WAV+meta, E2E PASS).
+- P2 matcher: b4ec8d8 (matchCorrectionCurve core) + 97613b0
+  (heddle-match --fit offline proof on real material).
+- P3 apply: 7f449c9 (core: assignBellsToBands + solveNormForPhysical) +
+  b20a261 (host: `/chain/match/apply` one-shot fit&apply; plugin-text
+  calibration; range clamping; E2E PASS on TDR Nova).
+- P4 closed loop (re-capture + residual re-fit): NOT built - optional
+  per the family doc ("thin delta, last").
+Details: tasks/00035 + STATUS.md "00033 P3" section + docs/OSC.md
+"Match" section.

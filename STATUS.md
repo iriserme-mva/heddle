@@ -3,6 +3,58 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 00033 P3 SHIPPED: one-shot fit&apply (`/chain/match/apply`) (2026-12-16)
+
+- 🔨 **Watchdog resume of the dropped P3 turn** (workstate stale 47 min at
+  22:00; tree was clean at the P2 commit — nothing had landed). Resumed to
+  completion: core `7f449c9` + host `b20a261`.
+- **Core** (`mo_fitting`): `assignBellsToBands` (keep the bandCount
+  strongest bells by |gain|, freq-ordered band map, range clamping with
+  per-band flags) + `solveNormForPhysical` (monotone calibration curve ->
+  normalized value, piecewise-linear, endpoint clamp; rejects
+  non-monotone/unparseable mappings). 6 unit tests; suite 173 cases /
+  4491 assertions green.
+- **Host**: `/chain/match/apply [<meta.json>]` — capture meta (dry/wet/ref)
+  -> `matchCorrectionCurve` + `fitBellChain` (P2 core) -> band-EQ slot
+  discovery (`Band N Frequency/Gain/Q/Active`, case-insensitive) ->
+  per-param **calibration through the plugin's OWN value strings** ->
+  clamped solves -> hard-snap latch via the in-block curve scheduler
+  (legacy `setParamById` fallback) + user-lock, multi-line report at
+  `/reply/match`, `apply=` summary in `/chain/match/status`. Persistence =
+  the existing values sidecar (editor close), unchanged.
+- **Why calibration**: a hosted VST3 parameter surface carries NO raw
+  min/max (JUCE's VST3Parameter is not a RangedAudioParameter — verified in
+  the fork's source), so "clamp gains to the plugin range" (the P2 note)
+  needs the plugin's own physical mapping. `JuceBackend::paramText` exposes
+  getParamStringByValue; 9 probes/param; bare numbers are read in the
+  title's unit (Frequency->Hz, Gain->dB). **Field-verified on TDR Nova:
+  freq text at norm 0.5 = "632" = sqrt(10*40000) -> geometric 10..40 kHz;
+  gain ±18 dB.** Explicit units must match the title's (a "kHz" on a gain
+  param is refused, not tolerated).
+- **E2E** `scratch/match_apply_e2e.py` (null-audio host + real Nova +
+  synthesized capture with a known 4-bell curve incl. a -40 dB notch):
+  **PASS** — 4/4 bells applied on-band (0.22 dB fit residual), notch
+  clamped at -18 with the flag reported, 8 band params moved, second apply
+  byte-identical, status summary present. P1 capture E2E unregressed.
+- **Harness pitfalls found (both cost a debug cycle, pinned in the
+  harness)**: (1) zero-padded spectral shaping MUST inverse-transform at
+  the padded length (`irfft(spec)[:n]`) — `irfft(spec, n=n)` reinterprets
+  the bins at the output rate and shifts every feature ~2x up in frequency;
+  (2) a +40 dB BOOST bell skews the correction curve's RMS normalization
+  (the boosted band dominates the RMS, dragging the whole curve down) —
+  use a deep CUT for the clamp test; (3) target bells on the 24-band grid
+  centers (the fit quantizes positions to band centers; +-1 band = 0.33
+  oct).
+- Q: applied whenever the plugin exposes a calibratable plain-number Band
+  Q (Nova: yes — calibrated + set per band; the "Q: plugin defaults" note
+  prints only when nothing could be set). Unit-bearing Q texts (octave-
+  bandwidth displays) are refused rather than guessed — a follow-up could
+  map those.
+- Next: field trial on the user's real chain (Pro-Q3 4-band route) — the
+  report prints the calibrated range, so one `/chain/match/apply` on the
+  live rack validates Pro-Q3's text conversion the same way Nova's just
+  was. Then P4 closed loop (re-capture + residual re-fit) if wanted.
+
 ## CI auto-fix: perf_commit trend-SVG rebase conflict (2026-12-16)
 
 - 🔨 **CI run `49796602450` (sha `a344f57`, 0.1.44) RED on 1/8 jobs —
