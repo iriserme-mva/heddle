@@ -43,6 +43,9 @@ struct CmaResult {
     int    evals = 0;            // total cost evaluations (incl. the initial x0)
     int    generations = 0;
     bool   converged = false;    // true = tol/stagnation stop; false = budget spent
+    // Per-generation (cumulative evals, best fx) - the cost-vs-iteration
+    // curve (00035 budget-study instrumentation, 2026-12-16).
+    std::vector<std::pair<int, double>> history;
 };
 
 CmaResult cmaMinimize(const CostFn& f, const std::vector<double>& x0,

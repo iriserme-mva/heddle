@@ -126,6 +126,7 @@ CmaResult cmaMinimize(const CostFn& f, const std::vector<double>& x0, const CmaC
     clip(bestX);
     double bestFx = f(bestX);
     ++res.evals;
+    res.history.push_back({res.evals, bestFx});
 
     // --- tutorial defaults ---------------------------------------------------
     const int lambda = std::max(4, 4 + static_cast<int>(std::floor(3.0 * std::log(double(n)))));
@@ -275,6 +276,7 @@ CmaResult cmaMinimize(const CostFn& f, const std::vector<double>& x0, const CmaC
         }
         m = mNew;
         ++gens;
+        res.history.push_back({res.evals, bestFx});
 
         // --- stopping conditions ------------------------------------------------
         double maxEig = 0.0;

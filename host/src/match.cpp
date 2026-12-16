@@ -125,6 +125,7 @@ struct Args {
     int modelRounds = 2;
     int modelPerRound = 24;
     int modelClusters = 3;
+    int stagnationLimit = 40; // CMA gens without a new best -> stop; 0 = off (budget studies)
     int seeds = 1;
     unsigned rngSeed = 20261215u;
     int rankSamples = 0;
@@ -222,6 +223,7 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--model-rounds")) a.modelRounds = std::atoi(next("--model-rounds"));
         else if (!std::strcmp(argv[i], "--model-per-round")) a.modelPerRound = std::atoi(next("--model-per-round"));
         else if (!std::strcmp(argv[i], "--model-clusters")) a.modelClusters = std::atoi(next("--model-clusters"));
+        else if (!std::strcmp(argv[i], "--stagnation-limit")) a.stagnationLimit = std::atoi(next("--stagnation-limit"));
         else if (!std::strcmp(argv[i], "--out"))    a.out = next("--out");
         else if (!std::strcmp(argv[i], "--json"))   a.json = next("--json");
         else if (!std::strcmp(argv[i], "--report")) a.report = next("--report");
@@ -748,7 +750,8 @@ int main(int argc, char** argv) {
     ocfg.bounds.assign(managed.size(), {0.0, 1.0});
 
     // ---- exploration (batch variants) or multi-seed search --------------------
-    struct RunResult { std::vector<double> theta; double cost; bool converged; };
+    struct RunResult { std::vector<double> theta; double cost; bool converged;
+                       std::vector<std::pair<int, double>> history; };
     std::vector<RunResult> runs;
     struct Variant { std::string chainFile; std::vector<double> theta; EvalOut ev; };
     std::vector<Variant> variants;
@@ -898,22 +901,53 @@ int main(int argc, char** argv) {
                 start = pts[0];
             }
             RunResult rr;
+            // Per-seed progress pulse (long runs need visible life) - the
+            // history itself comes from CmaResult.history below.
+            int seedEvals = 0;
+            double seedBest = 1e18;
+            auto progressFn = [&](const std::vector<double>& th) {
+                const double c = costFn(th);
+                seedBest = std::min(seedBest, c);
+                if (++seedEvals % 1000 == 0) {
+                    std::printf("  [seed %d] eval %d: %.4f (best %.4f)\n",
+                                s, seedEvals, c, seedBest);
+                    std::fflush(stdout);
+                }
+                return c;
+            };
             if (a.optimizer == "cma") {
                 heddle::mo::CmaConfig cc;
                 cc.maxEvals = ocfg.maxEvals;
                 cc.sigma0 = a.cmaSigma0;
                 cc.seed = a.rngSeed + (unsigned)s;
                 cc.bounds = ocfg.bounds;
-                cc.stagnationLimit = 40;
-                const auto r = heddle::mo::cmaMinimize(costFn, start, cc);
+                cc.stagnationLimit = a.stagnationLimit;
+                const auto r = heddle::mo::cmaMinimize(progressFn, start, cc);
                 rr.theta = r.x; rr.cost = r.fx; rr.converged = r.converged;
+                rr.history = r.history;
             } else {
-                const auto r = heddle::mo::optimize(costFn, start, ocfg);
+                const auto r = heddle::mo::optimize(progressFn, start, ocfg);
                 rr.theta = r.theta; rr.cost = r.cost; rr.converged = r.converged;
             }
             runs.push_back(rr);
             std::printf("  seed %d: cost %.4f (%s)\n", s, rr.cost,
                         rr.converged ? "converged" : "budget");
+        }
+        // cost-vs-iteration history CSV (per seed): the budget-study plot feed
+        {
+            const juce::File of(a.out.c_str());
+            const std::string hStem = of.getFileNameWithoutExtension().toStdString();
+            const std::string hDir = of.getParentDirectory().getFullPathName().toStdString();
+            const std::string histPath =
+                (hDir.empty() ? std::string() : hDir + "/") + hStem + "_history.csv";
+            std::ofstream hf(histPath, std::ios::trunc);
+            if (hf) {
+                hf << "seed,evals,best_cost\n";
+                for (size_t s2 = 0; s2 < runs.size(); ++s2)
+                    for (const auto& ev : runs[s2].history)
+                        hf << s2 << "," << ev.first << "," << ev.second << "\n";
+                std::printf("heddle-match: history -> %s\n", histPath.c_str());
+            }
         }
         for (size_t i = 1; i < runs.size(); ++i)
             if (runs[i].cost < runs[bestIdx].cost) bestIdx = i;
