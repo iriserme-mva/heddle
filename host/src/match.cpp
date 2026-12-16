@@ -7,6 +7,7 @@
 //                [--warmup-sec 1.0]
 //                [--optimizer compass|cma] [--seeds 1] [--rng-seed 20261215]
 //                [--rank-samples 0] [--cma-sigma 0.25] [--density-k 5]
+//                [--features v0|v2]
 //                [--explore N] [--explore-chains dir] [--explore-top 3]
 //                [--joint-model] [--model-draws 48] [--model-rounds 2]
 //                [--model-per-round 24] [--model-clusters 3]
@@ -102,7 +103,7 @@ void usage() {
         "         [--w-spectrum 1.0] [--w-dynamics 1.0] [--w-density 1.0] [--max-evals 400]\n"
         "         [--start-step 0.05] [--min-step 0.001] [--warmup-sec 1.0]\n"
         "         [--optimizer compass|cma] [--seeds 1] [--rng-seed 20261215]\n"
-        "         [--rank-samples 0] [--cma-sigma 0.25] [--density-k 5]\n"
+        "         [--rank-samples 0] [--cma-sigma 0.25] [--density-k 5] [--features v0|v2]\n"
         "         [--explore N] [--explore-chains dir] [--explore-top 3]\n"
         "         [--joint-model] [--model-draws 48] [--model-rounds 2] [--model-per-round 24] [--model-clusters 3]\n"
         "         [--out matched.wav] [--json matched.json] [--report report.md]\n"
@@ -132,6 +133,8 @@ struct Args {
     int rankSamples = 0;
     double cmaSigma0 = 0.25;
     int densityK = 5;
+    bool featuresV2 = false;   // --features v2: F1-v2 onset-aligned pooled +
+                               // envelope + mid/side stereo feature space
     int exploreN = 0;
     std::string exploreChains;
     int exploreTop = 3;
@@ -216,6 +219,12 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--rank-samples")) a.rankSamples = std::atoi(next("--rank-samples"));
         else if (!std::strcmp(argv[i], "--cma-sigma")) a.cmaSigma0 = std::atof(next("--cma-sigma"));
         else if (!std::strcmp(argv[i], "--density-k")) a.densityK = std::atoi(next("--density-k"));
+        else if (!std::strcmp(argv[i], "--features")) {
+            const std::string fv = next("--features");
+            if (fv == "v0") a.featuresV2 = false;
+            else if (fv == "v2") a.featuresV2 = true;
+            else { std::fprintf(stderr, "heddle-match: --features must be 'v0' or 'v2'\n"); return 2; }
+        }
         else if (!std::strcmp(argv[i], "--explore")) a.exploreN = std::atoi(next("--explore"));
         else if (!std::strcmp(argv[i], "--explore-chains")) a.exploreChains = next("--explore-chains");
         else if (!std::strcmp(argv[i], "--explore-top")) a.exploreTop = std::atoi(next("--explore-top"));
@@ -310,6 +319,40 @@ int main(int argc, char** argv) {
         }
     }
 
+    // ---- F1-v2 feature pipeline (--features v2; user 2026-12-16) -------------
+    // "levels - ensure similar on all channels by default if not mono, for
+    // stereo match mid+side": channel balance -> mid/side -> mid RMS-
+    // normalized to -18 dBFS (side inherits the same gain) -> onset-align
+    // both channels at ONE offset -> [pooled mid spectrum (2*bands) | mid
+    // envelope summary attack/decay/crest (3*bands) | pooled side spectrum
+    // (2*bands)] = 7*bands dims. Stereo width becomes matchable instead of
+    // mixed away to mono; the envelope summary carries the dynamics and the
+    // per-band attack times carry the transient phase-vs-frequency content.
+    auto featuresV2 = [&](const std::vector<float>& planar, int ch, int64_t frames,
+                          double rate, const heddle::mo::SpectrumConfig& fc) {
+        const auto bal = heddle::mo::channelBalance(planar, ch, frames);
+        std::vector<float> mid, side;
+        heddle::mo::midSide(bal, ch, frames, &mid, &side);
+        double s = 0.0;
+        for (float v : mid) s += double(v) * v;
+        const double rms = mid.empty() ? 0.0 : std::sqrt(s / double(mid.size()));
+        const double g = (rms > 1e-12) ? std::pow(10.0, -18.0 / 20.0) / rms : 0.0;
+        for (float& v : mid) v *= float(g);
+        for (float& v : side) v *= float(g);
+        const auto envMid0 = heddle::mo::bandEnvelopes(mid, fc);
+        std::vector<float> midA, sideA;
+        heddle::mo::alignedSlicePair(mid, side, envMid0, fc.fftSize, &midA, &sideA);
+        const auto envMid = heddle::mo::bandEnvelopes(midA, fc);
+        const auto envSide = heddle::mo::bandEnvelopes(sideA, fc);
+        std::vector<double> f = heddle::mo::pooledSpectrum(envMid, 0, 0);
+        const double frameMs = 500.0 * double(fc.fftSize) / rate;
+        const auto env = heddle::mo::envelopeSummary(envMid, 0, 0, frameMs);
+        f.insert(f.end(), env.begin(), env.end());
+        const auto sp = heddle::mo::pooledSpectrum(envSide, 0, 0);
+        f.insert(f.end(), sp.begin(), sp.end());
+        return f;
+    };
+
     // ---- optional folder: sound-family density model --------------------------
     // (family R6 + 00035 folder-mode spec: "any folder of any sounds".
     // Two passes: collect mixes first so a COMMON fMax can be chosen across
@@ -336,7 +379,7 @@ int main(int argc, char** argv) {
         std::sort(files.begin(), files.end(), [](const juce::File& x, const juce::File& y) {
             return x.getFileName().toStdString() < y.getFileName().toStdString();
         });
-        struct FolderFile { std::string name; std::vector<float> mix; double rate; int64_t frames; };
+        struct FolderFile { std::string name; std::vector<float> mix; std::vector<float> planar; int ch; double rate; int64_t frames; };
         std::vector<FolderFile> collected;
         for (const auto& f : files) {
             const std::string name = f.getFileName().toStdString();
@@ -354,7 +397,7 @@ int main(int argc, char** argv) {
             if (tot <= 0) { folderSkipped.push_back(name + " (empty)"); continue; }
             auto mix = mixdown(d, ch, tot);
             if (rmsOf(mix) < 1e-4) { folderSkipped.push_back(name + " (silent < -80 dBFS)"); continue; }
-            collected.push_back({name, std::move(mix), r, tot});
+            collected.push_back({name, std::move(mix), std::move(d), ch, r, tot});
         }
         for (const auto& s : folderSkipped)
             std::printf("heddle-match: folder skip: %s\n", s.c_str());
@@ -377,8 +420,12 @@ int main(int argc, char** argv) {
             fc.sampleRate = (int)ff.rate; // own rate for the bin->Hz mapping
             fc.fMax = densFMax;           // common band edges
             if (fc.fMax <= fc.fMin) { folderSkipped.push_back(ff.name + " (rate too low for bands)"); continue; }
-            const auto norm = heddle::mo::normalizeRms(ff.mix, -18.0);
-            feats.push_back(heddle::mo::bandSpectrum(norm, fc));
+            if (a.featuresV2) {
+                feats.push_back(featuresV2(ff.planar, ff.ch, ff.frames, ff.rate, fc));
+            } else {
+                const auto norm = heddle::mo::normalizeRms(ff.mix, -18.0);
+                feats.push_back(heddle::mo::bandSpectrum(norm, fc));
+            }
             folderUsed.push_back(ff.name);
             folderRateMin = folderRateMin == 0.0 ? ff.rate : std::min(folderRateMin, ff.rate);
             folderRateMax = std::max(folderRateMax, ff.rate);
@@ -387,13 +434,17 @@ int main(int argc, char** argv) {
         if (feats.empty())
             return fail("--folder yielded no usable audio files after band setup (skipped " +
                         std::to_string(folderSkipped.size()) + "): " + a.folder);
-        densityModel = heddle::mo::buildDensityModel(feats, a.densityK);
+        densityModel = a.featuresV2
+                ? heddle::mo::buildDensityModelZ(feats, a.densityK)
+                : heddle::mo::buildDensityModel(feats, a.densityK);
         if (feats.size() >= 2) {
-            for (size_t i = 0; i < feats.size(); ++i)
-                for (size_t j = i + 1; j < feats.size(); ++j) {
+            // v2: family-spread calibration in the SAME z-space the cost lives in
+            const auto& cal = a.featuresV2 ? densityModel.points : feats;
+            for (size_t i = 0; i < cal.size(); ++i)
+                for (size_t j = i + 1; j < cal.size(); ++j) {
                     double s = 0.0;
-                    for (size_t b = 0; b < feats[i].size(); ++b) {
-                        const double d = feats[i][b] - feats[j][b];
+                    for (size_t b = 0; b < cal[i].size(); ++b) {
+                        const double d = cal[i][b] - cal[j][b];
                         s += d * d;
                     }
                     famPairDist.push_back(std::sqrt(s));
@@ -674,9 +725,14 @@ int main(int argc, char** argv) {
         // density term FIRST, on the UNSCALED render (level-invariant by
         // construction: both sides are -18 dBFS-normalized 24-band spectra)
         if (haveFolder) {
-            const auto densNorm = heddle::mo::normalizeRms(rMix, -18.0);
-            const auto specDens = heddle::mo::bandSpectrum(densNorm, scfgDens);
-            out.cDensity = heddle::mo::knnMeanDistance(densityModel, specDens);
+            if (a.featuresV2) {
+                const auto f = featuresV2(renderOut, width, srcTotal, srcRate, scfgDens);
+                out.cDensity = heddle::mo::densityDistance(densityModel, f);
+            } else {
+                const auto densNorm = heddle::mo::normalizeRms(rMix, -18.0);
+                const auto specDens = heddle::mo::bandSpectrum(densNorm, scfgDens);
+                out.cDensity = heddle::mo::knnMeanDistance(densityModel, specDens);
+            }
         }
         if (haveRef) {
             // level-normalize the render to the reference's RMS (timbre-only cost)
@@ -1121,8 +1177,9 @@ int main(int argc, char** argv) {
             else
                 f << folderRateMin;
             f << " Hz, " << folderSeconds << " s total\n"
-              << "- features: 24 log bands, 20 - " << scfgDens.fMax << " Hz (common fMax = "
-                 "min(20 kHz, 0.49 x lowest rate)); each file RMS-normalized to -18 dBFS\n";
+              << (a.featuresV2
+                    ? "- features (F1-v2): channel-balanced mid/side; mid RMS-normalized to -18 dBFS; onset-aligned pooled mid spectrum (" + std::to_string(2 * scfgDens.bands) + ") + mid envelope summary attack/decay/crest (" + std::to_string(3 * scfgDens.bands) + ") + pooled side spectrum (" + std::to_string(2 * scfgDens.bands) + ") = " + std::to_string(7 * scfgDens.bands) + " dims, per-dim z-scored across the family\n"
+                    : "- features: 24 log bands, 20 - " + std::to_string(scfgDens.fMax) + " Hz (common fMax = min(20 kHz, 0.49 x lowest rate)); each file RMS-normalized to -18 dBFS\n");
             for (size_t i = 0; i < folderUsed.size(); ++i) f << "  - used: " << folderUsed[i] << "\n";
             for (size_t i = 0; i < folderSkipped.size(); ++i) f << "  - skipped: " << folderSkipped[i] << "\n";
             f << "\n";
