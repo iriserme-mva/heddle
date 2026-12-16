@@ -7,6 +7,18 @@ z-scored density, `--features v2`), F1-v3 metering (LRA/TP/crest, Tech 3342
 compliance-pinned) + coherence/M-S trajectory/flux/centroid + loudness dims
 (`--features v3`, 203 dims). Running: v3-203 seed-101 re-run. Remaining:
 modulation spectrum (step 4), v3 comparability verdict vs v0/v2.
+
+### 2026-12-16 rerun results (seed 101, 4500 evals, stagnation off)
+- v2: **9.7685** reproduced exactly (determinism check ✓), 7.7th pct of the
+  z-space spread; nearest family member **real_kick_01.wav** (z-L2 26.17).
+- v3-203 (loudness dims in): **12.2934**, initial 34.1st pct -> 9.9th pct;
+  nearest **real_kick_01.wav** (z-L2 29.19). v3-200 ensemble best was
+  11.9332 (4-seed run) - the +3 loudness dims raise the absolute scale;
+  percentiles remain the comparable metric.
+- 4-section comparison MP3s (raw | theta0 | best | real_kick_01) delivered
+  for both spaces: reports/reruns/v2_seed101_compare.mp3 +
+  v3_seed101_compare.mp3. Nearest-member reporting is now built into
+  heddle-match (stdout + report md).
 Family integration: **docs/MATCH_FAMILY.md** - shared substrate (F1-F4 core,
 E1-E4 engines), what changes after integration, build order, risk register.
 
