@@ -378,6 +378,14 @@ etc, what do you think?" -> both confirmed against code, scope now:
 
 ## F1-v3 metric expansion (research 2026-12-16, user msg 28067)
 
+> **Knowledge base:** stable definitions/algorithms for this section live in
+> the research KB at `D:/Hermes/MV/wiki` (schema: SCHEMA.md, catalog:
+> index.md) — pages: loudness-metering, match-feature-space,
+> stereo-width-metering, timbre-descriptors, asset-licensing,
+> budget-study-100x, embedding-vs-signal-metrics. This task file carries
+> scope/decisions only; numbers are sourced from the wiki (single-source
+> propagation rule).
+
 Directive: search mixing/mastering tutorials, sound-engineering books and the
 digital-audio literature; derive WHICH features must be monitored by WHICH
 tools over WHICH time spans/resolutions. Governing principle (user): some
