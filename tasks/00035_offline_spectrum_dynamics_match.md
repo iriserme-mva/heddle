@@ -369,6 +369,12 @@ etc, what do you think?" -> both confirmed against code, scope now:
    anchored ~-18 for continuity), and onset-windowed section normalization
    in match_compare.py so padding silence cannot skew section levels.
 6. Re-run the identical 100x protocol afterwards for comparability.
+7. **Stereo + channel levels** (user, 2026-12-16: "levels - ensure similar
+   on all channels by default if not mono, for stereo match mid+side"):
+   per-channel RMS equalization by default (channel imbalance is an
+   artifact for matching, not content), and the v2 feature space carries
+   MID + SIDE (mid: pooled + envelope summary; side: pooled spectrum) -
+   width/stereo character becomes matchable instead of mixed away to mono.
 
 ## Audio artifact format (user, 2026-12-15) + real-material round
 

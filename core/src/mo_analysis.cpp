@@ -262,21 +262,24 @@ int detectOnsetFrame(const std::vector<std::vector<double>>& env, double riseDb)
     return 0;   // nothing exceeded the threshold (near-silent)
 }
 
-std::vector<float> onsetAlignedSlice(const std::vector<float>& x,
-                                     const std::vector<std::vector<double>>& env,
-                                     int fftSize) {
-    if (x.empty() || fftSize <= 0) return {};
+void alignedSlicePair(const std::vector<float>& a, const std::vector<float>& b,
+                      const std::vector<std::vector<double>>& env, int fftSize,
+                      std::vector<float>* outA, std::vector<float>* outB) {
+    if (outA == nullptr) return;
+    outA->clear();
+    if (outB != nullptr) outB->clear();
+    if (a.empty() || fftSize <= 0) return;
     const int o = detectOnsetFrame(env);
     const int64_t hop = fftSize / 2;
     const int64_t base = std::max<int64_t>(0, int64_t(o) * hop);
     // Loudest sample within the detected frame's extent (+ a hop/4 margin
     // before it): the transient's attack point, sample-accurate.
     const int64_t lo = std::max<int64_t>(0, base - hop / 4);
-    const int64_t hi = std::min<int64_t>(int64_t(x.size()), base + fftSize);
+    const int64_t hi = std::min<int64_t>(int64_t(a.size()), base + fftSize);
     int64_t onset = base;
     double bv = -1.0;
     for (int64_t i = lo; i < hi; ++i) {
-        const double v = std::fabs(double(x[static_cast<size_t>(i)]));
+        const double v = std::fabs(double(a[static_cast<size_t>(i)]));
         if (v > bv) { bv = v; onset = i; }
     }
     // Slice so the onset lands fftSize/4 into the output (zero-padded front
@@ -285,11 +288,86 @@ std::vector<float> onsetAlignedSlice(const std::vector<float>& x,
     const int64_t pad = fftSize / 4;
     const int64_t start = std::max<int64_t>(0, onset - pad);
     const int64_t front = pad - (onset - start);   // 0 when onset >= pad
-    const int64_t take = int64_t(x.size()) - start;
-    std::vector<float> y(static_cast<size_t>(front + take), 0.0f);
+    const int64_t take = int64_t(a.size()) - start;
+    outA->assign(static_cast<size_t>(front + take), 0.0f);
     for (int64_t i = 0; i < take; ++i)
-        y[static_cast<size_t>(front + i)] = x[static_cast<size_t>(start + i)];
+        outA->at(static_cast<size_t>(front + i)) = a[static_cast<size_t>(start + i)];
+    if (outB != nullptr && b.size() == a.size()) {
+        outB->assign(static_cast<size_t>(front + take), 0.0f);
+        for (int64_t i = 0; i < take; ++i)
+            outB->at(static_cast<size_t>(front + i)) = b[static_cast<size_t>(start + i)];
+    }
+}
+
+std::vector<float> onsetAlignedSlice(const std::vector<float>& x,
+                                     const std::vector<std::vector<double>>& env,
+                                     int fftSize) {
+    std::vector<float> out;
+    alignedSlicePair(x, x, env, fftSize, &out, nullptr);
+    return out;
+}
+
+std::vector<float> channelBalance(const std::vector<float>& planar, int ch,
+                                  int64_t frames) {
+    std::vector<float> y = planar;
+    if (ch <= 1 || frames <= 0) return y;
+    const size_t n = static_cast<size_t>(frames);
+    if (planar.size() < static_cast<size_t>(ch) * n) return y;   // ragged: unchanged
+    std::vector<double> rms(static_cast<size_t>(ch), 0.0);
+    double sum = 0.0;
+    for (int c = 0; c < ch; ++c) {
+        double s = 0.0;
+        for (int64_t f = 0; f < frames; ++f) {
+            const double v = double(planar[static_cast<size_t>(c) * n
+                                        + static_cast<size_t>(f)]);
+            s += v * v;
+        }
+        rms[static_cast<size_t>(c)] = std::sqrt(s / double(frames));
+        sum += rms[static_cast<size_t>(c)];
+    }
+    const double target = sum / double(ch);
+    for (int c = 0; c < ch; ++c) {
+        if (rms[static_cast<size_t>(c)] < 1e-9) continue;   // near-silent: as-is
+        const double g = target / rms[static_cast<size_t>(c)];
+        for (int64_t f = 0; f < frames; ++f) {
+            auto& v = y[static_cast<size_t>(c) * n + static_cast<size_t>(f)];
+            v = static_cast<float>(double(v) * g);
+        }
+    }
     return y;
+}
+
+void midSide(const std::vector<float>& planar, int ch, int64_t frames,
+             std::vector<float>* mid, std::vector<float>* side) {
+    if (mid == nullptr || side == nullptr) return;
+    mid->clear();
+    side->clear();
+    if (frames <= 0 || ch <= 0) return;
+    const size_t n = static_cast<size_t>(frames);
+    if (planar.size() < static_cast<size_t>(ch) * n) return;   // ragged: empty
+    if (ch == 1) {
+        mid->assign(planar.begin(), planar.begin() + static_cast<long>(n));
+        side->assign(n, 0.0f);
+        return;
+    }
+    mid->assign(n, 0.0f);
+    side->assign(n, 0.0f);
+    if (ch == 2) {
+        for (size_t f = 0; f < n; ++f) {
+            const double l = double(planar[f]);
+            const double r = double(planar[n + f]);
+            (*mid)[f] = static_cast<float>(0.5 * (l + r));
+            (*side)[f] = static_cast<float>(0.5 * (l - r));
+        }
+        return;
+    }
+    // ch > 2: mid = channel mean, side = zeros (documented simplification)
+    for (int c = 0; c < ch; ++c)
+        for (size_t f = 0; f < n; ++f)
+            (*mid)[f] = static_cast<float>(double((*mid)[f])
+                     + double(planar[static_cast<size_t>(c) * n + f]));
+    for (size_t f = 0; f < n; ++f)
+        (*mid)[f] = static_cast<float>(double((*mid)[f]) / double(ch));
 }
 
 namespace {

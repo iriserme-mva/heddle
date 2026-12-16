@@ -424,3 +424,84 @@ TEST_CASE("F1-v2: feature edge cases") {
     }
     INFO("worst band " << worstB << " median/max gap " << worst);
 }
+
+TEST_CASE("F1-v2 stereo: channelBalance equalizes, midSide decomposes") {
+    const int64_t n = 1000;
+    // stereo: L at ~0.4 RMS-amplitude, R at ~0.1 (imbalanced)
+    std::vector<float> x(static_cast<size_t>(2 * n), 0.0f);
+    for (int64_t i = 0; i < n; ++i) {
+        x[static_cast<size_t>(i)] =
+            static_cast<float>(0.4 * std::sin(2.0 * kPi * 440.0 * i / kFs));
+        x[static_cast<size_t>(n + i)] =
+            static_cast<float>(0.1 * std::sin(2.0 * kPi * 440.0 * i / kFs));
+    }
+    auto rmsCh = [&](const std::vector<float>& v, int c) {
+        double s = 0.0;
+        for (int64_t i = 0; i < n; ++i) {
+            const double d = double(v[static_cast<size_t>(c * n + i)]);
+            s += d * d;
+        }
+        return std::sqrt(s / double(n));
+    };
+    const auto y = mo::channelBalance(x, 2, n);
+    CHECK(std::fabs(rmsCh(y, 0) - rmsCh(y, 1)) < 1e-4);   // equalized
+    CHECK(std::fabs(rmsCh(y, 0)
+                  - 0.5 * (rmsCh(x, 0) + rmsCh(x, 1))) < 1e-3);  // = the mean
+    CHECK(mo::channelBalance(std::vector<float>(x.begin(), x.begin() + n), 1, n)
+          == std::vector<float>(x.begin(), x.begin() + n));      // mono passthrough
+
+    std::vector<float> mid, side;
+    mo::midSide(x, 2, n, &mid, &side);
+    REQUIRE(mid.size() == static_cast<size_t>(n));
+    // L = 0.4s, R = 0.1s (same phase): mid = 0.25s, side = 0.15s
+    double rm = 0.0, rs = 0.0;
+    for (int64_t i = 0; i < n; ++i) {
+        rm += double(mid[static_cast<size_t>(i)]) * mid[static_cast<size_t>(i)];
+        rs += double(side[static_cast<size_t>(i)]) * side[static_cast<size_t>(i)];
+    }
+    rm = std::sqrt(rm / double(n));
+    rs = std::sqrt(rs / double(n));
+    CHECK(std::fabs(rs / rm - 0.15 / 0.25) < 0.02);
+    // mono: mid = x, side = zeros
+    const std::vector<float> mono(x.begin(), x.begin() + n);
+    std::vector<float> m2, s2;
+    mo::midSide(mono, 1, n, &m2, &s2);
+    CHECK(m2 == mono);
+    bool allZero = true;
+    for (float v : s2) if (v != 0.0f) allZero = false;
+    CHECK(allZero);
+}
+
+TEST_CASE("F1-v2 stereo: alignedSlicePair slices both channels at one offset") {
+    mo::SpectrumConfig cfg; cfg.sampleRate = kFs;
+    const int64_t n = kFs;   // 1 s
+    // mid: burst at 200 ms; side: same burst 5 ms later (correlated content)
+    std::vector<float> a(static_cast<size_t>(n), 0.0f), b(static_cast<size_t>(n), 0.0f);
+    for (int64_t i = 0; i < n; ++i) {
+        const double t = double(i) / kFs;
+        const double ea = (t >= 0.2 && t < 0.4) ? std::exp(-(t - 0.2) / 0.05) : 0.0;
+        const double eb = (t >= 0.205 && t < 0.4) ? std::exp(-(t - 0.205) / 0.05) : 0.0;
+        a[static_cast<size_t>(i)] = float(ea * std::sin(2.0 * kPi * 300.0 * t));
+        b[static_cast<size_t>(i)] = float(eb * std::sin(2.0 * kPi * 300.0 * t));
+    }
+    const auto envA = mo::bandEnvelopes(a, cfg);
+    std::vector<float> oa, ob;
+    mo::alignedSlicePair(a, b, envA, cfg.fftSize, &oa, &ob);
+    REQUIRE(oa.size() == ob.size());
+    auto argmax = [](const std::vector<float>& v) {
+        int64_t am = 0; double bv = -1.0;
+        for (size_t i = 0; i < v.size(); ++i) {
+            const double d = std::fabs(double(v[i]));
+            if (d > bv) { bv = d; am = static_cast<int64_t>(i); }
+        }
+        return am;
+    };
+    // mid's loudest lands at fftSize/4 by construction; the side burst starts
+    // 5 ms later -> its loudest is ~220 samples after mid's
+    CHECK(std::abs(argmax(oa) - cfg.fftSize / 4) <= 4);
+    CHECK(std::abs(argmax(ob) - argmax(oa) - 220) <= 30);
+    // outB null / size-mismatch handled
+    std::vector<float> oc;
+    mo::alignedSlicePair(a, std::vector<float>(), envA, cfg.fftSize, &oc, nullptr);
+    CHECK(!oc.empty());
+}

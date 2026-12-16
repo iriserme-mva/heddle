@@ -85,6 +85,32 @@ std::vector<float> onsetAlignedSlice(const std::vector<float>& x,
                                      const std::vector<std::vector<double>>& env,
                                      int fftSize);
 
+// --- F1-v2 stereo + channel levels (user 2026-12-16: "levels - ensure
+// similar on all channels by default if not mono, for stereo match mid+side")
+
+// Per-channel RMS equalization: every channel scaled so its RMS equals the
+// arithmetic mean of the per-channel RMSes (channel imbalance is an artifact
+// for matching, not content). ch <= 1 -> copy unchanged. Near-silent
+// channels (RMS < 1e-9) stay as-is. Planar layout: channel-major
+// (x[c*frames + f]), the host's readWavPlanar convention.
+std::vector<float> channelBalance(const std::vector<float>& planar, int ch,
+                                  int64_t frames);
+
+// Mid/side decomposition into fresh vectors: ch == 2 -> mid = (L+R)/2,
+// side = (L-R)/2; ch == 1 -> mid = x, side = zeros; ch > 2 -> mid = channel
+// mean, side = zeros (v2 is stereo-only; documented simplification).
+// frames <= 0 or ragged input -> both outputs empty.
+void midSide(const std::vector<float>& planar, int ch, int64_t frames,
+             std::vector<float>* mid, std::vector<float>* side);
+
+// onsetAlignedSlice for a PAIR: the onset is detected from envA (the mid
+// channel) and BOTH channels are sliced at the SAME sample offset with the
+// same zero-padded front. outB is skipped when null or size-mismatched.
+// onsetAlignedSlice is a thin wrapper over this.
+void alignedSlicePair(const std::vector<float>& a, const std::vector<float>& b,
+                      const std::vector<std::vector<double>>& envA, int fftSize,
+                      std::vector<float>* outA, std::vector<float>* outB);
+
 // Pooled per-band spectrum over frames [start, start+window) (window <= 0
 // -> to the end): [median_b | max_b], 2*bands dims, dB scale. The median
 // kills the position/silence artifact of the v0 whole-window mean (measured:
