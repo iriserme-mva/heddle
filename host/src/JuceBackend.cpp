@@ -463,7 +463,8 @@ int JuceBackend::slotControllerSource(const std::string& slotId) const {
 
 void JuceBackend::noteParamDisplay(const std::string& slotId, uint32_t paramId, float norm) {
     // Message thread only. Latest-value-wins: a burst of sets for one param
-    // keeps only the last target pending until its 250 ms window elapses.
+    // keeps only the last target pending until its adaptive window
+    // (dispWindowSec_, 00039: 4-20 Hz) elapses.
     auto& p = dispPending_[std::make_pair(slotId, paramId)];
     p.v = norm;
     p.dirty = true;
@@ -472,19 +473,56 @@ void JuceBackend::noteParamDisplay(const std::string& slotId, uint32_t paramId, 
 void JuceBackend::flushParamDisplays() {
     if (dispPending_.empty())
         return;
-    const double now = std::chrono::duration<double>(
+    const double t0 = std::chrono::duration<double>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
+    int fails = 0;
+    size_t dirtyCount = 0;
     for (auto& kv : dispPending_) {
         auto& p = kv.second;
-        if (!p.dirty || now < p.nextAllowed)
+        if (p.dirty) ++dirtyCount;
+        if (!p.dirty || t0 < p.nextAllowed)
             continue;
         if (relayParamDisplay(kv.first.first, kv.first.second, p.v))
             p.dirty = false;
+        else
+            ++fails;
         // Rate-limit BOTH outcomes: a failed relay (controller not live yet
         // - resolveRaw runs inside the audio start, and restore values are
-        // noted before that) stays pending and retries in the same 250 ms
-        // window, so nothing is ever silently dropped.
-        p.nextAllowed = now + 0.25;   // ~4 Hz ceiling per parameter
+        // noted before that) stays pending and retries in the same window,
+        // so nothing is ever silently dropped.
+        p.nextAllowed = t0 + dispWindowSec_;   // 00039: adaptive cadence
+    }
+    const double now = std::chrono::duration<double>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    dispCostSum_ += (now - t0) * 1000.0;
+    ++dispFlushCalls_;
+    dispFails_ += fails;
+    // 00039: 1 s eval tick - the throughput gate for the cadence ladder.
+    if (now - dispLastEval_ >= 1.0) {
+        const double avgCost = dispFlushCalls_ > 0
+                ? dispCostSum_ / static_cast<double>(dispFlushCalls_) : 0.0;
+        const bool healthy = (dispFails_ == 0) && (avgCost < 1.0)
+                          && (dirtyCount <= dispDirtyLast_);
+        const double old = dispWindowSec_;
+        if (healthy) {
+            if (++dispGoodRuns_ >= 2 && dispWindowSec_ > 0.05) {
+                dispWindowSec_ = (dispWindowSec_ > 0.10) ? 0.10 : 0.05;
+                dispGoodRuns_ = 0;
+            }
+        } else {
+            dispGoodRuns_ = 0;
+            dispWindowSec_ = 0.25;   // immediate fallback to 4 Hz
+        }
+        if (dispWindowSec_ != old) {
+            std::printf("heddle: display cadence -> %.0f Hz (avgFlushCost=%.2f ms, fails=%d, dirty=%zu)\n",
+                        1.0 / dispWindowSec_, avgCost, dispFails_, dirtyCount);
+            std::fflush(stdout);
+        }
+        dispDirtyLast_ = dirtyCount;
+        dispCostSum_ = 0.0;
+        dispFlushCalls_ = 0;
+        dispFails_ = 0;
+        dispLastEval_ = now;
     }
     // Entries stay (dirty=false) - the next note re-arms them. The FINAL
     // value of every stream is always pending somewhere -> always delivered.

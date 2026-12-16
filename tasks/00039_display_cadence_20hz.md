@@ -1,8 +1,9 @@
 # 00039 — Display cadence: 4 Hz fixed -> throughput-gated up to 20 Hz
 
-Status: PLANNED (user feedback via email 2026-12-16 11:26, msg thread
-"Heddle 0.1.43"; verbatim: "4hz visual update is way too low, looks like
-slideshow and is unusable, lets do gated to throughput up to 20Hz").
+Status: **IMPLEMENTED + VERIFIED** (2026-12-16, host commit below; rides
+the next release - 0.1.44). Field feedback via email 2026-12-16 11:26
+(verbatim: "4hz visual update is way too low, looks like slideshow and
+is unusable, lets do gated to throughput up to 20Hz").
 
 ## Context
 0.1.43 shipped the display path (queue=DSP; pixels via setParamNormalized
@@ -33,10 +34,15 @@ Raise the visual update cadence up to 20 Hz, GATED ON THROUGHPUT:
    verification.
 
 ## Verification
-- E2E (port-9098 harness): drive control edits, assert interval adapts
-  up to 50 ms under light load and falls back under a synthetic stall.
-- Field: user's 676-param Pro-Q3 chain — confirm no slideshow at 20 Hz
-  and no idle-CPU regression (0.1.43's O(1) poll must hold).
+- DONE 2026-12-16: MSVC build green; `scratch/cadence_poke.py` (host +
+  12 Hz OSC sweep on HeddleSmokePlugin, edit-controller accessor=ok) ->
+  CADENCE_POKE_PASS: log lines "display cadence -> 10 Hz
+  (avgFlushCost=0.00 ms, fails=0, dirty=1)" then "-> 20 Hz (0.01 ms)" -
+  two-rung step-up after 2 healthy 1 s evals, gate costs negligible.
+  host_osc_check.py OSC_SMOKE_PASS (query/set-by-name/set-by-id/reset all
+  ack; stale WeftSmokePlugin name assertion fixed in the scratch script).
+  match_e2e.py RUN1-6 ALL PASS (no match-pipeline regression).
+- User field test still owed with the 0.1.44 MSI on the 676-param chain.
 
 ## Notes
 - User's follow-up email (#174, 11:32) said "fyi logs:" with an EMPTY

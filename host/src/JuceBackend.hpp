@@ -221,6 +221,20 @@ private:
     // note from scheduleCurveSet/restore, flush from the host timer).
     struct DispPend { float v = 0.f; bool dirty = false; double nextAllowed = 0.0; };
     std::map<std::pair<std::string, uint32_t>, DispPend> dispPending_;
+    // 00039: ADAPTIVE display cadence (0.1.43 fixed 4 Hz -> throughput-gated
+    // up to 20 Hz; user field verdict: "4hz visual update is way too low,
+    // looks like slideshow and is unusable"). Ladder {0.25, 0.10, 0.05} s;
+    // 1 s eval tick inside flushParamDisplays: healthy = no relay failures,
+    // avg flush cost < 1 ms, no dirty-backlog growth; two consecutive
+    // healthy evals step up one rung, ANY degradation drops straight to
+    // 0.25 (4 Hz). One log line per change.
+    double dispWindowSec_ = 0.25;
+    int    dispGoodRuns_  = 0;
+    double dispLastEval_  = 0.0;
+    size_t dispDirtyLast_ = 0;
+    double dispCostSum_   = 0.0;   // ms of relay work, summed per window
+    int    dispFlushCalls_ = 0;    // flushes since last eval
+    int    dispFails_      = 0;    // relay failures since last eval
     // 0.1.35: cumulative frames handed to rawProcess -- the ProcessContext
     // projectTimeSamples source (monotonic per backend).
     std::int64_t rawFrames_ = 0;
