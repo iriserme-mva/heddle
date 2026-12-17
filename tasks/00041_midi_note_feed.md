@@ -1,6 +1,7 @@
 # 00041 — MIDI note feed: optimization-time injection + runtime DAW passthrough
 
-Status: **IN PROGRESS (design recorded 2026-12-17, attended directive)**.
+Status: **IMPLEMENTED + E2E-VERIFIED 2026-12-17 (watchdog resume); REMAINING =
+user DAW field test of the rack + the drum-mapping run** (see record below).
 User directive (msg 28504): *"For optimisation we need to feed notes, at
 runtime we use the optimized settings, and feed notes from the DAW."*
 This supersedes the generator-side-only reading of decision (a): the CLI
@@ -76,3 +77,76 @@ that will carry the note commands), synthfx_groundwork NOTES.md (silence
 proof, param subset proposal). Feeds: the drum-mapping experiment (99Sounds
 kicks vs Surge param space) and the augmentation cloud (notes × params ×
 FX renders).
+
+## Implementation record (2026-12-17, watchdog resume of the dropped turn)
+
+The dropped turn had committed only this task doc (`655bab8`); the resume
+implemented the whole feed and verified it.
+
+**What shipped**
+
+- `host/src/JuceBackend.{hpp,cpp}`: per-slot note state — `Slot::NoteFeed`
+  (message-thread atomics: latchKey/latchVel; trigSeq + payload with
+  trigSeq as the release flag) + `Slot::NotePlay` (audio-thread bookkeeping:
+  clock, latch-sounding flag, pending trig + deadline frame). Public
+  `noteOn/noteOff/noteTrig` (message thread); `consumeNoteFeed()` appends
+  the block's events inside `processChannels()` right before
+  `inst.processBlock` (the old empty-`MidiBuffer` call site). Latched notes
+  transition at block boundaries; trig one-shots carry the note-off deadline
+  across blocks; a re-trigger cuts the previous one-shot. `setProcessSpec`
+  records the rate for dur_ms → samples. Slot move ctor/assign transfer the
+  note state value-wise.
+- `host/src/host_main.cpp`: `/chain/<slot>/{note,notoff,trig}` +
+  chain-level broadcast `/chain/{note,notoff,trig}` (the rack's feed form),
+  routed in `handleOsc` BEFORE `classify()` (reserved words, like
+  quit/status — a param literally named "note"/"trig" is shadowed; accepted
+  v1 trade-off). Int args (floats accepted, rounded); key 0..127,
+  dur_ms 0..60000 validated; reply `/reply/note` with `ok=N/M`. Six catalog
+  lines added to `/chain/commands`. Header protocol doc updated.
+- `host/heddle_rack/rack_plugin.cpp`: processBlock now takes the DAW's
+  `midiBuffer` and forwards note-on/off edges to the host as broadcast OSC
+  (`sendNoteOsc`, fire-and-forget UDP, same pattern as `sendVstDownOsc`).
+  DESIGN NOTE: the task doc's "forwards to inner plugins" premise did not
+  hold — HeddleRack hosts no inner plugins; it is a ring-buffer bridge to
+  the separate heddle-host process. The runtime feed therefore relays via
+  the host's broadcast OSC surface (all enabled slots; FX slots ignore note
+  events). Bypassed/disconnected → no feed (consistent with the dry path).
+- v1 limits (documented, intentional): raw in-block VST3 path
+  (`rawProcess`) carries no notes — note feeding targets the JUCE
+  processBlock path (host fast path + heddle-render/smoke CLIs); one latched
+  note + one pending trig per slot; channel 0; notoff clears the latch
+  regardless of key; mid-block notoff lands at the next block boundary.
+
+**Verification (all green)**
+
+- Core suite: 176/176 cases, 4528/4528 assertions (MSYS2 build-mo; core
+  untouched — regression floor).
+- MSVC build-msvc-perf2 Release: `heddle-host` + `heddle_rack_plugin_VST3`
+  BUILD_EXIT=0, artifact mtimes verified.
+- E2E `D:/Hermes/MV/scratch/synth_note_e2e.py` (null-audio host +
+  chain_surge_only.json, audio proof via the 00035 capture machinery):
+  trig 36/100/400 → wet −11.8 dBFS; latch sustains (tail quarter
+  −7.8 dBFS); notoff → floor; broadcast note → −9.7 dBFS; idle no-notes
+  capture → floor (byte-identical legacy path); catalog lists the commands;
+  error surfaces (unknown slot, bad key) reply correctly. ALL PASS.
+- Regressions: morph E2E (00034 M2) PASS on the rebuilt host; match-run E2E
+  (00040a) PASS — `apply=4 bells` on a TDR Nova chain (the smoke chain has
+  no band-EQ slot; the E2E needs one — use `nova_chain_00041.json`).
+- Harness pitfall found + fixed in the E2E template's framing: the OSC
+  type-tag string is NUL-TERMINATED; without it a ≥3-tag section bleeds into
+  the payload (host `DBG-DECODE-FAIL`). 2-tag messages only "worked" by
+  accident. Also: the capture ack is "match: capturing …" (waiting on the
+  log wording desyncs the phase — the note then lands after the window).
+
+**Remaining**
+
+- User DAW field test: load HeddleRack in a VST3 host with the chain, play
+  notes, confirm the synth sounds with the optimized settings recalled.
+- Drum-mapping run: 99Sounds kicks vs Surge subset
+  (`match_assets/synth_subset_proposal.txt`), v3 CMA 4500 seed 101, FULL
+  param list (`--params` pitfall) + 4-section compare MP3s. The optimizer
+  now drives notes via `/chain/<slot>/trig` (or the broadcast form).
+- The old "NOTES.md fold into tasks/00035" item is moot: no NOTES.md exists
+  anywhere; its content (silence proof, param subset) lives in
+  `match_assets/synth_subset_proposal.txt` + this doc, and 00035's header
+  was already updated (`b35c8ca`).

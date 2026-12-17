@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <atomic>      // 00041: note-feed command atomics
 #include <cstdint>   // 0.1.35: std::int64_t member
 #include <map>       // 0.1.42: dispPending_
 #include <unordered_map> // 0.1.43: paramIndex_
@@ -15,6 +16,7 @@ namespace juce {
 class AudioPluginInstance;
 class AudioProcessorParameter;
 class AudioProcessor;
+class MidiBuffer;   // 00041: consumeNoteFeed parameter (complete type only in the .cpp)
 }
 
 namespace Steinberg {
@@ -68,6 +70,23 @@ public:
     // Returns the number of frames processed, or -1 on error.
     int processChannels(const std::string& slotId, const float* const* in,
                         float* const* out, int channels, int frames);
+
+    // ---- 00041: MIDI note feed (optimization-time injection) ---------------
+    // Per-slot note state written on the MESSAGE thread (the host's OSC
+    // /chain/<slot>/{note,notoff,trig} commands), consumed on the AUDIO
+    // thread inside processChannels()/process(): a latched note sounds from
+    // noteOn until noteOff; a trig one-shot auto note-offs after durMs.
+    // v1 scope: MIDI channel 0, one latched + one pending trig per slot,
+    // single channel. NO notes -> the block's MidiBuffer stays EMPTY ->
+    // byte-identical behavior for every existing chain (hard requirement).
+    // All hand-off state is lock-free atomics; the block path reuses a
+    // thread-local MidiBuffer (no allocations after warm-up). The raw
+    // in-block VST3 path (rawProcess) does NOT carry notes in v1 -- note
+    // feeding targets the JUCE processBlock path (fast path + CLI renderers).
+    // Returns false when the slot is unknown / not loaded.
+    bool noteOn(const std::string& slotId, int key, int vel);
+    bool noteOff(const std::string& slotId, int key);  // key < 0 = all
+    bool noteTrig(const std::string& slotId, int key, int vel, int durMs);
 
     // Re-prepare every loaded slot for the given offline process spec. loadSlot
     // prepares instances at a default rate (44100/512) so they exist before the
@@ -201,6 +220,29 @@ private:
         // polling hot path (fillParamIndex at creation + resolveRaw). The
         // pointers are owned by the instance and die with the slot.
         std::unordered_map<uint32_t, juce::AudioProcessorParameter*> paramIndex_;
+        // 00041: MIDI note feed. NoteFeed = MESSAGE-thread writes / AUDIO-thread
+        // reads (lock-free; trigSeq is the release flag for the trig payload).
+        // NotePlay = AUDIO-thread-only playback bookkeeping (processChannels is
+        // its sole owner; the slot's move ctor/assign transfer it as-is --
+        // moves happen while the audio side is quiesced).
+        struct NoteFeed {
+            std::atomic<int> latchKey{-1};        // -1 = no latched note
+            std::atomic<int> latchVel{100};       // 1..127
+            std::atomic<unsigned> trigSeq{0};     // bumped per trig request
+            std::atomic<int> trigKey{-1};
+            std::atomic<int> trigVel{100};
+            std::atomic<std::int64_t> trigDurSamples{0};  // durMs * rate (OSC thread)
+        } notes;
+        struct NotePlay {
+            int seenTrigSeq = 0;                  // last trigSeq consumed
+            int pendKey = -1;                     // trig awaiting/holding note-on
+            int pendVel = 100;
+            std::int64_t pendOffFrame = -1;       // absolute frame of its note-off
+            bool pendStarted = false;             // note-on already injected
+            bool latchSounding = false;           // latched note currently on
+            int latchSoundingKey = -1;
+            std::int64_t clock = 0;               // frames consumed by this slot
+        } notePlay;
         // Defined in JuceBackend.cpp: release() needs the complete
         // Steinberg::Vst::IAudioProcessor type, but the header only forward-
         // declares it (to keep including JuceBackend.hpp cheap for the CLIs).
@@ -227,6 +269,11 @@ private:
     };
 
     std::vector<Slot> slots_;
+    // 00041: consume one block of the slot's note-feed state and append the
+    // resulting events to `midi`. AUDIO THREAD ONLY; sole caller is
+    // processChannels (the flat process() form delegates there). No notes ->
+    // nothing appended (the caller's buffer stays empty = legacy behavior).
+    void consumeNoteFeed(Slot& slot, int frames, juce::MidiBuffer& midi);
     // 0.1.42: pending display relays (message thread only -
     // note from scheduleCurveSet/restore, flush from the host timer).
     struct DispPend { float v = 0.f; bool dirty = false; double nextAllowed = 0.0; };
@@ -248,6 +295,11 @@ private:
     // 0.1.35: cumulative frames handed to rawProcess -- the ProcessContext
     // projectTimeSamples source (monotonic per backend).
     std::int64_t rawFrames_ = 0;
+    // 00041: sample rate for trig duration -> sample conversion. MESSAGE
+    // thread only (setProcessSpec writes, noteTrig reads -- both on the
+    // message thread; the audio thread never sees it). 44100 until the
+    // first setProcessSpec.
+    double noteSampleRate_ = 44100.0;
 };
 
 // 0.1.39: cumulative plugin-reported parameter changes relayed (CPU-STATS relay=).

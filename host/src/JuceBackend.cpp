@@ -369,8 +369,33 @@ int JuceBackend::processChannels(const std::string& slotId, const float* const* 
         for (int ch = std::max(inCh, channels); ch < width; ++ch)
             buf.clear(ch, 0, frames);
 
-        juce::MidiBuffer midi;
+        // 00041: MIDI note feed. thread_local reuse: the header keeps JUCE
+        // types forward-declared only (a MidiBuffer member is impossible
+        // there), and thread_local preserves the no-allocation block path
+        // after warm-up; safe under the single-audio-thread contract (the
+        // host's audio callback / the CLIs' render thread are the only
+        // callers). NO notes -> the buffer stays EMPTY -> byte-identical
+        // legacy processBlock call for every existing chain.
+        thread_local juce::MidiBuffer midi;
+        midi.clear();
+        consumeNoteFeed(slot, frames, midi);
         inst.processBlock(buf, midi);
+        // TEMP 00041 debug (remove after diagnosis): throttled proof that
+        // note events reach the plugin and what the plugin writes back.
+        {
+            static thread_local long dbgBlocks = 0;
+            if (++dbgBlocks % 200 == 0) {
+                double sq = 0.0;
+                for (int ch = 0; ch < std::min(outCh, width); ++ch)
+                    for (int i = 0; i < frames; ++i) {
+                        double v = buf.getReadPointer(ch)[i];
+                        sq += v * v;
+                    }
+                double rms = std::sqrt(sq / std::max(1, frames * std::min(outCh, width)));
+                std::fprintf(stderr, "[00041dbg] slot=%s ev=%d bufRms=%.6f\n",
+                             slot.id.c_str(), midi.getNumEvents(), rms);
+            }
+        }
 
         for (int ch = 0; ch < outCh && ch < channels; ++ch) {
             if (out != nullptr && out[ch] != nullptr)
@@ -388,6 +413,121 @@ int JuceBackend::channelCount(const std::string& slotId, int fallback) const {
             return std::max(1, slot.instance->getTotalNumOutputChannels());
     }
     return fallback;
+}
+
+// ---- 00041: MIDI note feed -------------------------------------------------
+// Command side: MESSAGE thread (the host's OSC handlers). Payload writes are
+// relaxed; the flag each consumer polls (latchKey for the latch, trigSeq for
+// a trig) carries the release so the audio thread's acquire load orders the
+// payload reads behind it.
+bool JuceBackend::noteOn(const std::string& slotId, int key, int vel) {
+    if (key < 0 || key > 127) return false;
+    for (auto& slot : slots_) {
+        if (slot.id != slotId || slot.instance == nullptr) continue;
+        slot.notes.latchVel.store(juce::jlimit(1, 127, vel),
+                                  std::memory_order_relaxed);
+        slot.notes.latchKey.store(key, std::memory_order_release);
+        return true;
+    }
+    return false;
+}
+
+bool JuceBackend::noteOff(const std::string& slotId, int key) {
+    (void) key;  // v1: one latched note per slot -- any key (or <0 = all)
+                 // clears it; per-key tracking is multi-slot-channel v2.
+    for (auto& slot : slots_) {
+        if (slot.id != slotId || slot.instance == nullptr) continue;
+        slot.notes.latchKey.store(-1, std::memory_order_release);
+        return true;
+    }
+    return false;
+}
+
+bool JuceBackend::noteTrig(const std::string& slotId, int key, int vel,
+                           int durMs) {
+    if (key < 0 || key > 127 || durMs < 0) return false;
+    for (auto& slot : slots_) {
+        if (slot.id != slotId || slot.instance == nullptr) continue;
+        slot.notes.trigVel.store(juce::jlimit(1, 127, vel),
+                                 std::memory_order_relaxed);
+        slot.notes.trigKey.store(key, std::memory_order_relaxed);
+        std::int64_t durSamples = 0;
+        if (durMs > 0)
+            durSamples = (std::int64_t)(durMs * noteSampleRate_ / 1000.0);
+        slot.notes.trigDurSamples.store(durSamples, std::memory_order_relaxed);
+        slot.notes.trigSeq.fetch_add(1, std::memory_order_release);
+        return true;
+    }
+    return false;
+}
+
+// Audio-thread side: consume one block of the slot's note state and append
+// the events to `midi` (offsets are samples within THIS block). Latched
+// notes transition at block boundaries (v1 granularity; a mid-block notoff
+// lands at the next boundary -- <= one block of late release). Trig
+// one-shots: note-on at the block where the request is seen, note-off at
+// the deadline (may span blocks; a re-trigger cuts the previous one-shot).
+void JuceBackend::consumeNoteFeed(Slot& slot, int frames,
+                                  juce::MidiBuffer& midi) {
+    auto& st = slot.notePlay;
+    const std::int64_t blockStart = st.clock;
+    st.clock += frames;
+    const std::int64_t blockEnd = st.clock;  // exclusive
+
+    // 1) Latched note transitions.
+    const int lk = slot.notes.latchKey.load(std::memory_order_acquire);
+    if (lk >= 0 && !st.latchSounding) {
+        const int vel = slot.notes.latchVel.load(std::memory_order_relaxed);
+        midi.addEvent(juce::MidiMessage::noteOn(
+                          0, (juce::uint8) lk, (float) vel / 127.f),
+                      0);
+        st.latchSounding = true;
+        st.latchSoundingKey = lk;
+    } else if (lk < 0 && st.latchSounding) {
+        midi.addEvent(juce::MidiMessage::noteOff(
+                          0, (juce::uint8) st.latchSoundingKey),
+                      0);
+        st.latchSounding = false;
+        st.latchSoundingKey = -1;
+    }
+
+    // 2) Trig one-shots: pick up a new request (trigSeq is the release flag;
+    //    payload reads are ordered behind the acquire load).
+    const unsigned ts = slot.notes.trigSeq.load(std::memory_order_acquire);
+    if ((int) ts != st.seenTrigSeq) {
+        st.seenTrigSeq = (int) ts;
+        if (st.pendStarted && st.pendKey >= 0)
+            // Retrigger: cut the previous one-shot at this block start
+            // (note-off before the new note-on at the same offset).
+            midi.addEvent(juce::MidiMessage::noteOff(
+                              0, (juce::uint8) st.pendKey),
+                          0);
+        st.pendKey = slot.notes.trigKey.load(std::memory_order_relaxed);
+        st.pendVel = slot.notes.trigVel.load(std::memory_order_relaxed);
+        const std::int64_t dur =
+            slot.notes.trigDurSamples.load(std::memory_order_relaxed);
+        st.pendOffFrame = blockStart + (dur > 0 ? dur : 0);
+        st.pendStarted = false;
+    }
+    if (st.pendKey >= 0) {
+        if (!st.pendStarted) {
+            midi.addEvent(juce::MidiMessage::noteOn(
+                              0, (juce::uint8) st.pendKey,
+                              (float) st.pendVel / 127.f),
+                          0);
+            st.pendStarted = true;
+        }
+        if (st.pendOffFrame < blockEnd) {
+            const int off = (int) juce::jlimit<std::int64_t>(
+                0, frames, st.pendOffFrame - blockStart);
+            midi.addEvent(juce::MidiMessage::noteOff(
+                              0, (juce::uint8) st.pendKey),
+                          off);
+            st.pendKey = -1;
+            st.pendStarted = false;
+            st.pendOffFrame = -1;
+        }
+    }
 }
 
 // Out-of-line Slot raw teardown: needs the complete Steinberg::Vst::IAudioProcessor
@@ -417,6 +557,15 @@ JuceBackend::Slot::Slot(Slot&& other) noexcept
     other.ctrlSource_ = 0;
     other.rawInCh = 1;
     other.rawOutCh = 1;
+    // 00041: note-feed state transfers value-wise (atomics are never shared;
+    // moves happen while the audio side is quiesced -- hot apply).
+    notes.latchKey.store(other.notes.latchKey.load(std::memory_order_relaxed));
+    notes.latchVel.store(other.notes.latchVel.load(std::memory_order_relaxed));
+    notes.trigSeq.store(other.notes.trigSeq.load(std::memory_order_relaxed));
+    notes.trigKey.store(other.notes.trigKey.load(std::memory_order_relaxed));
+    notes.trigVel.store(other.notes.trigVel.load(std::memory_order_relaxed));
+    notes.trigDurSamples.store(other.notes.trigDurSamples.load(std::memory_order_relaxed));
+    notePlay = other.notePlay;
 }
 JuceBackend::Slot& JuceBackend::Slot::operator=(Slot&& other) noexcept {
     if (this != &other) {
@@ -437,6 +586,14 @@ JuceBackend::Slot& JuceBackend::Slot::operator=(Slot&& other) noexcept {
         other.ctrlSource_ = 0;
         other.rawInCh = 1;
         other.rawOutCh = 1;
+        // 00041: note-feed state transfers value-wise (see move ctor).
+        notes.latchKey.store(other.notes.latchKey.load(std::memory_order_relaxed));
+        notes.latchVel.store(other.notes.latchVel.load(std::memory_order_relaxed));
+        notes.trigSeq.store(other.notes.trigSeq.load(std::memory_order_relaxed));
+        notes.trigKey.store(other.notes.trigKey.load(std::memory_order_relaxed));
+        notes.trigVel.store(other.notes.trigVel.load(std::memory_order_relaxed));
+        notes.trigDurSamples.store(other.notes.trigDurSamples.load(std::memory_order_relaxed));
+        notePlay = other.notePlay;
     }
     return *this;
 }
@@ -701,6 +858,9 @@ int JuceBackend::busWidth() const {
 }
 
 void JuceBackend::setProcessSpec(double sampleRate, int samplesPerBlock) {
+    // 00041: trig duration -> sample conversion source (message thread;
+    // noteTrig reads it on the same thread).
+    noteSampleRate_ = sampleRate;
     for (auto& slot : slots_)
         if (slot.instance != nullptr)
             slot.instance->prepareToPlay(sampleRate, samplesPerBlock);

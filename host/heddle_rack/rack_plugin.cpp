@@ -125,6 +125,28 @@ static void sendVstDownOsc(const char* who, const std::string& chainPrefix,
     u.close();
 }
 
+// ---- 00041: runtime DAW MIDI feed ------------------------------------------
+// Forward one DAW note event to the chain's heddle-host as a CHAIN-LEVEL
+// broadcast command (/chain/note | /chain/notoff); the host injects it into
+// every enabled slot. v1 rationale: the rack carries no slot ids (the chain
+// json lives host-side), and the broadcast form is exactly right for the
+// optimization-use-case chain (one synth slot; FX slots ignore note events).
+// Best-effort fire-and-forget UDP, same pattern as sendVstDownOsc -- notes
+// are discrete events (sparse), never a per-sample path.
+static void sendNoteOsc(int oscPort, const char* cmd, int key, int vel) {
+    if (oscPort <= 0) return;   // host port unpublished -> nowhere to feed
+    heddle::OscMsg m = heddle::OscMsg::make(cmd);
+    m.typeTags = {'i', 'i'};
+    m.ints.push_back(key);
+    m.ints.push_back(vel);
+    heddle::OscUdp u;
+    std::string err;
+    if (!u.bind("127.0.0.1", 0, &err)) return;
+    if (u.openOut("127.0.0.1", oscPort, &err))
+        u.sendRaw(heddle::oscEncode(m));
+    u.close();
+}
+
 // (0.1.16f had a registry handoff here -- HKCU\Software\Heddle\HostLink --
 // so the control plugin could bye the chain's host; removed per user spec
 // 2026-12-09: ONLY the bridge sends vst-down byes now, and it already knows
@@ -697,12 +719,27 @@ public:
     }
 
     void processBlock(juce::AudioBuffer<float>& buffer,
-                      juce::MidiBuffer&) override {
+                      juce::MidiBuffer& midiBuffer) override {
         // Dry passthrough: bypassed, or the host is not attached. Leaving the
         // buffer untouched is the safe default and matches the smoke plugin's
         // "passthrough = don't touch the buffer" contract.
         if (bypassParameter->get() || !ringIn_.valid() || !ringOut_.valid())
             return;
+
+        // 00041: runtime DAW MIDI feed -- the DAW's note events go to the
+        // chain's host as broadcast OSC note commands (the host injects them
+        // into every enabled slot). Audio-thread safe: event iteration +
+        // sparse UDP sends, no locks. Bypassed/disconnected (early return
+        // above) -> no feed, consistent with the dry audio path.
+        for (const auto meta : midiBuffer) {
+            const juce::MidiMessage mm = meta.getMessage();
+            if (mm.isNoteOn())
+                sendNoteOsc(hostOscPort_, "/chain/note",
+                            mm.getNoteNumber(), (int) mm.getVelocity());
+            else if (mm.isNoteOff())
+                sendNoteOsc(hostOscPort_, "/chain/notoff",
+                            mm.getNoteNumber(), 0);
+        }
 
         const int numCh  = buffer.getNumChannels();
         const int frames = buffer.getNumSamples();

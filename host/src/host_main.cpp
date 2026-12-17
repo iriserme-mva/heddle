@@ -42,6 +42,14 @@
 //   /chain/config   (string json)          hot-(re)load config from JSON text
 //   /chain/status                          -> /reply/status (host status line)
 //   /chain/quit                            -> /reply/status "quitting" + exit 0
+//   /chain/<slot>/note   (int key[,vel])   00041: latch a MIDI note (held
+//                                            until notoff) -> /reply/note
+//   /chain/<slot>/notoff [int key]         00041: release the latched note
+//                                            (v1: any key clears it) -> /reply/note
+//   /chain/<slot>/trig   (key,vel,dur_ms)  00041: one-shot note, auto note-off
+//                                            -> /reply/note
+//   /chain/{note,notoff,trig}              00041: same, broadcast to every
+//                                            enabled slot (rack DAW feed)
 //   /heddle/vst-down  [who, chainPrefix] auto
 //                         -> the bridge plugin of this chain reported it is
 //                            gone (unloaded from the DAW, or its editor
@@ -1880,6 +1888,18 @@ private:
             handleCommands(src);
             return;
         }
+        // 00041: MIDI note feed - /chain/<slot>/{note,notoff,trig} and the
+        // chain-level broadcast /chain/{note,notoff,trig} (the rack's DAW
+        // passthrough uses the broadcast form). Routed BEFORE classify(),
+        // which would read them as param sets on a slot/param named
+        // "note"/"trig" (reserved words, like quit/status).
+        if (msg.addr.rfind("/chain/", 0) == 0) {
+            std::string slotTok, cmd;
+            if (parseNoteAddr(msg.addr, slotTok, cmd)) {
+                handleNoteRequest(msg, slotTok, cmd, src);
+                return;
+            }
+        }
         const osc_addr::ParamAction a = osc_addr::classify(msg);
         switch (a.op) {
         case osc_addr::ParamAction::Op::QueryChain:
@@ -1925,6 +1945,108 @@ private:
             logInfo("osc: unknown address '" + msg.addr
                     + "' ignored (once per address)");
         }
+    }
+
+    // ---- 00041: MIDI note feed OSC surface --------------------------------
+    //   /chain/<slot>/note   [key] [vel]           latch (held until notoff)
+    //   /chain/<slot>/notoff [key]                 release (v1: any key clears)
+    //   /chain/<slot>/trig   [key] [vel] [dur_ms]  one-shot, auto note-off
+    //   /chain/{note,notoff,trig} ...              broadcast to all enabled
+    //                                              slots (rack DAW passthrough)
+    // Args are OSC ints (floats accepted, rounded). Reply: /reply/note with
+    // an "ok=" summary, or "error: ..." on bad input / unknown slot.
+    static bool noteCmdWord(const std::string& s) {
+        return s == "note" || s == "notoff" || s == "trig";
+    }
+
+    // Split "/chain/..." into (slotTok, cmd) when it is a note command;
+    // slotTok empty = chain-level broadcast. Returns false for everything
+    // else (the caller then falls through to classify()).
+    static bool parseNoteAddr(const std::string& addr, std::string& slotTok,
+                              std::string& cmd) {
+        const std::string pfx = "/chain/";
+        if (addr.rfind(pfx, 0) != 0) return false;
+        const std::string rest = addr.substr(pfx.size());
+        std::vector<std::string> toks;
+        size_t i = 0;
+        while (true) {
+            const size_t j = rest.find('/', i);
+            toks.push_back(rest.substr(i, (j == std::string::npos
+                                               ? rest.size() : j) - i));
+            if (j == std::string::npos) break;
+            i = j + 1;
+        }
+        if (toks.size() == 1) {
+            if (!noteCmdWord(toks[0])) return false;
+            slotTok.clear();
+            cmd = toks[0];
+            return true;
+        }
+        if (toks.size() == 2 && noteCmdWord(toks[1])) {
+            slotTok = toks[0];
+            cmd = toks[1];
+            return true;
+        }
+        return false;
+    }
+
+    void handleNoteRequest(const OscMsg& msg, const std::string& slotTok,
+                           const std::string& cmd,
+                           const OscUdp::SourceAddr& src) {
+        std::vector<int> nums;
+        for (auto v : msg.ints) nums.push_back((int) v);
+        if (nums.empty())
+            for (auto v : msg.floats) nums.push_back((int) std::lround(v));
+        auto arg = [&nums](size_t i, int dflt) -> int {
+            return i < nums.size() ? nums[i] : dflt;
+        };
+        const int key = arg(0, -1), vel = arg(1, 100), durMs = arg(2, 0);
+        if (cmd != "notoff" && (key < 0 || key > 127)) {
+            reply("/reply/note", "error: key required (int 0..127)", src);
+            return;
+        }
+        if (cmd == "trig" && (durMs < 0 || durMs > 60000)) {
+            reply("/reply/note", "error: dur_ms out of range (0..60000)", src);
+            return;
+        }
+        // Targets: one named slot, or every enabled slot (broadcast).
+        std::vector<std::string> targets;
+        if (slotTok.empty()) {
+            for (const auto& sc : cfg_.slots)
+                if (sc.enabled) targets.push_back(sc.id);
+        } else {
+            if (chain.resolveSlot(slotTok) < 0) {
+                reply("/reply/note", "error: no such slot '" + slotTok + "'",
+                      src);
+                return;
+            }
+            targets.push_back(slotTok);
+        }
+        if (targets.empty()) {
+            reply("/reply/note", "error: no enabled slots", src);
+            return;
+        }
+        int ok = 0;
+        for (const auto& sid : targets) {
+            bool done = false;
+            if (cmd == "note")         done = backend_.noteOn(sid, key, vel);
+            else if (cmd == "notoff")  done = backend_.noteOff(sid, key);
+            else                       done = backend_.noteTrig(sid, key, vel, durMs);
+            if (done) ok++;
+        }
+        std::string detail;
+        if (cmd == "note")
+            detail = " key=" + std::to_string(key) + " vel=" + std::to_string(vel);
+        else if (cmd == "trig")
+            detail = " key=" + std::to_string(key) + " vel=" + std::to_string(vel)
+                     + " dur_ms=" + std::to_string(durMs);
+        reply("/reply/note",
+              cmd + ":" + (slotTok.empty() ? "all" : slotTok) + detail
+                  + " ok=" + std::to_string(ok) + "/" + std::to_string(targets.size()),
+              src);
+        logInfo("osc: note feed " + cmd + (slotTok.empty() ? " (all)" : " " + slotTok)
+                + detail + " -> " + std::to_string(ok) + "/"
+                + std::to_string(targets.size()));
     }
 
     // ---- 0.1.31 (task 00028): /heddle/ui + values sidecar ----------------
@@ -2863,6 +2985,12 @@ private:
             "/morph/collections/select\t<name>[/<idx>]\tJump-apply a collection state",
             "/morph/collections/interp\t<name> <0..1>\tPiecewise-interp a collection (manifold surface params)",
             "/morph/collections/delete\t<name>\tDelete a collection",
+            "/chain/<slot>/note\tkey [vel]\tLatch a MIDI note on a slot (held until notoff)",
+            "/chain/<slot>/notoff\t[key]\tRelease the latched note (v1: any key clears it)",
+            "/chain/<slot>/trig\tkey vel dur_ms\tOne-shot note, auto note-off after dur_ms",
+            "/chain/note\tkey [vel]\tBroadcast latch note to all enabled slots",
+            "/chain/notoff\t-\tBroadcast note-off to all enabled slots",
+            "/chain/trig\tkey vel dur_ms\tBroadcast one-shot note to all enabled slots",
         };
         std::string out;
         for (const char* c : kCmds) {

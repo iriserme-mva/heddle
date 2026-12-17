@@ -3,6 +3,43 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 00041 MIDI note feed — optimization-time injection + runtime DAW passthrough SHIPPED (2026-12-17)
+
+- 🔨 **Watchdog resume of the dropped turn** (workstate stale 19 min at
+  17:20; tree was clean at the task-doc commit `655bab8` — implementation
+  had NOT started). Resumed to a safe checkpoint: full note feed implemented
+  + E2E-verified; **LOCAL, PUSH PENDING** (cron cannot push; an attended
+  turn pushes + CI follows). Task doc `tasks/00041_midi_note_feed.md`
+  carries the full record.
+- **Host** (`JuceBackend.{hpp,cpp}`): per-slot note state (message-thread
+  atomics `NoteFeed` + audio-thread `NotePlay`), `noteOn/noteOff/noteTrig`
+  + `consumeNoteFeed()` at the processBlock call site (the old empty
+  MidiBuffer). Latch = held note; trig = one-shot with a cross-block note-off
+  deadline; re-trigger cuts the previous one-shot. NO notes = empty buffer =
+  byte-identical legacy path (hard requirement met — idle capture at the
+  silence floor). thread_local reused MidiBuffer (header keeps JUCE
+  fwd-decl-only); no allocations in the block path after warm-up.
+- **OSC** (`host_main.cpp`): `/chain/<slot>/{note,notoff,trig}` +
+  chain-level broadcast `/chain/{note,notoff,trig}` (rack feed form),
+  routed before classify() as reserved words; int/float args validated;
+  `/reply/note` ok=N/M; six catalog lines in `/chain/commands`.
+- **Rack** (`heddle_rack/rack_plugin.cpp`): processBlock now consumes the
+  DAW's midiBuffer and relays note edges to the host as broadcast OSC.
+  Design correction to the task doc: HeddleRack hosts NO inner plugins (it
+  is a ring bridge to the separate host process), so "forward midiBuffer to
+  inner plugins" became "relay via the host's broadcast note surface".
+- **Verification**: core 176/176 (4528 assertions); MSVC Release
+  BUILD_EXIT=0 (host + rack VST3, mtimes verified); E2E
+  `scratch/synth_note_e2e.py` ALL PASS — trig → −11.8 dBFS wet, latch tail
+  −7.8 dBFS, notoff/broadcast/idle all as specified; morph E2E (00034 M2)
+  PASS; match-run E2E (00040a) PASS (apply=4 bells, TDR Nova chain — the
+  smoke chain lacks a band-EQ slot). Harness pitfalls fixed + recorded: OSC
+  type-tag strings are NUL-terminated (≥3-tag messages decoded-fail
+  without it) and the capture ack is "match: capturing …".
+- **Remaining**: user DAW field test of the rack; the drum-mapping run
+  (99Sounds kicks vs Surge subset, v3 CMA 4500 seed 101, FULL param list)
+  now has its note feed — next attended session kicks it off.
+
 ## 00040(a) control-side command routes — DISCOVER lists host commands (2026-12-17)
 
 - 🔨 **Watchdog resume of the dropped turn** (workstate stale 34 min at
