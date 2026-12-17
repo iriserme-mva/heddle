@@ -187,3 +187,20 @@ correctness is heddle-render's) and committed `5790ac4`.
   select (values land), interp 0/0.5/1 (reported values = expected lerp),
   delete. Catalog count assertions in match_run_e2e.py updated for the
   new lines.
+
+**Slice 1 IMPLEMENTED + E2E green (2026-12-17, attended):** host_main.cpp
++~330 lines — MorphCollState/MorphCollection + morphColls_ (caps 64
+states / 32 collections), sidecar v2 "collections" key (v1 files load as
+empty), morphLerp2 (two-anchor domain lerp; N=3 reproduces morphLerp3
+segment-for-segment incl. p=0.5 boundary = second anchor),
+morphApplySnapshot (morphLoad contract: setParam + noteParamDisplay +
+model sync), onMorphCollections (add/list/select/interp/delete; token
+stream = address-remainder pieces + OSC strs + floats-as-string), routing
+branch in onMorphRequest, /morph/status `coll=<n>`, 5 catalog lines.
+MSVC build green first pass. scratch/morph_collections_e2e.py
+COLL_E2E_PASS (add x3 with moves between, list, status coll=1→0, select
+lands — verified via capture-B sidecar, interp 0.25/0.5/1.0 exact lerp
+parity, delete); FLOAT_TEST_PASS regression (legacy A/B/C + engine paths
+untouched). match_run_e2e catalog floor raised to 15 + collections pin.
+Slice 2 (live engine morph across a collection, N-anchor push path)
+remains deferred — attended only, as designed.

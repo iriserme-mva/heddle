@@ -2195,6 +2195,22 @@ private:
         nlohmann::json values[3];    // {sid: {"<id>:<title>": double}}
     };
     MorphStates morph_;
+    // 00040(c) slice 1: named collections of ORDERED state snapshots.
+    // Purely additive - A/B/C + the legacy morph commands + the audio push
+    // path stay untouched; the audio thread never reads these (stateless
+    // compute+apply only; live engine morph across a collection = slice 2).
+    struct MorphCollState {
+        std::string name;            // s1..sN or explicit
+        std::string at;              // capture stamp
+        nlohmann::json values;       // {sid: {"<id>:<title>": double}}
+    };
+    struct MorphCollection {
+        std::vector<MorphCollState> states;
+        int selected = -1;
+    };
+    std::map<std::string, MorphCollection> morphColls_;
+    static constexpr size_t kMorphCollMaxStates = 64;
+    static constexpr size_t kMorphCollMaxColls = 32;
     // 00034 M2: morph engine state. Position: atomic double (OSC thread
     // writes via /morph/set, audio thread reads per block - same pattern as
     // the curve machinery). Targets: rebuilt under morphMtx_ on activation
@@ -2345,6 +2361,18 @@ private:
         }
         const auto managed = morphManagedKeys();
         j["managed"] = managed;
+        // 00040(c): collections v2 (v1 files load as empty - key optional).
+        {
+            nlohmann::json collJ = nlohmann::json::object();
+            for (const auto& [nm, c] : morphColls_) {
+                nlohmann::json statesJ = nlohmann::json::array();
+                for (const auto& s : c.states)
+                    statesJ.push_back({{"name", s.name}, {"at", s.at},
+                                       {"values", s.values}});
+                collJ[nm] = {{"states", statesJ}, {"selected", c.selected}};
+            }
+            j["collections"] = collJ;
+        }
         std::vector<std::string> warnings;
         for (const auto& full : managed) {
             const size_t bar = full.find('|');
@@ -2454,6 +2482,7 @@ private:
                                      : ": not captured; ");
         const auto managed = morphManagedKeys();
         line += "managed=" + std::to_string(managed.size());
+        line += " coll=" + std::to_string(morphColls_.size());
         // 00034 M2: engine state + current interpolated values (same scalar
         // math as the audio push - the E2E reads these across a sweep).
         line += " pos=" + std::to_string(morphPos_.load());
@@ -2829,6 +2858,11 @@ private:
             "/chain/match/run\tsecs\tCapture window then auto fit&apply (one-shot)",
             "/chain/match/apply\t[metaPath]\tFit&apply newest (or given) capture",
             "/chain/match/status\t-\tCapture/apply state summary",
+            "/morph/collections/add\t<name>[/<state>]\tSnapshot live values into a named collection",
+            "/morph/collections/list\t-\tList collections (name, count, selected)",
+            "/morph/collections/select\t<name>[/<idx>]\tJump-apply a collection state",
+            "/morph/collections/interp\t<name> <0..1>\tPiecewise-interp a collection (manifold surface params)",
+            "/morph/collections/delete\t<name>\tDelete a collection",
         };
         std::string out;
         for (const char* c : kCmds) {
@@ -3367,6 +3401,282 @@ private:
         logInfo("match: apply " + matchApplyLast_);
     }
 
+    // ---- 00040(c) slice 1: morph collections -------------------------------
+
+    // Two-anchor domain lerp - same rules as morphEvalTarget (LogFreq
+    // geometric in raw space, DbGain raw space, Linear normalized,
+    // Categorical nearest). Piecewise over N ordered states, N=3 reproduces
+    // /morph/set's morphLerp3 segment-for-segment (design-verified; the E2E
+    // pins the boundary semantics).
+    static double morphLerp2(const Param& pp, double a, double b, double t) {
+        t = std::min(1.0, std::max(0.0, t));
+        const double span = (double) (pp.maxValue - pp.minValue);
+        const auto cls = pp.stepCount > 0
+            ? heddle::mo::MorphParamClass::Categorical
+            : heddle::mo::classifyMorphParam(pp.title);
+        switch (cls) {
+        case heddle::mo::MorphParamClass::LogFreq: {
+            const double ra = pp.minValue + a * span;
+            const double rb = pp.minValue + b * span;
+            if (ra > 0.0 && rb > 0.0 && span > 0.0) {
+                const double raw = std::exp(std::log(ra)
+                    + (std::log(rb) - std::log(ra)) * t);
+                return std::min(1.0, std::max(0.0, (raw - pp.minValue) / span));
+            }
+            return a + (b - a) * t;
+        }
+        case heddle::mo::MorphParamClass::DbGain: {
+            if (span <= 0.0) return a;
+            const double ra = pp.minValue + a * span;
+            const double raw = ra + ((pp.minValue + b * span) - ra) * t;
+            return std::min(1.0, std::max(0.0, (raw - pp.minValue) / span));
+        }
+        case heddle::mo::MorphParamClass::Categorical:
+            return t < 0.5 ? a : b;
+        case heddle::mo::MorphParamClass::Linear:
+        default:
+            return a + (b - a) * t;
+        }
+    }
+
+    // Apply a {sid: {"<id>:<title>": double}} snapshot through the morphLoad
+    // contract (backend_.setParam + display note + model sync). Message
+    // thread only (same rule as every /morph handler). Returns #applied.
+    int morphApplySnapshot(const nlohmann::json& vals) {
+        int n = 0;
+        for (auto& [sid, v] : vals.items()) {
+            if (!v.is_object()) continue;
+            for (auto& [pname, pv] : v.items()) {
+                if (!pv.is_number()) continue;
+                const size_t colon = pname.find(':');
+                bool idKey = colon != std::string::npos && colon > 0;
+                for (size_t k = 0; idKey && k < colon; ++k)
+                    if (pname[k] < '0' || pname[k] > '9') idKey = false;
+                if (!idKey) continue;
+                const uint32_t pid = (uint32_t) std::stoul(pname.substr(0, colon));
+                const float fv = (float) pv.get<double>();
+                if (backend_.setParam(sid, pid, fv)) {
+                    backend_.noteParamDisplay(sid, pid, fv);
+                    const int sidx = chain.resolveSlot(sid);
+                    if (sidx >= 0) chain.setParamModelById(sidx, pid, fv);
+                    ++n;
+                }
+            }
+        }
+        return n;
+    }
+
+    // /morph/collections/<sub> ... - token stream = address-remainder pieces
+    // + OSC strs + floats-as-string (works for bare OSC, address-encoded
+    // args, and the control route's fixed cmdArg / surface passthrough).
+    void onMorphCollections(const std::string& rem, const OscMsg& msg) {
+        std::vector<std::string> toks;
+        {
+            size_t pos = 0;
+            while (pos <= rem.size()) {
+                const size_t sl = rem.find('/', pos);
+                toks.push_back(sl == std::string::npos ? rem.substr(pos)
+                                                       : rem.substr(pos, sl - pos));
+                if (sl == std::string::npos) break;
+                pos = sl + 1;
+            }
+            while (!toks.empty() && toks.back().empty()) toks.pop_back();
+        }
+        if (toks.empty() || toks[0].empty()) {
+            for (const auto& s : msg.strs) toks.push_back(s);
+            if (toks.empty() && !msg.floats.empty())
+                toks.push_back(std::to_string(msg.floats[0]));
+        }
+        auto replyColl = [&](const std::string& s) {
+            reply("/reply/morph", s, lastSrc_);
+        };
+        if (toks.empty()) {
+            replyColl("coll: usage: collections/{add <name>[/<state>], list, "
+                      "select <name>[/<idx>], interp <name> <0..1>, "
+                      "delete <name>}");
+            return;
+        }
+        const std::string sub = toks[0];
+        if (sub == "add") {
+            if (toks.size() < 2 || toks[1].empty()) {
+                replyColl("coll: add needs a name");
+                return;
+            }
+            const std::string name = toks[1];
+            const bool isNew = morphColls_.find(name) == morphColls_.end();
+            if (isNew && morphColls_.size() >= kMorphCollMaxColls) {
+                replyColl("coll: cap reached ("
+                          + std::to_string(kMorphCollMaxColls) + " collections)");
+                return;
+            }
+            MorphCollection& c = morphColls_[name];
+            if (c.states.size() >= kMorphCollMaxStates) {
+                replyColl("coll: cap reached ("
+                          + std::to_string(kMorphCollMaxStates) + " states)");
+                return;
+            }
+            std::string stName = (toks.size() >= 3 && !toks[2].empty())
+                                     ? toks[2] : std::string();
+            if (stName.empty()) {
+                // First unused sN (delete-then-add safe).
+                for (size_t k = 1;; ++k) {
+                    stName = "s" + std::to_string(k);
+                    bool used = false;
+                    for (const auto& s : c.states) if (s.name == stName) used = true;
+                    if (!used) break;
+                }
+            }
+            MorphCollState st;
+            int n = 0;
+            st.values = snapshotLiveValues(&n);
+            st.name = stName;
+            st.at = morphStamp();
+            for (auto& s : c.states) {
+                if (s.name == stName) {   // explicit name already present: replace
+                    s = st;
+                    morphSaveSidecar();
+                    replyColl("coll: replaced " + stName + " in " + name + " ("
+                              + std::to_string(n) + " params)");
+                    return;
+                }
+            }
+            c.states.push_back(std::move(st));
+            morphSaveSidecar();
+            replyColl("coll: added " + stName + " to " + name + " ("
+                      + std::to_string(n) + " params, "
+                      + std::to_string(c.states.size()) + " states)");
+            logInfo("coll: add " + name + "/" + stName + " ("
+                    + std::to_string(n) + " params)");
+        } else if (sub == "list") {
+            if (morphColls_.empty()) { replyColl("coll: none"); return; }
+            std::string out = "coll:";
+            for (const auto& [nm, c] : morphColls_) {
+                out += "\n" + nm + " k=" + std::to_string(c.states.size())
+                     + " sel=" + std::to_string(c.selected);
+                for (const auto& s : c.states) out += " [" + s.name + "]";
+            }
+            replyColl(out);
+        } else if (sub == "select") {
+            if (toks.size() < 2) { replyColl("coll: select needs a name"); return; }
+            auto it = morphColls_.find(toks[1]);
+            if (it == morphColls_.end()) {
+                replyColl("coll: no such collection: " + toks[1]);
+                return;
+            }
+            MorphCollection& c = it->second;
+            int idx = -1;
+            if (toks.size() >= 3 && !toks[2].empty()) {
+                bool numeric = !toks[2].empty();
+                for (char ch : toks[2])
+                    if (ch < '0' || ch > '9') numeric = false;
+                if (numeric) {
+                    idx = std::atoi(toks[2].c_str()) - 1;   // 1-based
+                } else {
+                    for (size_t k = 0; k < c.states.size(); ++k)
+                        if (c.states[k].name == toks[2]) { idx = (int) k; break; }
+                }
+                if (idx < 0 || idx >= (int) c.states.size()) {
+                    replyColl("coll: no such state in " + toks[1] + ": " + toks[2]);
+                    return;
+                }
+            } else if (c.selected >= 0 && c.selected < (int) c.states.size()) {
+                idx = c.selected;
+            } else if (!c.states.empty()) {
+                idx = 0;
+            } else {
+                replyColl("coll: " + toks[1] + " is empty");
+                return;
+            }
+            const int n = morphApplySnapshot(c.states[idx].values);
+            c.selected = idx;
+            morphSaveSidecar();
+            replyColl("coll: selected " + toks[1] + "/" + c.states[idx].name
+                      + " (" + std::to_string(n) + " params applied)");
+            logInfo("coll: select " + toks[1] + "/" + c.states[idx].name);
+        } else if (sub == "interp") {
+            if (toks.size() < 3) {
+                replyColl("coll: interp needs <name> <0..1>");
+                return;
+            }
+            auto it = morphColls_.find(toks[1]);
+            if (it == morphColls_.end()) {
+                replyColl("coll: no such collection: " + toks[1]);
+                return;
+            }
+            const MorphCollection& c = it->second;
+            const size_t N = c.states.size();
+            if (N == 0) { replyColl("coll: " + toks[1] + " is empty"); return; }
+            double p = 0.0;
+            try { p = std::stod(toks[2]); }
+            catch (const std::exception&) {
+                replyColl("coll: interp position must be 0..1");
+                return;
+            }
+            p = std::min(1.0, std::max(0.0, p));
+            nlohmann::json out = nlohmann::json::object();
+            std::string vals;
+            int shown = 0;
+            if (N == 1) {
+                out = c.states[0].values;
+            } else {
+                const double seg = p * (double) (N - 1);
+                size_t i = (size_t) seg;
+                if (i > N - 2) i = N - 2;
+                const double t = seg - (double) i;
+                const nlohmann::json& A = c.states[i].values;
+                const nlohmann::json& B = c.states[i + 1].values;
+                for (auto& [sid, va] : A.items()) {
+                    if (!va.is_object()) continue;
+                    const int sidx = chain.resolveSlot(sid);
+                    const ParamSet* ps = (sidx >= 0) ? chain.slot(sidx) : nullptr;
+                    out[sid] = nlohmann::json::object();
+                    for (auto& [key, av] : va.items()) {
+                        if (!av.is_number()) continue;
+                        const double a = av.get<double>();
+                        double b = a;
+                        if (B.contains(sid) && B[sid].is_object()
+                            && B[sid].contains(key) && B[sid][key].is_number())
+                            b = B[sid][key].get<double>();
+                        double v = a;
+                        if (ps != nullptr) {
+                            const size_t colon = key.find(':');
+                            if (colon != std::string::npos && colon > 0) {
+                                const uint32_t pid =
+                                    (uint32_t) std::stoul(key.substr(0, colon));
+                                const Param* pp = ps->find(pid);
+                                if (pp != nullptr) v = morphLerp2(*pp, a, b, t);
+                            }
+                        }
+                        out[sid][key] = v;
+                        if (shown < 24) {
+                            if (!vals.empty()) vals += ";";
+                            vals += sid + "|" + key + "=" + std::to_string(v);
+                            ++shown;
+                        }
+                    }
+                }
+            }
+            const int n = morphApplySnapshot(out);
+            replyColl("coll: interp " + toks[1] + " p=" + std::to_string(p)
+                      + " -> applied " + std::to_string(n) + " params"
+                      + (shown > 0 ? " vals=" + vals : ""));
+            logInfo("coll: interp " + toks[1] + " p=" + std::to_string(p)
+                    + " (" + std::to_string(n) + " applied)");
+        } else if (sub == "delete") {
+            if (toks.size() < 2) { replyColl("coll: delete needs a name"); return; }
+            if (morphColls_.erase(toks[1]) == 0) {
+                replyColl("coll: no such collection: " + toks[1]);
+                return;
+            }
+            morphSaveSidecar();
+            replyColl("coll: deleted " + toks[1]);
+            logInfo("coll: delete " + toks[1]);
+        } else {
+            replyColl("coll: unknown subcommand '" + sub
+                      + "' (add|list|select|interp|delete)");
+        }
+    }
+
     void onMorphRequest(const OscMsg& msg) {
         // /morph/<cmd>[/<arg>] or /morph/<cmd> with the arg in strs[0];
         // float fallback: a plain float arg (floats[0]) also counts, so
@@ -3381,7 +3691,13 @@ private:
         else if (!msg.strs.empty()) arg = msg.strs[0];
         else if (!msg.floats.empty())
             arg = std::to_string(static_cast<double>(msg.floats[0]));
-        if (cmd == "capture") morphCapture(arg);
+        if (rest.rfind("collections", 0) == 0) {
+            // 00040(c): /morph/collections/<sub>... - the whole remainder
+            // is the token stream (address-encoded args and/or OSC strs).
+            onMorphCollections(slash != std::string::npos
+                                   ? rest.substr(slash + 1) : std::string(),
+                               msg);
+        } else if (cmd == "capture") morphCapture(arg);
         else if (cmd == "load") morphLoad(arg);
         else if (cmd == "set") morphSetPos(arg);          // 00034 M2
         else if (cmd == "stop") morphStop();              // 00034 M2
@@ -3414,6 +3730,36 @@ private:
                                              : std::string();
             morph_.values[s] = st.contains("values") ? st["values"]
                                                      : nlohmann::json::object();
+        }
+        // 00040(c): collections v2 - optional key; v1 files load as empty.
+        try {
+            if (j.contains("collections") && j["collections"].is_object()) {
+                for (auto& [nm, cj] : j["collections"].items()) {
+                    if (!cj.is_object() || !cj.contains("states")
+                        || !cj["states"].is_array())
+                        continue;
+                    MorphCollection mc;
+                    for (const auto& sj : cj["states"]) {
+                        if (!sj.is_object()) continue;
+                        MorphCollState s;
+                        s.name = sj.contains("name") && sj["name"].is_string()
+                                     ? sj["name"].get<std::string>()
+                                     : std::string();
+                        s.at = sj.contains("at") && sj["at"].is_string()
+                                    ? sj["at"].get<std::string>()
+                                    : std::string();
+                        s.values = sj.contains("values") ? sj["values"]
+                                                         : nlohmann::json::object();
+                        mc.states.push_back(std::move(s));
+                    }
+                    if (cj.contains("selected") && cj["selected"].is_number_integer())
+                        mc.selected = cj["selected"].get<int>();
+                    if (!mc.states.empty()) morphColls_[nm] = std::move(mc);
+                }
+            }
+        } catch (const std::exception& e) {
+            logErr(std::string("morph: collections restore skipped (")
+                   + e.what() + ")");
         }
         int captured = 0;
         for (int s = 0; s < 3; ++s) if (morph_.has[s]) ++captured;
