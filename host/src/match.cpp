@@ -102,7 +102,7 @@ void usage() {
         "usage: heddle-match --source s.wav (--ref r.wav | --folder dir | both) --chain chain.json\n"
         "         [--params slot:Name,slot:Name2]  (default: all static params of enabled slots)\n"
         "         [--w-spectrum 1.0] [--w-dynamics 1.0] [--w-density 1.0] [--max-evals 400]\n"
-        "         [--start-step 0.05] [--min-step 0.001] [--warmup-sec 1.0] [--avg-renders 1]\n"
+        "         [--start-step 0.05] [--min-step 0.001] [--warmup-sec 1.0] [--avg-renders 1] [--eval-gap-sec 0]\n"
         "         [--optimizer compass|cma] [--seeds 1] [--rng-seed 20261215]\n"
         "         [--rank-samples 0] [--cma-sigma 0.25] [--density-k 5] [--features v0|v2|v3]\n"
         "         [--explore N] [--explore-chains dir] [--explore-top 3]\n"
@@ -123,6 +123,8 @@ struct Args {
     int maxEvals = 400;
     double startStep = 0.05, minStep = 0.001, warmupSec = 1.0;
     int avgRenders = 1;   // 00042: R renders per eval; cost components averaged
+    double evalGapSec = 0.0;  // 00043: silence processed AFTER noteOff so release
+                              // tails decay before the next eval's trigger (0 = legacy)
     std::string optimizer = "compass"; // compass | cma
     bool jointModel = false; // --joint-model: design + SIRS + joint-likelihood fit
     int modelDraws = 48;
@@ -222,6 +224,7 @@ int main(int argc, char** argv) {
             a.avgRenders = std::atoi(next("--avg-renders"));
             if (a.avgRenders < 1) a.avgRenders = 1;
         }
+        else if (!std::strcmp(argv[i], "--eval-gap-sec")) a.evalGapSec = std::atof(next("--eval-gap-sec"));
         else if (!std::strcmp(argv[i], "--start-step")) a.startStep = std::atof(next("--start-step"));
         else if (!std::strcmp(argv[i], "--min-step"))   a.minStep = std::atof(next("--min-step"));
         else if (!std::strcmp(argv[i], "--warmup-sec")) a.warmupSec = std::atof(next("--warmup-sec"));
@@ -867,6 +870,27 @@ int main(int argc, char** argv) {
             for (int si : activeSlots)
                 if (cfg.slots[si].noteKey >= 0 && cfg.slots[si].noteDurMs <= 0)
                     backend.noteOff(cfg.slots[si].id, -1);
+        // 00043: inter-eval gap - process silence with the note RELEASED so
+        // the previous eval's release tail fully decays before the next
+        // trigger. Evidence: post-loop theta0 re-eval scored 132.24 vs 24.69
+        // fresh (deterministic, keysync-pinned); warmup 0.5->4.0 moved it to
+        // 86.03 = state dependence via tails, but warmup also shifts the
+        // envelope-in-window, so the gap (not warmup) is the clean fix.
+        // Default 0 = legacy behavior byte-identical.
+        if (a.evalGapSec > 0.0) {
+            const int64_t gapFrames = (int64_t)(a.evalGapSec * srcRate);
+            inBuf.clear();
+            juce::AudioBuffer<float>* gcur = &inBuf;
+            for (int64_t gpos = 0; gpos < gapFrames; gpos += blockSize) {
+                for (int si : activeSlots) {
+                    juce::AudioBuffer<float>* gnext = (gcur == &bufA) ? &bufB : &bufA;
+                    gnext->clear();
+                    backend.process(cfg.slots[si].id, gcur->getWritePointer(0, 0),
+                                    gnext->getWritePointer(0, 0), width, blockSize);
+                    gcur = gnext;
+                }
+            }
+        }
         // measure
         std::vector<float> rMix = mixdown(renderOut, width, srcTotal);
         // density term FIRST, on the UNSCALED render (level-invariant by
@@ -1226,7 +1250,20 @@ int main(int argc, char** argv) {
         }
         for (size_t i = 1; i < runs.size(); ++i)
             if (runs[i].cost < runs[bestIdx].cost) bestIdx = i;
-        bestTheta = runs[bestIdx].theta;
+        // The initial theta0 evaluation is a candidate too. CMA's internal
+        // best only tracks population samples (theta0 + sigma*z); with a
+        // wide sigma ALL samples can be worse than the untouched start
+        // (observed 2026-12-17: initial 24.69 vs best sample 84.36 - the run
+        // then "converged" to a patch worse than where it began, because
+        // theta0 itself was never re-scored inside the loop). Comparing the
+        // runs only against each other lost that start silently.
+        if (initial.cost < runs[bestIdx].cost) {
+            bestTheta = theta0;
+            std::printf("heddle-match: initial theta0 (%.4f) beats best run "
+                        "(%.4f) - keeping theta0\n", initial.cost, runs[bestIdx].cost);
+        } else {
+            bestTheta = runs[bestIdx].theta;
+        }
     }
 
     EvalOut finalEv = evaluate(bestTheta);
