@@ -867,6 +867,8 @@ private:
 // ListBoxModel::getDragSourceDescription (JUCE 8.0.4, juce_ListBox.cpp
 // mouseDrag -> startDragging). The payload is a var with a `type` property:
 //   type = "discovered"  : targetIdx, slot, param (a /chain/slot/param line)
+//   type = "command"     : targetIdx, addr (a host-extension command from
+//                          the /chain/commands catalog — 00040(a))
 //   type = "received"    : addr, numFloats (an address the proxy got live)
 //
 // Drop targets are the per-cell highlight zones drawn by RouteTableZone
@@ -909,10 +911,23 @@ inline juce::var dragVarReceived(const std::string& addr, int numFloats) {
     obj->setProperty("numFloats", numFloats);
     return juce::var(obj.get());
 }
+// 00040(a): a host-extension command line from the discovery catalog
+// (/morph/*, /chain/match/*). Dropping it on a route row turns the row into
+// a COMMAND route: the SLOT column carries the command address, PARAM the
+// optional fixed arg (ProxyRoute::cmd / ::cmdArg).
+inline juce::var dragVarCommand(int targetIdx, const std::string& addr) {
+    juce::ReferenceCountedObjectPtr<juce::DynamicObject> obj =
+        new juce::DynamicObject();
+    obj->setProperty("type", "command");
+    obj->setProperty("targetIdx", targetIdx);
+    obj->setProperty("addr", juce::String::fromUTF8(addr.data()));
+    return juce::var(obj.get());
+}
 inline bool isDragDescription(const juce::var& d) {
     const juce::var t = d.getProperty("type", juce::var());
     return t.isString() && (t.toString() == "discovered" ||
-                            t.toString() == "received");
+                            t.toString() == "received" ||
+                            t.toString() == "command");
 }
 
 // ===========================================================================
@@ -923,6 +938,11 @@ public:
     struct Entry {
         int targetIdx = 0;
         ProxyDiscovered::Param p;
+        // 00040(a): a COMMAND entry (host-extension command from the
+        // /chain/commands catalog) instead of a VST param. Parallel list
+        // entries — both drag onto route rows the same way.
+        bool isCmd = false;
+        ProxyDiscovered::Command c;
     };
 
     int getNumRows() override { return (int) entries_.size(); }
@@ -940,6 +960,25 @@ public:
         if (selected) {
             g.setColour(juce::Colour(0xff2c4a44));
             g.fillRect(0, 0, 2000, height);
+        }
+        if (e.isCmd) {
+            // 00040(a): command line — amber bullet + the verbatim address,
+            // the documented arg spec, and the description on the right.
+            g.setColour(juce::Colour(0xffe0a640));   // command amber
+            g.fillRect(6, (height - 8) / 2, 3, 8);   // accent bullet
+            g.setColour(text);
+            g.setFont(juce::FontOptions("Segoe UI", 14.4f, juce::Font::plain));
+            juce::String main = e.c.addr.empty() ? juce::String()
+                                 : juce::String(e.c.addr.c_str());
+            if (!e.c.args.empty())
+                main << "  [" << juce::String(e.c.args.c_str()) << "]";
+            g.drawText(main, 16, 1, 2000, height, juce::Justification::left);
+            g.setColour(dim);
+            g.setFont(juce::FontOptions("Segoe UI", 13.2f, juce::Font::plain));
+            g.drawText(juce::String(e.c.desc.c_str())
+                           + "   (drag onto a route row)",
+                       16, 1, 2000, height, juce::Justification::right);
+            return;
         }
         g.setColour(accent);
         g.fillRect(6, (height - 8) / 2, 3, 8);   // accent bullet
@@ -961,12 +1000,19 @@ public:
         if (rows.size() <= 0) return juce::var();
         const int row = rows[0];
         if (row < 0 || row >= (int) entries_.size()) return juce::var();
+        const auto& e = entries_[row];
+        if (e.isCmd) {
+            fieldLog("DRAG-START source=command row=" + juce::String(row)
+                     + " rowsInList=" + juce::String(entries_.size())
+                     + " tgt=" + juce::String(e.targetIdx)
+                     + " addr=" + jstr(e.c.addr));
+            return dragVarCommand(e.targetIdx, e.c.addr);
+        }
         fieldLog("DRAG-START source=discovered row=" + juce::String(row)
                  + " rowsInList=" + juce::String(entries_.size())
                  + " tgt=" + juce::String(entries_[row].targetIdx)
-                 + " slot=" + juce::String(entries_[row].p.slot)
+                 + " slot=" + jstr(entries_[row].p.slot)
                  + " param=" + jstr(entries_[row].p.param));
-        const auto& e = entries_[row];
         return dragVarDiscovered(e.targetIdx, e.p.slot, e.p.param);
     }
     // KEEP THE DRAG IMAGE A CHILD OF THE EDITOR — never let JUCE promote it to a
@@ -1215,6 +1261,9 @@ private:
 // drag on mouseDrag). The payload is a var (dragVarDiscovered /
 // dragVarReceived). Dropping anywhere on a route row fills that row:
 //   discovered line -> TGT (the line's target), SLOT, PARAM
+//   command line    -> TGT + SLOT (the command ADDRESS rides in SLOT; the
+//                      PARAM column becomes the route's fixed cmdArg —
+//                      00040(a))
 //   received line   -> SURFACE ADDR, ARG (1 when the msg carries floats)
 // JUCE's DragAndDropContainer::findTarget does getComponentAt() and walks UP
 // the parent chain to the first interested DragAndDropTarget, so the row
@@ -2177,6 +2226,20 @@ private:
             default: return 1;
         }
     }
+    // 00040(a): fill a route's slot/param (or cmd/cmdArg) from the row's
+    // SLOT/PARAM fields. A SLOT value starting with '/' is a COMMAND address
+    // (slot tokens never start with '/', so the distinction is unambiguous):
+    // it becomes ProxyRoute::cmd and PARAM becomes the fixed cmdArg.
+    static void applySlotParam(const juce::String& slot,
+                               const juce::String& param, ProxyRoute& r) {
+        if (slot.startsWith("/")) {
+            r.cmd = slot.toStdString();
+            r.cmdArg = param.toStdString();
+        } else {
+            r.slot = slot.toStdString();
+            r.param = param.toStdString();
+        }
+    }
 
     // ---- Shared control styling -------------------------------------------
     // Fonts are deliberately bigger and higher-contrast than 0.1.8: 9pt faint
@@ -2340,8 +2403,16 @@ private:
         const int tN = std::max(1, (int) targetEn_.size());
         routeTgt_[row]->setSelectedId(r ? juce::jlimit(1, tN, r->targetIdx + 1) : 1,
                                       juce::dontSendNotification);
-        routeSlot_[row]->setText(r ? jstr(r->slot) : juce::String());
-        routeParam_[row]->setText(r ? jstr(r->param) : juce::String());
+        // 00040(a): command route -> the SLOT column shows the command
+        // address (amber cue), PARAM the fixed arg.
+        routeSlot_[row]->setText(r ? jstr(r->cmd.empty() ? r->slot : r->cmd)
+                                   : juce::String());
+        routeSlot_[row]->setColour(juce::TextEditor::textColourId,
+                                   (r && !r->cmd.empty())
+                                       ? juce::Colour(0xffe0a640)
+                                       : HeddlePalette::text());
+        routeParam_[row]->setText(r ? jstr(r->cmd.empty() ? r->param : r->cmdArg)
+                                    : juce::String());
         routeArg_[row]->setText(r ? juce::String(r->arg) : juce::String("0"));
         routeMin_[row]->setText(r ? fmtDbl(r->inMin) : juce::String("0"));
         routeMax_[row]->setText(r ? fmtDbl(r->inMax) : juce::String("1"));
@@ -2372,13 +2443,21 @@ private:
         routeTable_->rowsHost()->addAndMakeVisible(routeTgt_.back());
 
         routeSlot_.push_back(new juce::TextEditor("ro" + juce::String(i)));
-        routeSlot_.back()->setText(r ? jstr(r->slot) : juce::String());
+        // 00040(a): command route -> SLOT column shows the command address
+        // (amber cue), PARAM the fixed arg (styleInput resets the colour,
+        // so the cue is applied after it).
+        routeSlot_.back()->setText(r ? jstr(r->cmd.empty() ? r->slot : r->cmd)
+                                     : juce::String());
         routeSlot_.back()->setJustification(juce::Justification::centredLeft);
         styleInput(routeSlot_.back());
+        if (r && !r->cmd.empty())
+            routeSlot_.back()->setColour(juce::TextEditor::textColourId,
+                                         juce::Colour(0xffe0a640));
         routeTable_->rowsHost()->addAndMakeVisible(routeSlot_.back());
 
         routeParam_.push_back(new juce::TextEditor("rp" + juce::String(i)));
-        routeParam_.back()->setText(r ? jstr(r->param) : juce::String());
+        routeParam_.back()->setText(r ? jstr(r->cmd.empty() ? r->param : r->cmdArg)
+                                      : juce::String());
         routeParam_.back()->setJustification(juce::Justification::centredLeft);
         styleInput(routeParam_.back());
         routeTable_->rowsHost()->addAndMakeVisible(routeParam_.back());
@@ -2488,8 +2567,8 @@ private:
                                       : (src.startsWith("/") ? src.toStdString()
                                                              : ("/" + src).toStdString());
             r.targetIdx = routeTgt_[i]->getSelectedId() - 1;   // readInputs clamps
-            r.slot = routeSlot_[i]->getText().trim().toStdString();
-            r.param = routeParam_[i]->getText().trim().toStdString();
+            applySlotParam(routeSlot_[i]->getText().trim(),
+                           routeParam_[i]->getText().trim(), r);
             r.arg = parseArg(routeArg_[i]->getText(), 0);
             r.inMin = parseDbl(routeMin_[i]->getText(), 0.0);
             r.inMax = parseDbl(routeMax_[i]->getText(), 1.0);
@@ -2516,8 +2595,7 @@ private:
         int ti = routeTgt_[i]->getSelectedId() - 1;
         if (ti < 0) ti = 0;
         r.targetIdx = ti;
-        r.slot = slot.toStdString();
-        r.param = param.toStdString();
+        applySlotParam(slot, param, r);
         r.arg = parseArg(routeArg_[i]->getText(), 0);
         r.inMin = parseDbl(routeMin_[i]->getText(), 0.0);
         r.inMax = parseDbl(routeMax_[i]->getText(), 1.0);
@@ -2761,15 +2839,16 @@ private:
             if (ti >= (int) owner_.cfg_.targets.size())
                 ti = std::max(0, (int) owner_.cfg_.targets.size() - 1);
             r.targetIdx = ti;
-            r.slot = slot.toStdString();
-            r.param = param.toStdString();
+            applySlotParam(slot, param, r);
             // Value mapping (empty/invalid field -> route default).
             r.arg = parseArg(routeArg_[i]->getText(), 0);
             r.inMin = parseDbl(routeMin_[i]->getText(), 0.0);
             r.inMax = parseDbl(routeMax_[i]->getText(), 1.0);
             r.curve = curveFromId(routeCurve_[i]->getSelectedId());
             r.curvature = parseDbl(routeK_[i]->getText(), 1.0);
-            if (!r.slot.empty() && !r.param.empty())
+            // 00040(a): command routes (cmd set, slot/param empty) are kept
+            // too -- validate() accepts them.
+            if (!r.cmd.empty() || (!r.slot.empty() && !r.param.empty()))
                 rs.push_back(std::move(r));
         }
         owner_.cfg_.routes = std::move(rs);
@@ -2966,7 +3045,34 @@ private:
                                                       tIdx + 1),
                                           juce::dontSendNotification);
             routeSlot_[row]->setText(d.getProperty("slot", juce::String()));
+            routeSlot_[row]->setColour(juce::TextEditor::textColourId,
+                                       HeddlePalette::text());
             routeParam_[row]->setText(d.getProperty("param", juce::String()));
+        } else if (t == "command") {
+            // 00040(a): command entry -> the SLOT column carries the command
+            // address (slot tokens never start with '/', so the read-back
+            // paths in routeRowAt/readInputs/commitReorder recognise a
+            // command route unambiguously); PARAM = the fixed arg. Clear
+            // PARAM first: a stale param from an earlier drop would
+            // otherwise ride along as the command's fixed arg.
+            const int tIdx = (int) d.getProperty("targetIdx", 0);
+            routeTgt_[row]->setSelectedId(juce::jlimit(1, std::max(1, (int) targetEn_.size()),
+                                                      tIdx + 1),
+                                          juce::dontSendNotification);
+            routeSlot_[row]->setText(d.getProperty("addr", juce::String()));
+            routeSlot_[row]->setColour(juce::TextEditor::textColourId,
+                                       juce::Colour(0xffe0a640));   // command amber
+            routeParam_[row]->setText(juce::String());
+            routeParam_[row]->setColour(juce::TextEditor::textColourId,
+                                        HeddlePalette::text());
+            fieldLog("DROP route row=" + juce::String(row)
+                     + " type=command addr="
+                     + d.getProperty("addr", juce::String()).toString());
+            status_->setText("route row " + juce::String(row)
+                                 + " set — COMMAND (fixed arg in PARAM, "
+                                   "empty = forward as-is)",
+                             juce::dontSendNotification);
+            return;
         } else if (t == "received") {
             routeSrc_[row]->setText(d.getProperty("addr", juce::String()));
             const int nf = (int) d.getProperty("numFloats", 0);
@@ -2979,7 +3085,7 @@ private:
     }
 
     void buildDiscover() {
-        discHdr_ = new juce::Label("dh", "DISCOVERED PARAMS");
+        discHdr_ = new juce::Label("dh", "DISCOVERED PARAMS + COMMANDS");
         styleFaintLabel(discHdr_);
         content_->addAndMakeVisible(discHdr_);
 
@@ -3012,12 +3118,21 @@ private:
                 return;
             }
             fieldLog("discover: " + juce::String((int) d.params.size())
-                     + " params");
+                     + " params, " + juce::String((int) d.commands.size())
+                     + " commands");
             std::vector<DiscoveredModel::Entry> ents;
-            ents.reserve(d.params.size());
-            for (const auto& p : d.params) ents.push_back({ti, p});
+            ents.reserve(d.params.size() + d.commands.size());
+            for (const auto& p : d.params)
+                ents.push_back({ti, p, false, ProxyDiscovered::Command{}});
+            // 00040(a): host-extension commands (/morph/*, /chain/match/*)
+            // ride the SAME list as draggable BUTTON entries, parallel to
+            // the VST params. Hosts without the catalog: commands stay empty.
+            for (const auto& cm : d.commands)
+                ents.push_back({ti, ProxyDiscovered::Param{}, true, cm});
             discModel_.refresh(ents, discList_);
-            status_->setText(juce::String(d.params.size()) + " params discovered (drag a line onto a route row)",
+            status_->setText(juce::String(d.params.size()) + " params + "
+                                 + juce::String(d.commands.size())
+                                 + " commands discovered (drag a line onto a route row)",
                              juce::dontSendNotification);
         };
         content_->addAndMakeVisible(discBtn_);
@@ -3035,10 +3150,13 @@ private:
         content_->addAndMakeVisible(discList_);
 
         discLbl_ = new juce::Label("dlb",
-                                   "DISCOVER queries a target's slots / params over the\n"
-                                   "Heddle OSC protocol (/chain/query). Drag a line from\n"
-                                   "the list onto any route row — TGT, SLOT and PARAM\n"
-                                   "are filled from that one gesture.");
+                                   "DISCOVER queries a target's slots / params AND its host\n"
+                                   "command catalog (/chain/query + /chain/commands). Drag a\n"
+                                   "line onto any route row — TGT, SLOT and PARAM are filled\n"
+                                   "from that one gesture. COMMAND lines (amber): the command\n"
+                                   "address lands in SLOT (it starts with '/'); type a fixed\n"
+                                   "arg in PARAM (e.g. A for /morph/capture), or leave PARAM\n"
+                                   "empty to forward the surface's own args as-is.");
         discLbl_->setFont(hf(12.6f));   // +20% (was 10.5)
         discLbl_->setColour(juce::Label::textColourId, HeddlePalette::textFaint());
         content_->addAndMakeVisible(discLbl_);

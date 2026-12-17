@@ -49,6 +49,17 @@ public:
             } else if (m.addr == "/chain/delay") {
                 // A slot with no params: the "(no params)" error string.
                 sock_.sendTo(OscMsg::make("/reply/delay", "(no params)"), src);
+            } else if (m.addr == "/chain/commands") {
+                // 00040(a): host command catalog (host 0.1.45+) -- ONE string
+                // arg, '\n'-separated "address<TAB>args<TAB>description"
+                // lines (trailing newline included, like the real host).
+                OscMsg r = OscMsg::make("/reply/commands");
+                r.strs.push_back(
+                    "/morph/capture\tA|B|C\tSnapshot live values as morph state\n"
+                    "/morph/set\t0..1\tMorph position (piecewise A->B->C)\n"
+                    "/chain/match/run\tsecs\tCapture window then auto fit&apply\n");
+                r.typeTags.push_back('s');
+                sock_.sendTo(r, src);
             }
         }
     }
@@ -612,6 +623,142 @@ TEST_CASE("proxy discovery parses chain + params, filters errors") {
     }
     CHECK(compCount == 2);   // "(no params)" for slot "delay" filtered out
     CHECK(haveGain);
+}
+
+TEST_CASE("proxy discovery collects the /chain/commands catalog (00040a)") {
+    constexpr int targetPort = 42125;
+    FakeTarget target;
+    REQUIRE(target.start(targetPort));
+
+    ProxyEngine engine;  // not started — discovery is independent of start()
+    ProxyTarget t; t.ip = "127.0.0.1"; t.port = targetPort;
+
+    std::atomic<bool> run{true};
+    std::thread fake([&] {
+        while (run) {
+            target.serve();
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    });
+
+    ProxyDiscovered d = engine.discover(t, 800);
+    run = false;
+    fake.join();
+
+    CHECK(d.ok);
+    REQUIRE(d.commands.size() == 3);   // trailing empty line skipped
+    CHECK(d.commands[0].addr == "/morph/capture");
+    CHECK(d.commands[0].args == "A|B|C");
+    CHECK(d.commands[0].desc == "Snapshot live values as morph state");
+    CHECK(d.commands[2].addr == "/chain/match/run");
+    CHECK(d.commands[2].args == "secs");
+}
+
+TEST_CASE("proxy command routes forward verbatim: fixed arg + passthrough (00040a)") {
+    constexpr int listenPort = 42121;
+    constexpr int targetPort = 42122;
+    std::string err;
+    OscUdp recv;
+    REQUIRE(recv.bind("127.0.0.1", targetPort, &err));
+
+    ProxyConfig c;
+    c.listenPort = listenPort;
+    c.listenHost = "127.0.0.1";
+    c.mode = "only-control";
+    c.targets.push_back({"127.0.0.1", targetPort, true});
+    ProxyRoute r1;
+    r1.srcAddr = "/btn/capA";
+    r1.targetIdx = 0;
+    r1.cmd = "/morph/capture";
+    r1.cmdArg = "A";            // fixed arg: the surface's (missing) args do not matter
+    c.routes.push_back(r1);
+    ProxyRoute r2;
+    r2.srcAddr = "/fader/morph";
+    r2.targetIdx = 0;
+    r2.cmd = "/morph/set";      // no cmdArg: the surface's float rides as-is
+    c.routes.push_back(r2);
+    // validate() accepts command routes (empty slot/param).
+    REQUIRE(ProxyConfig::validate(c, &err));
+
+    ProxyEngine engine;
+    REQUIRE(engine.start(c, &err));
+
+    OscUdp surface;
+    REQUIRE(surface.bind("0.0.0.0", 0, &err));
+    REQUIRE(surface.openOut("127.0.0.1", listenPort, &err));
+    surface.send(OscMsg::make("/btn/capA"));           // no args at all
+    surface.send(OscMsg::make("/fader/morph", 0.5f));  // float passthrough
+
+    int got = 0;
+    for (int i = 0; i < 400 && got < 2; ++i) got += engine.pump();
+    CHECK(got == 2);
+    CHECK(engine.received() == 2);
+    CHECK(engine.forwarded() == 2);
+    CHECK(engine.dropped() == 0);
+
+    bool sawCap = false, sawSet = false;
+    OscMsg m;
+    for (int i = 0; i < 600 && !(sawCap && sawSet); ++i) {
+        while (recv.poll(m)) {
+            if (m.addr == "/morph/capture") {
+                sawCap = true;
+                CHECK(m.strs.size() == 1);
+                CHECK(m.strs[0] == "A");
+                CHECK(m.floats.empty());
+            } else if (m.addr == "/morph/set") {
+                sawSet = true;
+                CHECK(m.floats.size() == 1);
+                CHECK(m.floats[0] == doctest::Approx(0.5f));
+                CHECK(m.strs.empty());
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    CHECK(sawCap);
+    CHECK(sawSet);
+    engine.stop();
+}
+
+TEST_CASE("proxy command routes: JSON round-trip + validate (00040a)") {
+    std::string err;
+    ProxyConfig c;
+    c.listenPort = 9100;
+    c.targets.push_back({"127.0.0.1", 9001, true});
+    ProxyRoute r;
+    r.srcAddr = "/btn/capB";
+    r.targetIdx = 0;
+    r.cmd = "/morph/capture";
+    r.cmdArg = "B";
+    c.routes.push_back(r);
+    REQUIRE(ProxyConfig::validate(c, &err));
+
+    const std::string dumped = proxy::dump(c);
+    CHECK(dumped.find("\"cmd\": \"/morph/capture\"") != std::string::npos);
+    CHECK(dumped.find("\"cmd_arg\": \"B\"") != std::string::npos);
+    ProxyConfig c2;
+    REQUIRE(proxy::parse(dumped, c2, &err));
+    REQUIRE(c2.routes.size() == 1);
+    CHECK(c2.routes[0].cmd == "/morph/capture");
+    CHECK(c2.routes[0].cmdArg == "B");
+    CHECK(c2.routes[0].slot.empty());
+    CHECK(c2.routes[0].param.empty());
+
+    // A plain param route keeps the old shape: no cmd keys in the dump.
+    ProxyRoute p;
+    p.srcAddr = "/k/0"; p.targetIdx = 0; p.slot = "comp"; p.param = "Gain";
+    c.routes[0] = p;
+    CHECK(proxy::dump(c).find("\"cmd\"") == std::string::npos);
+
+    // validate: cmd must be an OSC address ...
+    ProxyRoute bad;
+    bad.srcAddr = "/x"; bad.targetIdx = 0; bad.cmd = "morph/capture";
+    c.routes[0] = bad;
+    CHECK_FALSE(ProxyConfig::validate(c, &err));
+    // ... and a route with neither slot/param nor cmd still fails.
+    ProxyRoute none;
+    none.srcAddr = "/x"; none.targetIdx = 0;
+    c.routes[0] = none;
+    CHECK_FALSE(ProxyConfig::validate(c, &err));
 }
 
 TEST_CASE("proxy config: routeRows/targetRows round-trip; absent = 0 (0.1.29)") {

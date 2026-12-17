@@ -55,9 +55,16 @@ bool ProxyConfig::validate(const ProxyConfig& c, std::string* err) {
         if (r.targetIdx < 0 || r.targetIdx >= (int) c.targets.size())
             return fail("route " + std::to_string(i) +
                         ": target index out of range");
-        if (r.slot.empty() || r.param.empty())
+        if (r.cmd.empty()) {
+            if (r.slot.empty() || r.param.empty())
+                return fail("route " + std::to_string(i) +
+                            ": slot and param must be non-empty");
+        } else if (r.cmd[0] != '/') {
+            // 00040(a): command routes carry no slot/param; cmd IS the
+            // forwarded address and must be an OSC address.
             return fail("route " + std::to_string(i) +
-                        ": slot and param must be non-empty");
+                        ": cmd must start with '/'");
+        }
         if (r.arg < 0)
             return fail("route " + std::to_string(i) + ": arg must be >= 0");
     }
@@ -106,6 +113,11 @@ ProxyRoute routeFromJson(const json& o, std::string& err) {
     }
     if (o.contains("curvature") && o["curvature"].is_number())
         r.curvature = o["curvature"].get<double>();
+    // 00040(a): command routes (host-extension commands, forwarded verbatim).
+    if (o.contains("cmd") && o["cmd"].is_string())
+        r.cmd = o["cmd"].get<std::string>();
+    if (o.contains("cmd_arg") && o["cmd_arg"].is_string())
+        r.cmdArg = o["cmd_arg"].get<std::string>();
     (void) err;
     return r;
 }
@@ -197,6 +209,12 @@ std::string dump(const ProxyConfig& c) {
                    r.curvature != 1.0) {
             ro["curvature"] = r.curvature;
         }
+        // 00040(a): command routes -- omitted when empty so legacy configs
+        // round-trip byte-identical.
+        if (!r.cmd.empty()) {
+            ro["cmd"] = r.cmd;
+            if (!r.cmdArg.empty()) ro["cmd_arg"] = r.cmdArg;
+        }
         routes.push_back(std::move(ro));
     }
     j["routes"] = std::move(routes);
@@ -240,7 +258,8 @@ bool ProxyEngine::start(const ProxyConfig& cfg, std::string* err) {
             keyOf[r.srcAddr] = routeKeys_.size();
             routeKeys_.push_back({r.srcAddr, {}});
         }
-        if (!r.slot.empty()) routeKeys_[keyOf[r.srcAddr]].targetIdx.push_back(r.targetIdx);
+        if (!r.slot.empty() || !r.cmd.empty())   // 00040(a): command routes count too
+            routeKeys_[keyOf[r.srcAddr]].targetIdx.push_back(r.targetIdx);
     }
 
     // Bind the listen socket (mode "off" still binds so the surface sees us
@@ -356,6 +375,38 @@ int ProxyEngine::pump() {
                 if (r.srcAddr != m.addr) continue;
                 const ProxyTarget& t = cfg_.targets[r.targetIdx];
                 if (!t.enabled) continue;
+                // 00040(a): COMMAND route -- forward the command address
+                // verbatim (no /chain/ rewrite, no curve/remap; the command
+                // defines its own arg semantics). cmdArg non-empty = the
+                // FIXED string arg rides instead of the surface's args
+                // (button triggers like /morph/capture "A"); empty = the
+                // surface message's own args pass through untouched.
+                if (!r.cmd.empty()) {
+                    hit = true;
+                    OscMsg out = OscMsg::make(r.cmd);
+                    if (!r.cmdArg.empty()) {
+                        out.strs.push_back(r.cmdArg);
+                        out.typeTags.push_back('s');
+                    } else {
+                        for (float f : m.floats) {
+                            out.floats.push_back(f);
+                            out.typeTags.push_back('f');
+                        }
+                        for (int32_t i : m.ints) {
+                            out.ints.push_back(i);
+                            out.typeTags.push_back('i');
+                        }
+                        for (const auto& s : m.strs) {
+                            out.strs.push_back(s);
+                            out.typeTags.push_back('s');
+                        }
+                    }
+                    if (impl_->out[r.targetIdx].send(out))
+                        ++forwarded_;
+                    else
+                        ++dropped_;
+                    continue;
+                }
                 // The target's /chain/<slot>/<param> set reads float[0] as the
                 // value and (optionally) float[1]/float[2] as delay/duration
                 // (heddle::classify). So the rewritten message carries
@@ -433,6 +484,21 @@ int ProxyEngine::pump() {
     return got;
 }
 
+namespace {
+// 00040(a): split a string on a separator (keeps empty fields, matching the
+// inline column-splitting loops in ProxyEngine::discover()).
+std::vector<std::string> splitOn(const std::string& s, char sep) {
+    std::vector<std::string> out;
+    std::string cur;
+    for (char ch : s) {
+        if (ch == sep) { out.push_back(cur); cur.clear(); }
+        else cur.push_back(ch);
+    }
+    out.push_back(cur);
+    return out;
+}
+}  // namespace
+
 ProxyDiscovered ProxyEngine::discover(const ProxyTarget& target, int timeoutMs) {
     ProxyDiscovered res;
     if (target.ip.empty() || target.port <= 0)
@@ -455,6 +521,11 @@ ProxyDiscovered ProxyEngine::discover(const ProxyTarget& target, int timeoutMs) 
     // Heddle's /reply/chain lists slots as "index<TAB>id<TAB>path<TAB>enabled";
     // we query each slot for its params (a bare /chain/<slot> with no args).
     out.send(OscMsg::make("/chain/query"));
+    // 00040(a): host command catalog — the commands the host understands
+    // BEYOND the VST param surface (/morph/*, /chain/match/*), so the
+    // control plugin can list them as BUTTON entries. Hosts without the
+    // catalog simply never answer; commands stay empty.
+    out.send(OscMsg::make("/chain/commands"));
 
     const auto t0 = std::chrono::steady_clock::now();
     const auto deadline = t0 + std::chrono::milliseconds(timeoutMs);
@@ -520,6 +591,23 @@ ProxyDiscovered ProxyEngine::discover(const ProxyTarget& target, int timeoutMs) 
             for (const auto& s : slotsToQuery)
                 out.send(OscMsg::make("/chain/" + s));
             sentSlotQueries = !slotsToQuery.empty();
+            continue;
+        }
+        if (m.addr == "/reply/commands") {
+            // 00040(a): the catalog = ONE string arg, '\n'-separated lines,
+            // each "address<TAB>args<TAB>description" (host handleCommands).
+            // Lines without a leading '/' are skipped (defensive).
+            for (const auto& str : m.strs) {
+                for (const auto& line : splitOn(str, '\n')) {
+                    if (line.empty() || line[0] != '/') continue;
+                    const std::vector<std::string> cols = splitOn(line, '\t');
+                    ProxyDiscovered::Command cm;
+                    cm.addr = cols[0];
+                    if (cols.size() > 1) cm.args = cols[1];
+                    if (cols.size() > 2) cm.desc = cols[2];
+                    res.commands.push_back(std::move(cm));
+                }
+            }
             continue;
         }
         if (m.addr.rfind("/reply/", 0) == 0) {

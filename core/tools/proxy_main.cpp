@@ -140,6 +140,13 @@ int runQuery(const std::string& ipPort, int timeoutMs) {
     for (const auto& p : d.params)
         std::printf("  /chain/%s/%s   (param id %d)\n", p.slot.c_str(), p.param.c_str(), p.paramId);
     if (d.params.empty()) std::printf("  (no params)\n");
+    // 00040(a): the host command catalog (hosts 0.1.45+; older hosts do not
+    // answer /chain/commands, so the catalog stays empty).
+    std::printf("%s: %zu commands\n", ipPort.c_str(), d.commands.size());
+    for (const auto& c : d.commands)
+        std::printf("  %-22s [%s]  %s\n", c.addr.c_str(), c.args.c_str(), c.desc.c_str());
+    if (d.commands.empty())
+        std::printf("  (no command catalog - host predates /chain/commands)\n");
     return 0;
 }
 

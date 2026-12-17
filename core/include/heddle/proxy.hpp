@@ -140,6 +140,16 @@ struct ProxyRoute {
     // 1 = classic smoothstep (default), (1, 2] = steeper mid. Ignored by
     // identity/linear. See proxyCurveEval.
     double curvature = 1.0;
+    // 00040(a): COMMAND route. When `cmd` is non-empty the route forwards the
+    // command address VERBATIM to the target (host-extension commands like
+    // /morph/* or /chain/match/*, listed by the host's /chain/commands
+    // catalog) instead of rewriting to /chain/<slot>/<param>; slot/param stay
+    // empty on such routes. No curve/remap applies — a command defines its
+    // own arg semantics. `cmdArg`: a FIXED string arg sent with the command
+    // (e.g. "A" for /morph/capture); empty = forward the surface message's
+    // own args as-is (floats/ints/strings, untouched).
+    std::string cmd;
+    std::string cmdArg;
 };
 
 struct ProxyConfig {
@@ -185,8 +195,17 @@ struct ProxyDiscovered {
                             // the key a /chain/<slot>/<param> set needs
         int paramId = 0;    // raw VST3 param id (column 1), for reference
     };
+    // 00040(a): a host-extension command from the target's /chain/commands
+    // catalog (host 0.1.45+). One TAB-separated catalog line per command:
+    // addr<TAB>args<TAB>description.
+    struct Command {
+        std::string addr;   // full address, e.g. /morph/capture
+        std::string args;   // documented arg spec, e.g. "A|B|C"
+        std::string desc;   // one-line description
+    };
     bool ok = false;        // target answered /reply/chain
     std::vector<Param> params;
+    std::vector<Command> commands;   // empty on hosts without the catalog
 };
 
 }  // namespace heddle
