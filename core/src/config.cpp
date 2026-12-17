@@ -80,6 +80,28 @@ bool validateSlot(const json& s, SlotConfig& sc, std::string& err) {
             sc.params.emplace_back(it.key(), std::move(spec));
         }
     }
+    // 00041: optional render-side note feed (absent = no note; serialize
+    // omits the keys so legacy configs round-trip byte-identical).
+    if (s.contains("note_key")) {
+        if (!s["note_key"].is_number_integer()) {
+            err = "slot '" + sc.id + "' 'note_key' must be an integer 0..127";
+            return false;
+        }
+        const int k = s["note_key"].get<int>();
+        if (k < 0 || k > 127) {
+            err = "slot '" + sc.id + "' 'note_key' must be 0..127";
+            return false;
+        }
+        sc.noteKey = k;
+    }
+    if (s.contains("note_vel") && s["note_vel"].is_number_integer()) {
+        const int v = s["note_vel"].get<int>();
+        sc.noteVel = v < 1 ? 1 : (v > 127 ? 127 : v);
+    }
+    if (s.contains("note_dur_ms") && s["note_dur_ms"].is_number_integer()) {
+        const int d = s["note_dur_ms"].get<int>();
+        sc.noteDurMs = d < 0 ? 0 : d;
+    }
     return true;
 }
 }  // namespace
@@ -187,6 +209,12 @@ std::string dump(const ChainConfig& cfg) {
         json p = json::object();
         for (const auto& kv : s.params) p[kv.first] = paramToJson(kv.second);
         if (!p.empty()) slot["params"] = p;
+        // 00041: note feed keys omitted when absent (legacy round-trip).
+        if (s.noteKey >= 0) {
+            slot["note_key"] = s.noteKey;
+            slot["note_vel"] = s.noteVel;
+            if (s.noteDurMs > 0) slot["note_dur_ms"] = s.noteDurMs;
+        }
         j["chain"].push_back(slot);
     }
     return j.dump(2);

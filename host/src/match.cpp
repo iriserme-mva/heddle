@@ -784,6 +784,20 @@ int main(int argc, char** argv) {
             }
             backend.setParams(cfg.slots[si].id, pairs);
         }
+        // 00041: render-side note feed - trigger per evaluation (latch or
+        // one-shot trig); released after the measured render so the next
+        // eval starts from a clean plugin state.
+        bool latchedNote = false;
+        for (int si : activeSlots) {
+            const auto& sc = cfg.slots[si];
+            if (sc.noteKey < 0) continue;
+            if (sc.noteDurMs > 0) {
+                backend.noteTrig(sc.id, sc.noteKey, sc.noteVel, sc.noteDurMs);
+            } else {
+                backend.noteOn(sc.id, sc.noteKey, sc.noteVel);
+                latchedNote = true;
+            }
+        }
         // warmup: silence, so plugin state at the window start depends only on theta
         const int64_t warmFrames = (int64_t)(a.warmupSec * srcRate);
         if (warmFrames > 0) {
@@ -844,6 +858,10 @@ int main(int argc, char** argv) {
                             cur->getReadPointer(c, 0), sizeof(float) * (size_t)n);
             pos += n;
         }
+        if (latchedNote)
+            for (int si : activeSlots)
+                if (cfg.slots[si].noteKey >= 0 && cfg.slots[si].noteDurMs <= 0)
+                    backend.noteOff(cfg.slots[si].id, -1);
         // measure
         std::vector<float> rMix = mixdown(renderOut, width, srcTotal);
         // density term FIRST, on the UNSCALED render (level-invariant by

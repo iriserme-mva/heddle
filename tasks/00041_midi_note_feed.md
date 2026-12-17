@@ -2,6 +2,13 @@
 
 Status: **IMPLEMENTED + E2E-VERIFIED 2026-12-17 (watchdog resume); REMAINING =
 user DAW field test of the rack + the drum-mapping run** (see record below).
+**Render-side feed added same day (attended):** chain-json slot keys
+`note_key`/`note_vel`/`note_dur_ms` (absent = legacy byte-identical) ->
+heddle-render triggers one note per render (latch or trig) and heddle-match
+triggers per theta evaluation (released after the measured render). A/B
+proof: Surge chain with note_key 36 renders **−20.3 dBFS** (peak 0.768),
+without renders **−180 dBFS**; core suite 100%. This unblocks synth chains
+in the optimizer (drum-mapping run).
 User directive (msg 28504): *"For optimisation we need to feed notes, at
 runtime we use the optimized settings, and feed notes from the DAW."*
 This supersedes the generator-side-only reading of decision (a): the CLI

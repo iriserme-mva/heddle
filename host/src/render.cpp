@@ -190,6 +190,20 @@ int main(int argc, char** argv) {
     juce::AudioBuffer<float> inBuf(width, blockSize);
     juce::AudioBuffer<float> a(width, blockSize), b(width, blockSize);
 
+    // 00041: render-side note feed - one trigger per render (latch or
+    // one-shot trig). MIDI synths are silent in an audio-only chain without
+    // a note; absent note_key = byte-identical legacy behavior.
+    bool latchedNote = false;
+    for (const auto& sc : cfg.slots) {
+        if (!sc.enabled || sc.noteKey < 0) continue;
+        if (sc.noteDurMs > 0)
+            backend.noteTrig(sc.id, sc.noteKey, sc.noteVel, sc.noteDurMs);
+        else {
+            backend.noteOn(sc.id, sc.noteKey, sc.noteVel);
+            latchedNote = true;
+        }
+    }
+
     int64_t pos = 0;
     while (pos < total) {
         const int n = (int)std::min<int64_t>(blockSize, total - pos);
@@ -243,6 +257,11 @@ int main(int argc, char** argv) {
         if (!writer->writeFromAudioSampleBuffer(*cur, 0, n))
             return fail("failed writing output at frame " + std::to_string(pos - n));
     }
+
+    if (latchedNote)
+        for (const auto& sc : cfg.slots)
+            if (sc.enabled && sc.noteKey >= 0 && sc.noteDurMs <= 0)
+                backend.noteOff(sc.id, -1);
 
     writer->flush();
     writer = nullptr;  // closes + deletes the owned stream

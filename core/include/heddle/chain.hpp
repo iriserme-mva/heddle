@@ -18,6 +18,15 @@ struct SlotConfig {
     // (see curve.hpp / docs/CONFIG.md). Missing params keep plugin defaults.
     std::vector<std::pair<std::string, ParamSpec>> params;
 
+    // 00041 render-side note feed: an optional MIDI note that renders and
+    // the match optimizer trigger for this slot (MIDI synths are silent in
+    // an audio-only chain without one). noteDurMs <= 0 = latch (note-on
+    // before the first block, off after the last); > 0 = one-shot trig with
+    // that duration. Absent = no note -> byte-identical legacy behavior.
+    int noteKey = -1;   // 0..127, -1 = no note
+    int noteVel = 100;  // 1..127
+    int noteDurMs = 0;
+
     // The full spec for a param (static value or curve), or nullptr.
     const ParamSpec* paramSpec(const std::string& name) const {
         for (const auto& kv : params)
