@@ -1037,6 +1037,21 @@ int main(int argc, char** argv) {
     if (haveFolder) std::printf(" (density %.4f)", initial.cDensity);
     std::printf("\n");
 
+    // 00044: optimizer policy - source (instrument) slots carry the
+    // determinism traps (release tails, per-note randomness); warn when
+    // neither apparatus is enabled (evidence: tasks/00043).
+    {
+        bool anySource = false;
+        for (const auto& sc : cfg.slots)
+            if (sc.isSourceSlot()) { anySource = true; break; }
+        if (anySource && a.evalGapSec <= 0.0 && a.avgRenders <= 1)
+            std::fprintf(stderr,
+                "heddle-match: WARNING: chain has source (instrument) "
+                "slot(s) but neither --eval-gap-sec nor --avg-renders is "
+                "set - release tails / stochastic voices can poison the "
+                "cost (see tasks/00043).\n");
+    }
+
     if (a.optimizer != "compass" && a.optimizer != "cma")
         return fail("--optimizer must be 'compass' or 'cma'");
     if (a.seeds < 1)

@@ -2009,21 +2009,31 @@ private:
             reply("/reply/note", "error: dur_ms out of range (0..60000)", src);
             return;
         }
-        // Targets: one named slot, or every enabled slot (broadcast).
+        // Targets: one named slot, or every enabled SOURCE slot (broadcast).
+        // 00044: note commands address source slots only - processors have
+        // no note input, so targeting one is an explicit error, not a no-op.
         std::vector<std::string> targets;
         if (slotTok.empty()) {
             for (const auto& sc : cfg_.slots)
-                if (sc.enabled) targets.push_back(sc.id);
+                if (sc.enabled && sc.isSourceSlot()) targets.push_back(sc.id);
         } else {
-            if (chain.resolveSlot(slotTok) < 0) {
+            const int idx = chain.resolveSlot(slotTok);
+            if (idx < 0) {
                 reply("/reply/note", "error: no such slot '" + slotTok + "'",
+                      src);
+                return;
+            }
+            if (idx >= 0 && idx < (int)cfg_.slots.size() &&
+                !cfg_.slots[idx].isSourceSlot()) {
+                reply("/reply/note", "error: slot '" + slotTok +
+                      "' is a processor (note commands need a source slot)",
                       src);
                 return;
             }
             targets.push_back(slotTok);
         }
         if (targets.empty()) {
-            reply("/reply/note", "error: no enabled slots", src);
+            reply("/reply/note", "error: no enabled source slots", src);
             return;
         }
         int ok = 0;

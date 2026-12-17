@@ -25,6 +25,28 @@ static const char* kGood = R"({
   ]
 })";
 
+TEST_CASE("00044: slot type parsing and inference") {
+    ChainConfig cfg;
+    std::string err;
+    // explicit source (+ note key)
+    REQUIRE(config::parse(R"({"sample_rate":48000,"chain":[{"id":"s","plugin":"/x.vst3","type":"source","note_key":36}]})", cfg, &err));
+    CHECK(cfg.slots[0].type == "source");
+    CHECK(cfg.slots[0].isSourceSlot());
+    // explicit processor beats note_key inference
+    REQUIRE(config::parse(R"({"sample_rate":48000,"chain":[{"id":"p","plugin":"/x.vst3","type":"processor","note_key":36}]})", cfg, &err));
+    CHECK_FALSE(cfg.slots[0].isSourceSlot());
+    // inference: note_key present -> source
+    REQUIRE(config::parse(R"({"sample_rate":48000,"chain":[{"id":"a","plugin":"/x.vst3","note_key":1}]})", cfg, &err));
+    CHECK(cfg.slots[0].isSourceSlot());
+    CHECK(cfg.slots[0].type.empty());
+    // inference: no note key -> processor
+    REQUIRE(config::parse(R"({"sample_rate":48000,"chain":[{"id":"b","plugin":"/x.vst3"}]})", cfg, &err));
+    CHECK_FALSE(cfg.slots[0].isSourceSlot());
+    // invalid type value rejected
+    CHECK_FALSE(config::parse(R"({"sample_rate":48000,"chain":[{"id":"c","plugin":"/x.vst3","type":"bogus"}]})", cfg, &err));
+    CHECK_FALSE(config::parse(R"({"sample_rate":48000,"chain":[{"id":"d","plugin":"/x.vst3","type":42}]})", cfg, &err));
+}
+
 TEST_CASE("parses a valid config") {
     ChainConfig cfg;
     std::string err;

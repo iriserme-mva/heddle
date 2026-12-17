@@ -27,6 +27,17 @@ struct SlotConfig {
     int noteVel = 100;  // 1..127
     int noteDurMs = 0;
 
+    // 00044: slot type - "source" (instrument: generates audio from the
+    // note feed, ignores audio input) vs "processor" (FX: audio in -> out).
+    // Empty = infer from noteKey (>= 0 -> source). Explicit type wins.
+    std::string type;
+
+    bool isSourceSlot() const {
+        if (type == "source") return true;
+        if (type == "processor") return false;
+        return noteKey >= 0;   // inference (legacy chains)
+    }
+
     // The full spec for a param (static value or curve), or nullptr.
     const ParamSpec* paramSpec(const std::string& name) const {
         for (const auto& kv : params)

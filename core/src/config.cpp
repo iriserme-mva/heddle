@@ -80,6 +80,20 @@ bool validateSlot(const json& s, SlotConfig& sc, std::string& err) {
             sc.params.emplace_back(it.key(), std::move(spec));
         }
     }
+    // 00044: optional slot type ("source" | "processor"); absent = inferred
+    // from note_key (legacy chains keep their behavior byte-identically).
+    if (s.contains("type")) {
+        if (!s["type"].is_string()) {
+            err = "slot '" + sc.id + "' 'type' must be a string";
+            return false;
+        }
+        const std::string t = s["type"].get<std::string>();
+        if (t != "source" && t != "processor") {
+            err = "slot '" + sc.id + "' 'type' must be 'source' or 'processor'";
+            return false;
+        }
+        sc.type = t;
+    }
     // 00041: optional render-side note feed (absent = no note; serialize
     // omits the keys so legacy configs round-trip byte-identical).
     if (s.contains("note_key")) {
@@ -215,6 +229,9 @@ std::string dump(const ChainConfig& cfg) {
             slot["note_vel"] = s.noteVel;
             if (s.noteDurMs > 0) slot["note_dur_ms"] = s.noteDurMs;
         }
+        // 00044: explicit type round-trips; absent (inferred) stays omitted
+        // so legacy configs serialize byte-identically.
+        if (!s.type.empty()) slot["type"] = s.type;
         j["chain"].push_back(slot);
     }
     return j.dump(2);
