@@ -1,8 +1,25 @@
 # 00040 — /morph/ passthrough from the control surface (ONLY-CONTROL mode)
 
-Status: **PROPOSAL — awaiting Miha's decision** (queued 2026-12-16 from
-his mail question "/morph/ stuff - is it exposed by discovery on
-control?"). NO code written yet.
+Status: **GO — implement with sensible defaults** (Miha, voice 2026-12-16:
+"I have no idea what you're talking about, so implement with sensible
+default"). SCOPE EXPANDED by the same message — the discovery gap is the
+real item: host-level commands (/morph/*, /chain/match/*) are NOT in the
+control plugin's discovery list, so they cannot be dragged onto buttons.
+Requirements from his voice:
+1. Discovery exposes host commands as BUTTON/command entries (no param, or
+   on-off param), PARALLEL to VST params (not exclusive - "in parallel to
+   controlling" confirmed as the design).
+2. Buttons needed: morph capture (per state), /chain/match/run (one-shot
+   capture->fit->apply), /chain/match/apply, match/capture, morph/set
+   trigger, etc. - draggable/routable in the control UI + TouchOSC.
+3. /chain/match/run one-shot + status visible in the controller (no extra
+   visualizer needed - "I don't need something more visual").
+4. Morph states evolve A/B/C -> COLLECTIONS (add-to-collection / select
+   from collection / interpolate) - feeds 00036 manifold surface.
+Mode semantics (verified in code 2026-12-16): click cycles
+off -> only-control -> raw; "full" = legacy alias of "raw" (full
+passthrough to host, replies to packet source); only-control = control's
+own traffic only; off = inert.
 
 ## The question that spawned it
 

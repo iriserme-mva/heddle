@@ -3,6 +3,42 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 2026-12-16 design alignment (Miha voice) - queue + decisions
+Standing order: "do ALL of it, then extensive testing, then apply/fix/
+iterate" - no priority between 00036/00037/00038/00040. Decisions:
+1. **Agent layer = offline UI** (approved). Telegram artifacts = the
+   review UI; NO HTML reports.
+2. **Discovery gap = next build** (00040 scope): host commands
+   (/morph/*, /chain/match/*) must appear in the control plugin's
+   discovery list as drag-and-droppable BUTTON entries, parallel to VST
+   params. Plus `/chain/match/run` one-shot (capture->fit->apply) +
+   status on the surface.
+3. **Morph -> collections**: add-to-collection / select / interpolate N
+   states (supersedes fixed A/B/C) -> manifold surface params, visible +
+   linkable via the same discovery.
+4. **00036 manifold spec (his words, condensed)**: many params ->
+   dimensionality reduction (UMAP-like) with smoothing (kill spurious
+   dims) -> effective LOCAL dimension = control count -> axes
+   decorrelated/"antagonized" (sliders don't interfere) -> moving one
+   slider traverses a complex curve in original parameter space (remap
+   back). Viewer: WebGL scatter (2D/3D, rotatable) with slider->trajectory
+   overlay - not general HTML reports.
+5. **Batch pipeline (huge data)**: Miha aligns on a few examples with me
+   -> I export the corrected-parameter CONFIG -> he points the offline
+   renderer at a huge folder himself; OR he hands me the data and I run
+   the scale. Needs: config export from match runs + heddle-render folder
+   batch mode.
+6. **Skills must be INSTALLABLE**: optional MSI component ("install
+   skills" checkbox) -> local skills dir usable by any Claude/Hermes
+   install on that machine. First skill: consolidated heddle-sonic-ops
+   (match runs, fit/apply, capture, morph, cadence diagnostics) - pure
+   docs, approved.
+7. Voice messages get voice (TTS) replies - standing pattern.
+Build order: (a) discovery/command exposure + buttons [00040], (b)
+/chain/match/run, (c) morph collections, (d) batch config export +
+folder render, (e) skills + MSI component, (f) 00036 manifold + WebGL
+viewer, (g) 00038 style run. Then: extensive test pass + iterate.
+
 ## 00033 P3 SHIPPED: one-shot fit&apply (`/chain/match/apply`) (2026-12-16)
 
 - 🔨 **Watchdog resume of the dropped P3 turn** (workstate stale 47 min at
