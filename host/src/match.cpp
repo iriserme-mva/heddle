@@ -133,6 +133,7 @@ struct Args {
     // bell chain (offline proof of the capture-mode matcher; no chain needed).
     bool fitMode = false;
     std::string fitDry, fitWet, fitRef;
+    double fitGainLimit = 18.0;   // plugin-surface clamp (dB); <=0 disables
     int seeds = 1;
     unsigned rngSeed = 20261215u;
     int rankSamples = 0;
@@ -252,6 +253,7 @@ int main(int argc, char** argv) {
                 i += 3;
             }
         }
+        else if (!std::strcmp(argv[i], "--fit-gain-limit")) a.fitGainLimit = std::atof(next("--fit-gain-limit"));
         else { std::fprintf(stderr, "heddle-match: unknown option '%s'\n", argv[i]); usage(); return 2; }
     }
     // ---- 00033 P2 fit mode: dry/wet/ref -> correction curve -> bell chain ----
@@ -292,6 +294,32 @@ int main(int argc, char** argv) {
                     mc.levelOffsetDb, fit.residualRmsDb, (int) fit.bands.size());
         for (const auto& b : fit.bands)
             std::printf("  bell %8.1f Hz %+6.2f dB q=%.2f\n", b.freqHz, b.gainDb, b.q);
+        // Plugin-surface clamp: real plugins bound gain (P3 apply uses the
+        // target's true VST3 min/max; offline v1 takes --fit-gain-limit,
+        // default 18 dB). Report the post-clamp residual through the core
+        // bell model so the quality number matches what the plugin can do.
+        double limit = a.fitGainLimit;
+        if (limit > 0.0) {
+            std::vector<heddle::mo::EqBand> clamped;
+            for (const auto& b : fit.bands) {
+                heddle::mo::EqBand c = b;
+                if (c.gainDb > limit) c.gainDb = limit;
+                if (c.gainDb < -limit) c.gainDb = -limit;
+                clamped.push_back(c);
+            }
+            const auto resp = heddle::mo::bellChainResponse(clamped, mc.freqsHz);
+            double se = 0.0;
+            for (size_t i = 0; i < resp.size() && i < mc.correctionDb.size(); ++i) {
+                const double d = resp[i] - mc.correctionDb[i];
+                se += d * d;
+            }
+            const double rms = resp.empty() ? 0.0
+                : std::sqrt(se / (double) std::min(resp.size(), mc.correctionDb.size()));
+            std::printf("fit: clamped to +/-%.1f dB -> residualRmsDb=%.3f (%d bands)\n",
+                        limit, rms, (int) clamped.size());
+            for (const auto& c : clamped)
+                std::printf("  bell %8.1f Hz %+6.2f dB q=%.2f\n", c.freqHz, c.gainDb, c.q);
+        }
         return 0;
     }
     if (!haveSource || !haveChain) { usage(); return 2; }
