@@ -380,22 +380,6 @@ int JuceBackend::processChannels(const std::string& slotId, const float* const* 
         midi.clear();
         consumeNoteFeed(slot, frames, midi);
         inst.processBlock(buf, midi);
-        // TEMP 00041 debug (remove after diagnosis): throttled proof that
-        // note events reach the plugin and what the plugin writes back.
-        {
-            static thread_local long dbgBlocks = 0;
-            if (++dbgBlocks % 200 == 0) {
-                double sq = 0.0;
-                for (int ch = 0; ch < std::min(outCh, width); ++ch)
-                    for (int i = 0; i < frames; ++i) {
-                        double v = buf.getReadPointer(ch)[i];
-                        sq += v * v;
-                    }
-                double rms = std::sqrt(sq / std::max(1, frames * std::min(outCh, width)));
-                std::fprintf(stderr, "[00041dbg] slot=%s ev=%d bufRms=%.6f\n",
-                             slot.id.c_str(), midi.getNumEvents(), rms);
-            }
-        }
 
         for (int ch = 0; ch < outCh && ch < channels; ++ch) {
             if (out != nullptr && out[ch] != nullptr)
