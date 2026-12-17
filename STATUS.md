@@ -3,6 +3,55 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 00040(a) control-side command routes — DISCOVER lists host commands (2026-12-17)
+
+- 🔨 **Watchdog resume of the dropped turn** (workstate stale 34 min at
+  13:20; tree was clean at the host-side commit `4fefc29` — the control-UI
+  slice had NOT landed). Resumed to a safe checkpoint: `070f8f7` + this
+  docs commit — **LOCAL, PUSH PENDING** (cron cannot push; an attended
+  turn pushes + CI follows).
+- **Core** (`proxy.hpp`/`proxy.cpp`): `ProxyRoute::cmd`/`cmdArg` — a
+  command route forwards the address VERBATIM (no `/chain/` rewrite, no
+  curve/remap; a command defines its own arg semantics). `cmdArg` = fixed
+  string arg (e.g. "A" for /morph/capture); empty = the surface's own args
+  pass through untouched. validate() accepts cmd routes (slot/param empty;
+  cmd must start with '/'); JSON `cmd`/`cmd_arg` keys omitted when empty —
+  legacy configs round-trip byte-identical; discover() sends
+  `/chain/commands` and collects the catalog into
+  `ProxyDiscovered::commands`; routeKeys_ counts command routes.
+- **Control UI** (`control_plugin.cpp`): the DISCOVERED list gains amber
+  COMMAND lines (`addr  [args]` + description right-aligned) PARALLEL to
+  VST params; drag payload type "command"; drop on a route row -> the SLOT
+  column carries the command address (slot tokens never start with '/', so
+  read-back is unambiguous), PARAM = the fixed arg (cleared on drop — a
+  stale param would ride as cmdArg); read-back paths (readInputs /
+  routeRowAt / commitReorder) + display (buildRouteRow / setRouteRow)
+  handle the '/'-convention via one `applySlotParam()` helper; amber text
+  cue on command rows; header + help label updated. NO new table column —
+  the column geometry is hardcoded in 4+ places and a shift is a known
+  crash class.
+- **heddle-proxy --query** prints the catalog (params + commands + the
+  "host predates /chain/commands" empty note).
+- **Tests**: 3 new core cases — catalog discovery parsing (trailing empty
+  line skipped), verbatim forward over UDP (fixed-arg "A" with NO surface
+  args; float 0.5 passthrough), JSON round-trip + validate (cmd not an
+  address rejected; slotless route without cmd still rejected). Suite
+  **176/176 cases, 4528 assertions** green (MSYS2 build-mo). MSVC
+  `heddle_control_plugin_VST3` builds clean (BUILD_EXIT=0 sentinel +
+  artifact mtime verified).
+- **E2E** `scratch/ctl_cmd_route_e2e.py` PASS: fake host answers
+  /chain/query + /chain/commands; `--query` prints "3 commands"; a config
+  JSON with command routes -> the REAL proxy forwards `/morph/capture`+"A"
+  and `/morph/set`+0.5 to the target. Harness note: oscEncode emits the
+  4-byte length-prefixed framing — a Python fake must strip it (bare OSC
+  in is fine; the decoder auto-detects both).
+- Field-path caveat (named, not claimed): the drag/drop GESTURE and
+  TouchOSC button triggers are DAW/field paths — local proof is
+  engine-level (UDP E2E) + compile.
+- Next (00040 queue, build order c+): morph collections (add-to-collection
+  / select / interpolate N states -> manifold surface params), then batch
+  config export + folder render, skills MSI component, 00036 manifold.
+
 ## 2026-12-16 design alignment (Miha voice) - queue + decisions
 Standing order: "do ALL of it, then extensive testing, then apply/fix/
 iterate" - no priority between 00036/00037/00038/00040. Decisions:

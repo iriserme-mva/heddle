@@ -84,3 +84,46 @@ A passthrough prefix rule in ONLY-CONTROL mode:
 - Does he want the passthrough feature, or is direct TouchOSC->host for
   the 5 morph commands enough?
 - If yes: one target or per-prefix target?
+
+RESOLVED 2026-12-16 (voice): GO, sensible defaults, scope expanded to the
+discovery gap (see STATUS 2026-12-16 design alignment). The two questions
+above are answered by the implemented design: commands are discovered from
+the host catalog and routed per-route (each route picks its target — the
+"first enabled target" question dissolved).
+
+## Execution record
+
+### 2026-12-17 — build-order (a)+(b): host side + control side
+
+- **Host** (`4fefc29`, pushed): `/chain/commands` catalog — 10 commands
+  (/morph/{capture,load,set,stop,status}, /chain/match/{capture,ref,run,
+  apply,status}, one TAB-separated line each: addr/args/desc);
+  `/chain/match/run <secs>` one-shot = capture window then auto
+  fit&apply on write completion (`matchRunPending_` handoff chained in
+  matchCaptureWriteOut); meta close-before-handoff fix (an open ofstream's
+  buffer is not on disk — the E2E caught "meta parse failed: empty").
+  E2E `scratch/match_run_e2e.py` PASS (catalog 10 lines + run applied 4
+  bells to Nova).
+- **Core + control** (`070f8f7` + docs — LOCAL, push pending an attended
+  turn): command routes. `ProxyRoute::cmd`/`cmdArg`: a command route
+  forwards the address VERBATIM (no /chain/ rewrite, no curve/remap);
+  cmdArg = fixed string arg, empty = surface args passthrough. validate/
+  parse/dump support it (keys omitted when empty — legacy byte-identical
+  round-trip). discover() sends /chain/commands, collects
+  ProxyDiscovered::commands. Control UI: DISCOVERED list gains amber
+  COMMAND lines parallel to params (drag type "command"); drop -> SLOT
+  column = command address ('/'-prefix convention — slot tokens never
+  start with '/'), PARAM = fixed arg (cleared on drop); all read-back +
+  display paths via applySlotParam(); heddle-proxy --query prints the
+  catalog. Tests 176/176 (4528 assertions); MSVC control plugin builds
+  clean; E2E `scratch/ctl_cmd_route_e2e.py` PASS (both forward modes
+  through the real proxy binary).
+- Design note: NO new route-table column — the SLOT column doubles as the
+  command-address field (unambiguous via the '/' convention); the column
+  geometry is hardcoded in 4+ places and a shift is a known crash class.
+- Field-path caveat: the drag/drop gesture + TouchOSC button triggers are
+  DAW/field paths — local proof is engine-level E2E + compile only.
+- Remaining 00040 scope (build order c+): morph collections (add-to-
+  collection / select / interpolate N states -> manifold surface params),
+  then batch config export + folder render, skills MSI component, 00036
+  manifold.
