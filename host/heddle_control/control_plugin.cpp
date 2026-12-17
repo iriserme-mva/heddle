@@ -1,5 +1,7 @@
-// heddle-proxy (passthrough VST3) — routes one OSC surface to up to 5
-// Heddle targets. Audio passes through UNCHANGED (this plugin adds no DSP);
+// heddle-proxy (passthrough VST3) — routes one OSC surface to ANY number
+// of Heddle targets (engine unbounded; the old "up to 5" was stale - see
+// docs/PROXY.md "targets": [ // unbounded). Audio passes through UNCHANGED
+// (this plugin adds no DSP);
 // the OSC router (heddle_core's ProxyEngine) runs on a juce::Timer on the
 // message thread, so the audio callback is never touched. See docs/PROXY.md.
 //
@@ -8,7 +10,8 @@
 //   * listen port (the port the surface / TouchOSC sends to)
 //   * any number of targets (id / ip / port / enabled; the panel shows at
 //     most 4 rows with an ID label on the left, then scrolls internally)
-//   * up to 64 routes (surface addr -> target idx / slot / param; the panel
+//   * any number of routes (surface addr -> target idx / slot / param; no
+//     engine cap - the old "up to 64" was stale; the panel
 //     shows at most 12 rows with a continuous # index on the left, then
 //     scrolls), each with
 //     a value mapping: arg (which float of the surface message is the value),
