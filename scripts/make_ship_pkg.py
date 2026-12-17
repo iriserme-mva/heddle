@@ -68,6 +68,10 @@ STATIC = {
     "HeddleLicense.rtf":
         os.path.join(REPO, "installer", "HeddleLicense.rtf"),
     "LICENSE": os.path.join(REPO, "LICENSE"),
+    # 00040(e): agent ops skill - staged to <stage>\skills\... and installed
+    # by cmpSkills under INSTALLDIR (the wxs references it from there).
+    os.path.join("skills", "heddle-ops", "SKILL.md"):
+        os.path.join(REPO, "skills", "heddle-ops", "SKILL.md"),
 }
 
 

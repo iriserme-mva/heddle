@@ -297,6 +297,20 @@
             <RemoveFolder Id="CleanBinDir" Directory="BINDIR" On="uninstall"/>
           </Component>
 
+          <!-- 00040(e): agent ops skill ships inside the MSI under the
+               user-chosen INSTALLDIR (moves with the remembered path, like
+               the loader). Fixed GUID - MUST stay stable across builds. -->
+          <Directory Id="SKILLSDIR" Name="skills">
+            <Directory Id="SkillHeddleOps" Name="heddle-ops">
+              <Component Id="cmpSkills" Guid="5D71B13E-8A2C-4E9F-B6D1-7C4A9E2F5B83">
+                <File Id="fSkillHeddleOps"
+                      Source="$(var.HEDDLE_SRC)\skills\heddle-ops\SKILL.md"
+                      KeyPath="yes"/>
+                <RemoveFolder Id="CleanSkillHeddleOps" Directory="SkillHeddleOps" On="uninstall"/>
+              </Component>
+            </Directory>
+          </Directory>
+
           <!-- Test loader (task 00006, 2026-12-08): the standalone VST3
                drag-and-drop harness now ships INSIDE the main MSI - no more
                side-MSI (one artifact to track, one place for versions). It
