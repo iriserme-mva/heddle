@@ -1875,6 +1875,11 @@ private:
             onMatchRequest(msg);
             return;
         }
+        // 00040(a): host command catalog for control-surface discovery.
+        if (msg.addr == "/chain/commands") {
+            handleCommands(src);
+            return;
+        }
         const osc_addr::ParamAction a = osc_addr::classify(msg);
         switch (a.op) {
         case osc_addr::ParamAction::Op::QueryChain:
@@ -2238,6 +2243,7 @@ private:
     std::string matchRefPath_;
     std::string matchCapLast_ = "none";   // last written capture prefix (status)
     std::string matchApplyLast_ = "none"; // 00033 P3: last fit&apply summary (status)
+    bool matchRunPending_ = false;      // 00040(a): /chain/match/run auto-apply handoff
     std::mutex  matchMtx_;                // buffer alloc + ref/last metadata
 
     std::string morphFilePath() const {
@@ -2735,6 +2741,7 @@ private:
             || !writeWav16(wetPath, matchWetBuf_, frames, ch, sr)) {
             logErr("match: capture WAV write failed -> " + dir);
             matchCapLast_ = "write-failed";
+            matchRunPending_ = false;   // 00040(a): run aborted, don't fire later
             matchCapState_.store(0, std::memory_order_release);
             return;
         }
@@ -2755,11 +2762,22 @@ private:
           << "  \"ref\": \"" << matchRefPath_ << "\",\n"
           << "  \"dry\": \"" << jpath(dryPath) << "\",\n"
           << "  \"wet\": \"" << jpath(wetPath) << "\"\n}\n";
+        // 00040(a): close BEFORE the run handoff - matchApply("") reads this
+        // file synchronously below, and an open ofstream's buffer is not on
+        // disk yet (the E2E caught exactly this: "meta parse failed: empty").
+        m.close();
         matchCapLast_ = std::string("capture-") + ts;
         logInfo("match: captured " + std::to_string(frames) + " frames ("
                 + std::to_string(ch) + " ch, " + std::to_string(sr)
                 + " Hz) -> " + dir);
         matchCapState_.store(0, std::memory_order_release);
+        // 00040(a): /chain/match/run handoff - auto fit&apply on the capture
+        // just written (message thread; matchApply("") = newest meta).
+        if (matchRunPending_) {
+            matchRunPending_ = false;
+            logInfo("match: run - capture complete, auto fit&apply");
+            matchApply(std::string());
+        }
     }
 
     void matchCaptureStart(const std::string& secsArg) {
@@ -2794,6 +2812,32 @@ private:
         logInfo("match: capture started (" + std::to_string(secs) + " s)");
     }
 
+    // 00040(a): host command catalog for control-surface discovery - the
+    // commands the host understands BEYOND the VST param surface, so the
+    // control plugin can list them as BUTTON entries (drag-to-route like
+    // params). One TAB-separated line per command:
+    //   address<TAB>args<TAB>description
+    void handleCommands(const OscUdp::SourceAddr& src) {
+        static const char* const kCmds[] = {
+            "/morph/capture\tA|B|C\tSnapshot live values as morph state",
+            "/morph/load\tA|B|C\tApply a captured morph state (jump)",
+            "/morph/set\t0..1\tMorph position (piecewise A->B->C)",
+            "/morph/stop\t-\tDeactivate morph (values hold, trim resets)",
+            "/morph/status\t-\tStamps + managed count + pos/active/trimDb/vals",
+            "/chain/match/capture\tsecs 1..30\tRecord dry+wet window to matchDir",
+            "/chain/match/ref\tpath\tSet the reference WAV for fitting",
+            "/chain/match/run\tsecs\tCapture window then auto fit&apply (one-shot)",
+            "/chain/match/apply\t[metaPath]\tFit&apply newest (or given) capture",
+            "/chain/match/status\t-\tCapture/apply state summary",
+        };
+        std::string out;
+        for (const char* c : kCmds) {
+            out += c;
+            out += "\n";
+        }
+        reply("/reply/commands", out, src);
+    }
+
     void onMatchRequest(const OscMsg& msg) {
         std::string rest = msg.addr.substr(std::string("/chain/match/").size());
         const size_t slash = rest.find('/');
@@ -2816,6 +2860,19 @@ private:
             // 00033 P3: one-shot fit&apply. arg = capture-meta JSON path,
             // empty = the newest capture in the match dir.
             matchApply(arg);
+        } else if (cmd == "run") {
+            // 00040(a): one-shot /chain/match/run <secs> = capture the
+            // window, then fit&apply automatically when the write completes
+            // (chained in matchCaptureWriteOut - the fresh capture is the
+            // newest meta, so matchApply("") picks exactly it up).
+            if (matchCapState_.load() != 0) {
+                reply("/reply/match", "match: capture already running",
+                      lastSrc_);
+            } else {
+                matchRunPending_ = true;
+                matchCaptureStart(arg);
+                if (matchCapState_.load() != 1) matchRunPending_ = false;
+            }
         } else if (cmd == "status") {
             std::string s = "match: state=" + std::to_string(matchCapState_.load())
                 + " framesLeft=" + std::to_string(matchCapFramesLeft_.load())
@@ -2825,7 +2882,7 @@ private:
         } else {
             reply("/reply/match",
                   "match: unknown command '" + cmd
-                      + "' (capture|ref|status|apply)",
+                      + "' (capture|ref|run|apply|status)",
                   lastSrc_);
         }
     }
