@@ -1,8 +1,13 @@
 # 00042 — Match optimizer: averaged-cost evaluation for stochastic plugins
 
-Status: **PROPOSAL (2026-12-17, unattended investigation)**. Blocker for ALL
-synth mapping runs; host engine exonerated (FX-chain renders bit-identical
-across processes), randomness is plugin-internal to Surge XT.
+Status: **IMPLEMENTED + PROVEN 2026-12-17** — `--avg-renders N` in match.cpp
+(evaluateOnce + averaging wrapper; R renders per eval, each with a fresh
+note onset = independent plugin random state; cost components averaged;
+default 1 = legacy path untouched). Acceptance probe (pinned riser chain,
+300 evals, R=5): initial 51.49 -> final 45.96 = **-10.7%, VERDICT DESCENDS**
+(vs the R=1 probe diverging 51.2 -> 166.9 and the unpinned 43-param run
+moving nothing). Full run launched: 2500 evals, R=5, seed 101, pinned
+43-param chain -> reports/synth_mapping_risers/seed101avg.*.
 
 ## Problem (evidence, 2026-12-17)
 

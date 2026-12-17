@@ -102,7 +102,7 @@ void usage() {
         "usage: heddle-match --source s.wav (--ref r.wav | --folder dir | both) --chain chain.json\n"
         "         [--params slot:Name,slot:Name2]  (default: all static params of enabled slots)\n"
         "         [--w-spectrum 1.0] [--w-dynamics 1.0] [--w-density 1.0] [--max-evals 400]\n"
-        "         [--start-step 0.05] [--min-step 0.001] [--warmup-sec 1.0]\n"
+        "         [--start-step 0.05] [--min-step 0.001] [--warmup-sec 1.0] [--avg-renders 1]\n"
         "         [--optimizer compass|cma] [--seeds 1] [--rng-seed 20261215]\n"
         "         [--rank-samples 0] [--cma-sigma 0.25] [--density-k 5] [--features v0|v2|v3]\n"
         "         [--explore N] [--explore-chains dir] [--explore-top 3]\n"
@@ -122,6 +122,7 @@ struct Args {
     double wSpectrum = 1.0, wDynamics = 1.0, wDensity = 1.0;
     int maxEvals = 400;
     double startStep = 0.05, minStep = 0.001, warmupSec = 1.0;
+    int avgRenders = 1;   // 00042: R renders per eval; cost components averaged
     std::string optimizer = "compass"; // compass | cma
     bool jointModel = false; // --joint-model: design + SIRS + joint-likelihood fit
     int modelDraws = 48;
@@ -217,6 +218,10 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--w-dynamics")) a.wDynamics = std::atof(next("--w-dynamics"));
         else if (!std::strcmp(argv[i], "--w-density"))  a.wDensity = std::atof(next("--w-density"));
         else if (!std::strcmp(argv[i], "--max-evals"))  a.maxEvals = std::atoi(next("--max-evals"));
+        else if (!std::strcmp(argv[i], "--avg-renders")) {
+            a.avgRenders = std::atoi(next("--avg-renders"));
+            if (a.avgRenders < 1) a.avgRenders = 1;
+        }
         else if (!std::strcmp(argv[i], "--start-step")) a.startStep = std::atof(next("--start-step"));
         else if (!std::strcmp(argv[i], "--min-step"))   a.minStep = std::atof(next("--min-step"));
         else if (!std::strcmp(argv[i], "--warmup-sec")) a.warmupSec = std::atof(next("--warmup-sec"));
@@ -769,7 +774,7 @@ int main(int argc, char** argv) {
         int evals = 0;
     };
 
-    auto evaluate = [&](const std::vector<double>& theta) -> EvalOut {
+    auto evaluateOnce = [&](const std::vector<double>& theta) -> EvalOut {
         EvalOut out;
         // push theta (static slots once; curve slots per block below)
         for (int si : activeSlots) {
@@ -898,6 +903,31 @@ int main(int argc, char** argv) {
         out.cost = a.wSpectrum * out.cSpectral + a.wDynamics * out.cDynamics
                  + a.wDensity * out.cDensity;
         return out;
+    };
+
+    // 00042: averaged-cost evaluation (--avg-renders R, default 1 = the
+    // legacy single-render path itself, behavior untouched). For stochastic
+    // plugins (Surge's per-note randomness) a single draw's cost is noise:
+    // each iteration re-triggers the note inside evaluateOnce (fresh onset =
+    // independent random state) and the cost COMPONENTS average over R
+    // iterations, so the optimizer sees E[cost] instead of one noisy draw.
+    // specRender/specRef keep iteration 0's (display only).
+    auto evaluate = [&](const std::vector<double>& theta) -> EvalOut {
+        if (a.avgRenders <= 1) return evaluateOnce(theta);
+        EvalOut acc = evaluateOnce(theta);
+        if (acc.cost == kBadCost) return acc;
+        double d = acc.cDensity, s = acc.cSpectral, y = acc.cDynamics;
+        for (int r = 1; r < a.avgRenders; ++r) {
+            EvalOut o = evaluateOnce(theta);
+            if (o.cost == kBadCost) { acc.cost = kBadCost; return acc; }
+            d += o.cDensity; s += o.cSpectral; y += o.cDynamics;
+        }
+        acc.cDensity = d / a.avgRenders;
+        acc.cSpectral = s / a.avgRenders;
+        acc.cDynamics = y / a.avgRenders;
+        acc.cost = a.wSpectrum * acc.cSpectral + a.wDynamics * acc.cDynamics
+                 + a.wDensity * acc.cDensity;
+        return acc;
     };
 
     // ---- artifact writers (shared: matched.* + explore top-K) ------------------
