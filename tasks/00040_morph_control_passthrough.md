@@ -127,3 +127,63 @@ the host catalog and routed per-route (each route picks its target — the
   collection / select / interpolate N states -> manifold surface params),
   then batch config export + folder render, skills MSI component, 00036
   manifold.
+
+### 2026-12-17 (watchdog run #2) — batch_render committed; morph collections DESIGN
+
+Context: the 13:20 watchdog run landed 00040(a) core+control, then died at
+14:00 right after its CI-race rebase (070f8f7->4a8cbd6, b7c448e->288055c)
+and writing scripts/batch_render.py — push never happened (cron approval
+policy blocks `git push` unattended; verified, not assumed). This run:
+tree re-verified (176/176 cases, 4528 assertions on the rebased tree),
+batch_render.py smoke-tested (renderer resolution via repo-tree fallback,
+fail isolation across 2 files, exit code 1 on failure, --dry path; the
+success path needs an installed plugin — orchestration is its job, render
+correctness is heddle-render's) and committed `5790ac4`.
+
+**Morph collections design (code-grounded in the 0.1.44 morph engine):**
+
+- Storage: named collections of ORDERED state snapshots — same value shape
+  as A/B/C (`{sid: {"<id>:<title>": double}}`). Sidecar v2: new
+  `"collections": {"<name>": {"states": [{name, at, values}, ...]}}` key;
+  v1 files load as empty (missing key tolerated). No mutex: every /morph
+  handler runs on the OSC thread (same as `morph_`); the audio thread never
+  reads collections in slice 1.
+- Commands — under the existing `/morph/` namespace, so the 00040(a)
+  command routes carry them verbatim and the catalog exposes them
+  (discovery -> draggable buttons) with NO control-side change:
+  - `/morph/collections/add <name>[/<state>]` — snapshot live values into
+    collection `<name>` (created if absent); `<state>` optional (auto
+    s1..sN). Caps: 64 states/collection, 32 collections (sensible defaults).
+  - `/morph/collections/list` — per line: name, count, selected idx.
+  - `/morph/collections/select <name>[/<idx>]` — JUMP: apply the state's
+    values through the morphLoad contract (backend_.setParam +
+    noteParamDisplay + model sync) and mark it selected.
+  - `/morph/collections/interp <name> <0..1>` — piecewise-linear over the
+    ordered states (segment = p*(N-1), lerp the adjacent pair; N=1 -> that
+    state; N=3 reproduces /morph/set's morphLerp3 EXACTLY — verified
+    algebraically). Per-param domain rules by class: LogFreq log-space,
+    DbGain raw-space, Linear normalized, Categorical nearest state. Applies
+    the result + reports up to 24 eval'd values — this is the
+    "manifold surface params" output 00036 X4 drives.
+  - `/morph/collections/delete <name>`
+  - `/morph/status` gains `coll=<n>` (collection count).
+- Arg parsing: pieces = address-remainder tokens after the subcommand
+  (split on '/') + strs + floats-as-string; subcommand = first token.
+  Works for bare OSC (TouchOSC), address-encoded args, and the control
+  route's fixed cmdArg / surface passthrough alike.
+- Legacy UNTOUCHED: A/B/C + /morph/{capture,load,set,stop,status} + the
+  audio push path stay byte-identical (M2 host<->core parity E2E keeps
+  passing). Collections are purely additive.
+- Slice split: **slice 1 (this run)** = storage + sidecar v2 + the five
+  commands + catalog lines + status `coll=` + E2E — all host-side, NO
+  audio-thread change. **Slice 2 (follow-up, attended)** = live engine
+  morph across a collection (N-anchor MorphTarget generalization + push
+  integration + trim re-arm); morphLerp3 == segment-lerp at N=3 makes it
+  mechanical, but the push path is shipped-audio code — deliberate, not
+  rushed unattended.
+- E2E: `scratch/morph_collections_e2e.py` — null-audio heddle-host +
+  smoke-plugin chain from the build tree (plugin path in the chain json —
+  no install needed); add x3 with parameter moves between captures, list,
+  select (values land), interp 0/0.5/1 (reported values = expected lerp),
+  delete. Catalog count assertions in match_run_e2e.py updated for the
+  new lines.
