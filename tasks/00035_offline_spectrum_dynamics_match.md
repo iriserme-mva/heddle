@@ -5,8 +5,11 @@ instrumentation, 100x budget study (stable; front-loaded; 4.5k-9k evals/seed
 practical), F1-v2 (onset-aligned pooled + envelope + stereo mid/side +
 z-scored density, `--features v2`), F1-v3 metering (LRA/TP/crest, Tech 3342
 compliance-pinned) + coherence/M-S trajectory/flux/centroid + loudness dims
-(`--features v3`, 208 dims). Running: v3-208 4x4500 comparability run.
-Remaining: v3-vs-v0/v2 verdict + MP3. **LIVE CAPTURE MODE P1 SHIPPED**
+(`--features v3`, 208 dims). v3-208 comparability run DONE - cross-space
+verdict + MP3s delivered (see the 2026-12-16 sections below: v2@4.5k =
+7.7th pct deepest; v3's point is the dynamics/stereo/flux axes in the
+cost). Remaining: nothing blocking; open design Q: M/S weighting in the
+density cost (v2 currently equal). **LIVE CAPTURE MODE P1 SHIPPED**
 (2026-12-16; 00033 folded-in design): `/chain/match/capture <secs 1..30>`,
 `/chain/match/ref <path>`, `/chain/match/status` - dry+wet window taps
 (audio thread fills fixed-capacity buffers, message thread writes via
