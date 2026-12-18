@@ -9,6 +9,21 @@ default 1 = legacy path untouched). Acceptance probe (pinned riser chain,
 moving nothing). Full run launched: 2500 evals, R=5, seed 101, pinned
 43-param chain -> reports/synth_mapping_risers/seed101avg.*.
 
+**Postscript - full run FAILED, R-scaling math closes the Surge track:**
+2500-eval run (R=5) converged at 601 evals WORSE than start (45.12 -> 55.41;
+history: best == initial, never improved). Repro test at fixed theta0 with
+R=5: 51.41 vs 42.02 = spread 9.4 (20% of mean). Single-draw cost spread
+was 19-52 => per-render sigma ~12-15 => sigma_mean ~5-7 at R=5 (matches).
+Reaching sigma ~1.5 needs R ~ 64 renders/eval (~32 s/eval -> ~5 h for a
+500-eval run): impractical. Pinning (noise/LFO/unison/drift) did NOT remove
+the variance -> the randomness is deeper (per-note phase/seed inside Surge).
+VERDICT: Surge's stochasticity cannot be averaged away at practical cost.
+Pivot: deterministic engine (Dexed FM - releases probe; earlier 404 was
+releases/latest -> use /releases list or /tags). Meanwhile the FX-chain
+engine remains the proven mapper (deterministic: 11.03, 13.19th pct run).
+--avg-renders stays shipped (default 1; useful for mildly stochastic
+plugins / FX chains with any randomness) but is NOT the synth-mapping fix.
+
 ## Problem (evidence, 2026-12-17)
 
 - Cross-process: two fresh heddle-match runs, identical theta0/seed/chain ->

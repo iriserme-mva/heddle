@@ -1,8 +1,24 @@
 # 00045 — Morph user-facing surface (unblock field-test steps 3–4)
 
-Status: **v1 IMPLEMENTED (2026-12-18, `53fa16a`) — shipping in 0.1.45**.
+Status: **v1 IMPLEMENTED (2026-12-18, `53fa16a`) — shipped in 0.1.45**;
+remote surface delivered same day (`morph_remote.py`, postscript below).
 Originally PROPOSAL (2026-12-18, post field-test feedback). First task
 after the holidays per the email reply of the same date.
+
+**Postscript (2026-12-18) - remote surface DELIVERED, option B
+deprioritized:** `morph_remote.py` (D:/Hermes/MV/scratch; stdlib tkinter +
+raw OSC, no deps) built, verified LIVE against the host, sent to the user
+via Telegram. Covers the full command surface: CAPTURE A/B/C buttons,
+`/morph/set` slider (sends on release), STATUS/STOP, reply log pane;
+captured states PERSIST across host restarts (sidecar); set guard "needs
+A+B+C captured" enforced; status decodes fully. Usage:
+`python morph_remote.py --port <host-osc-port or 9100 proxy>`. Decoder
+lessons: host REPLIES carry a 4-byte BE length prefix (sends need no
+framing); OSC address is null-terminated + 4-byte aligned BEFORE the tags
+field (parse offset = align4(z+1)). This replaces the TouchOSC-layout path
+(option B - app-format roulette) as the remote answer; option C (raw OSC
+commands) remains the documented floor. Option A (HeddleControl morph
+widgets) stays the product surface for the next MSI.
 
 **v1 as built:** HeddleControl **MORPH PRESETS** button (no separate
 widgets) — seeds six command-route rows via the 00040(a) mechanism:
@@ -62,5 +78,7 @@ via route rows but exposes no dedicated widgets). The capability shipped
 
 ## Decision
 
-A after the holidays; C already given as the immediate unblock; B only if
-the user asks for phone control.
+A after the holidays (product surface); C already given as the immediate
+unblock; B deprioritized 2026-12-18 - `morph_remote.py` (postscript above)
+covers the remote case without the TouchOSC dependency; revisit B only if
+the user asks for phone control specifically.

@@ -1,45 +1,124 @@
 # heddle-match report
 
-- generated: 2026-12-15 20:13:34 (heddle-match 0.1.43)
-- source: D:/Hermes/MV/scratch/match_assets/test1/source_room_a.wav (44100 Hz, 1 ch, 661500 frames)
-- reference: D:/Hermes/MV/scratch/match_assets/test1/ref_overhead_l.wav (1 ch, 661500 frames)
-- chain: D:/Hermes/MV/scratch/match_assets/chains/chain_tdr_test1.json (2 enabled slot(s))
-- cost = 1.000000 * spectral + 1.000000 * dynamics
-- level policy: render RMS-normalized to the reference (timbre-only cost; level is the trim's job - family R5)
-- warmup: 1 s of silence per evaluation (state determinism caveat: plugins with long memories may show evaluation noise)
+- generated: 2026-12-17 18:20:08 (heddle-match 0.1.44)
+- source: D:/Hermes/MV/scratch/match_assets/reports/synth_mapping_risers/source_trimmed.wav (44100 Hz, 1 ch, 132300 frames)
+- reference: (none - density-only cost)
+- chain: D:/Hermes/MV/scratch/match_assets/chains/chain_surge_riser_det.json (1 enabled slot(s))
+- cost = 1.000000 * density (kNN family membership)
+- level policy: no reference; the density cost is level-invariant by construction (-18 dBFS both sides)
+- source pre-gain: -0.997226 dB applied (source was -17.002774 dBFS RMS -> -18.000000 dBFS before the chain - standardized operating point, F1-v2; theta contract: level source to -18 dBFS RMS, apply theta)
+- warmup: 0.5 s of silence per evaluation (state determinism caveat: plugins with long memories may show evaluation noise)
+
+## Sound family (folder mode)
+
+- folder: D:/Hermes/MV/scratch/match_assets/riser_family
+- files used: 37, skipped: 0, k requested: 5, k effective: 5
+- sample rates: 44100 Hz, 108.112 s total
+- features (F1-v3): v2 space (168 dims) + per-band inter-channel envelope coherence (24) + M/S balance trajectory mean/std (2) + flux/centroid descriptor stats (6) + loudness meter LRA/crest/dBTP (3) + modulation spectrum (5) = 208 dims, per-dim z-scored across the family
+  - used: Alarm Riser.wav
+  - used: Atmos sweep.wav
+  - used: Bandpass riser.wav
+  - used: Birdie riser.wav
+  - used: Long Ms20 Noise Sweep.wav
+  - used: Long Noise Sweep.wav
+  - used: Long Noisey Riser.wav
+  - used: Short Ms20 Noise Sweep.wav
+  - used: Static Riser.wav
+  - used: Stuttered Sweep.wav
+  - used: Tone Riser 01 (C1).wav
+  - used: Tone Riser 01 (C2).wav
+  - used: Tone Riser 01 (C3).wav
+  - used: Tone Riser 02 (C1).wav
+  - used: Tone Riser 02 (C2).wav
+  - used: Tone Riser 02 (C3).wav
+  - used: Tone Riser 03 (C1).wav
+  - used: Tone Riser 03 (C3).wav
+  - used: Tone Riser 04 (C1).wav
+  - used: Tone Riser 04 (C2).wav
+  - used: Tone Riser 04 (C3).wav
+  - used: Tone Riser 05 (C1).wav
+  - used: Tone Riser 05 (C2).wav
+  - used: Tone Riser 05 (C3).wav
+  - used: Tone Riser 06 (C1).wav
+  - used: Tone Riser 06 (C2).wav
+  - used: Tone Riser 06 (C3).wav
+  - used: Virus LFO Sweep 01.wav
+  - used: Virus LFO Sweep 02.wav
+  - used: Virus LFO Sweep 03.wav
+  - used: Virus LFO Sweep 04.wav
+  - used: Virus LFO Sweep 05.wav
+  - used: Virus LFO Sweep 06.wav
+  - used: Virus LFO Sweep 07.wav
+  - used: Virus LFO Sweep 08.wav
+  - used: Virus LFO Sweep 09.wav
+  - used: Virus LFO Sweep 10.wav
 
 ## Managed parameters
 
 | slot | param | theta0 | theta_best |
 |---|---|---|---|
-| comp | Ratio | 0.5 | 0.837461 |
-| comp | Threshold | 0 | 0.261106 |
-| comp | Attack | 0.393277 | 0.419446 |
-| comp | Release RMS | 0.520696 | 0.862321 |
-| comp | Makeup | 0.5 | 0.638983 |
-| comp | Dry Mix | 0 | 0 |
-| eq | Band 1 Gain | 0.5 | 0.423682 |
-| eq | Band 1 Frequency | 0.250715 | 0.318026 |
-| eq | Band 2 Gain | 0.5 | 0.873243 |
-| eq | Band 2 Frequency | 0.444762 | 0.179962 |
-| eq | Band 3 Gain | 0.5 | 0.49549 |
-| eq | Band 3 Frequency | 0.650301 | 0.639335 |
+| surge | A FM Depth | 0.333333 | 0.333333 |
+| surge | A FM Routing | 0.005 | 0.005 |
+| surge | A Noise Color | 0.5 | 0.5 |
+| surge | A Octave | 0.5 | 0.5 |
+| surge | A Osc 1 Type | 0.005 | 0.005 |
+| surge | A Osc 2 Type | 0.005 | 0.005 |
+| surge | A Osc Drift | 0 | 0 |
+| surge | A Pitch | 0.5 | 0.5 |
+| surge | A Pitch Bend Down Range | 0.0875 | 0.0875 |
+| surge | A Pitch Bend Up Range | 0.0875 | 0.0875 |
+| surge | A Filter 1 Cutoff | 0.484615 | 0.484615 |
+| surge | A Filter 1 FEG Mod Amount | 0.5 | 0.5 |
+| surge | A Filter 1 Keytrack | 0.5 | 0.5 |
+| surge | A Filter 1 Resonance | 0 | 0 |
+| surge | A Filter 1 Subtype | 0.005 | 0.005 |
+| surge | A Filter 1 Type | 0.005 | 0.005 |
+| surge | A Filter 2 Cutoff | 0.484615 | 0.484615 |
+| surge | A Filter 2 FEG Mod Amount | 0.5 | 0.5 |
+| surge | A Filter 2 Keytrack | 0.5 | 0.5 |
+| surge | A Filter 2 Offset Mode | 0 | 0 |
+| surge | A Filter 2 Resonance | 0 | 0 |
+| surge | A Filter 2 Subtype | 0.005 | 0.005 |
+| surge | A Filter 2 Type | 0.005 | 0.005 |
+| surge | A Filter Balance | 0.5 | 0.5 |
+| surge | A Filter Configuration | 0.995 | 0.995 |
+| surge | A Filter EG Attack | 0 | 0 |
+| surge | A Filter EG Attack Shape | 0.5 | 0.5 |
+| surge | A Filter EG Decay | 0.461538 | 0.461538 |
+| surge | A Filter EG Decay Shape | 0.5 | 0.5 |
+| surge | A Filter EG Envelope Mode | 0.005 | 0.005 |
+| surge | A Filter EG Release | 0.230769 | 0.230769 |
+| surge | A Filter EG Release Shape | 0.995 | 0.995 |
+| surge | A Filter EG Sustain | 1 | 1 |
+| surge | A Highpass | 0 | 0 |
+| surge | A Keytrack Root Key | 0.472717 | 0.472717 |
+| surge | A VCA Gain | 0.5 | 0.5 |
+| surge | A LFO 1 Rate | 0.4375 | 0.4375 |
+| surge | A LFO 2 Rate | 0.4375 | 0.4375 |
+| surge | A Feedback | 0.5 | 0.5 |
+| surge | A Pan | 0.5 | 0.5 |
+| surge | A VCA Gain | 0.5 | 0.5 |
+| surge | A Volume | 0.890899 | 0.890899 |
+| surge | A Width | 1 | 1 |
 
 ## Cost
 
-| | spectral | dynamics | total |
-|---|---|---|---|
-| initial | 5.44763 | 7.77927 | 13.2269 |
-| final | 2.14143 | 6.68343 | 8.82486 |
+| | density | total |
+|---|---|---|
+| initial | 42.0158 | 42.0158 |
+| final | 44.778 | 44.778 |
 
-evaluations: 900 (budget 900 total, 450 per seed)
+family calibration: 666 pairwise spectrum distances min 6.48731 / median 15.8523 / mean 16.1634 / max 25.5253; initial cost = 100th percentile, final cost = 100th percentile of that spread (a final cost near/below the median means the render sits inside the family's own variation; far above it means the match missed)
+
+evaluations: 100 (budget 1 total, 100 per seed)
 startStep 0.05, minStep 0.001
 
 ## Optimization
 
-- optimizer: cma, seeds: 2, rng-seed: 20261215, cma-sigma0: 0.25
-- per-seed final costs: 8.96198 8.82306
-- best seed: 1 (BUDGET SPENT - not necessarily optimal)
+- optimizer: cma, seeds: 1, rng-seed: 101, cma-sigma0: 0.25
+- per-seed final costs: 51.5432
+- best seed: 0 (BUDGET SPENT - not necessarily optimal)
+- nearest family member: Alarm Riser.wav (z-L2 51.517050)
 
 ## Statistical significance
 
@@ -47,35 +126,38 @@ startStep 0.05, minStep 0.001
 
 ## Per-band spectrum (dB, 24 log bands)
 
-| band | reference | rendered | delta |
-|---|---|---|---|
-| 0 | -19.2306 | -24.3309 | -5.10035 |
-| 1 | -20.348 | -20.5352 | -0.1872 |
-| 2 | -20.3908 | -18.3153 | 2.07555 |
-| 3 | -17.2609 | -17.8375 | -0.576573 |
-| 4 | -15.5296 | -18.0681 | -2.53853 |
-| 5 | -17.3473 | -21.6304 | -4.28311 |
-| 6 | -20.1947 | -23.5141 | -3.31934 |
-| 7 | -22.3512 | -20.4165 | 1.93466 |
-| 8 | -20.2224 | -16.3331 | 3.88935 |
-| 9 | -19.505 | -18.9747 | 0.530286 |
-| 10 | -22.3763 | -24.4076 | -2.03129 |
-| 11 | -23.923 | -25.8521 | -1.92907 |
-| 12 | -27.8572 | -27.2352 | 0.621954 |
-| 13 | -29.5356 | -30.107 | -0.571446 |
-| 14 | -31.9134 | -31.1179 | 0.795502 |
-| 15 | -34.1215 | -32.4552 | 1.66625 |
-| 16 | -36.4012 | -34.7249 | 1.67632 |
-| 17 | -38.3565 | -37.3507 | 1.00579 |
-| 18 | -39.2658 | -39.4493 | -0.183474 |
-| 19 | -39.7883 | -41.2106 | -1.42229 |
-| 20 | -41.8473 | -43.1292 | -1.28182 |
-| 21 | -43.5012 | -45.2727 | -1.77147 |
-| 22 | -46.1057 | -46.6991 | -0.593331 |
-| 23 | -47.7105 | -46.5152 | 1.19531 |
+(no reference - rendered spectrum shown; levels are the render's own)
+
+| band | rendered |
+|---|---|
+| 0 | -74.6098 |
+| 1 | -71.7339 |
+| 2 | -64.2953 |
+| 3 | -32.8432 |
+| 4 | -27.6703 |
+| 5 | -63.8528 |
+| 6 | -34.2387 |
+| 7 | -41.395 |
+| 8 | -42.3997 |
+| 9 | -44.8939 |
+| 10 | -46.8375 |
+| 11 | -50.2353 |
+| 12 | -52.0527 |
+| 13 | -54.0097 |
+| 14 | -57.423 |
+| 15 | -59.4382 |
+| 16 | -62.0747 |
+| 17 | -64.4035 |
+| 18 | -67.0727 |
+| 19 | -69.5915 |
+| 20 | -72.1252 |
+| 21 | -74.9099 |
+| 22 | -78.1133 |
+| 23 | -82.6381 |
 
 ## Caveats
 
 - Feature-space validity is a PROXY: spectra + envelopes miss saturation, stereo width and transient character (family risk register).
 - The search is LOCAL (compass descent / CMA-ES): the report states starts and convergence, never a global optimum.
 - v0: static params only, stereo-downmix analysis.
+- family membership is a kNN PROXY on 24-band spectra (F3 v0): folder envelopes/dynamics are not yet in the cost; MP3/AAC/OGG need conversion (no decoder in the product path).

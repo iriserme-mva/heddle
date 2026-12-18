@@ -3,6 +3,20 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 00045 follow-up: morph remote DELIVERED; 00042 verdict docs (2026-12-18)
+
+- 🔨 **Watchdog resumed the dropped turn** (workstate stale 20 min at
+  21:00). The remote itself (`morph_remote.py`) was built + live-verified
+  + delivered to the user by the dropped turn; the resume completed the
+  00045 doc update: delivery recorded (CAPTURE A/B/C, `/morph/set` slider
+  send-on-release, STATUS/STOP, sidecar persistence, reply-log pane),
+  TouchOSC path (option B) deprioritized in its favor.
+- Same commit: 00042 postscript (2500-eval R=5 run verdict — Surge
+  stochasticity not averageable at practical cost, sigma_mean ~5-7; pivot
+  to deterministic engine) + its `report.md` artifact.
+- Tree clean after this commit. PUSH PENDING (cron cannot push; an
+  attended turn pushes).
+
 ## 0.1.45 shipped: morph user surface (00045) — HeddleControl MORPH PRESETS (2026-12-18)
 
 - ✅ **0.1.45 (`332e2ec`) shipped** — MSI 29,487,104 B, 7z 21,247,305 B
