@@ -3,6 +3,31 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## 0.1.45 shipped: morph user surface (00045) — HeddleControl MORPH PRESETS (2026-12-18)
+
+- ✅ **0.1.45 (`332e2ec`) shipped** — MSI 29,487,104 B, 7z 21,247,305 B
+  sha `66df5c610dfb…`, probe-verified then emailed to the user. Field test
+  = re-run of 0.1.44 plan steps 3-4 (the morph operations blocked by the
+  missing UI; steps 1/2/5 passed last round).
+- 🔨 **Watchdog resumed the dropped turn** (workstate stale 15:00, ship
+  incomplete). The morph UI itself was committed + pushed by the dropped
+  turn (`53fa16a`); the resume completed: docs resync (README/OSC stamps),
+  unified bump (8 locations, `5a8bf97`), full ship chain.
+- **Installer bug fixed**: `cmpSkills` (00040(e), added 2026-12-17 AFTER
+  the 0.1.44 MSI build) had no `ComponentRef` in any Feature → light
+  ICE21 blocked the first ship since. Wired into FeatureExes (`332e2ec`);
+  the per-user preserve cycle (30/30) now covers the new component. The
+  MSI additionally carries `skills\heddle-ops\SKILL.md` for the first time.
+- **Verification**: MSVC build of all six ship targets BUILD_EXIT=0; core
+  177/177 (4540 assertions); `ctl_cmd_route_e2e` PASS (fixed-arg + float
+  passthrough through the real proxy); `morph_e2e_m2` PASS on the fresh
+  RelWithDebInfo bundles; bin exes PE-stamped 0.1.45; loader carries no
+  version resource (same as every release).
+- **PUSH PENDING**: `5a8bf97` + `332e2ec` + this entry — cron cannot push;
+  an attended turn pushes (CI follows). The MSI/7z carry build-time hash
+  `332e2ec`; if the CI perf_commit rebase rewrites it on push, record the
+  mapping here (shipped `332e2ec` = rebased `<new>`, content-identical).
+
 ## 00041 MIDI note feed — optimization-time injection + runtime DAW passthrough SHIPPED (2026-12-17)
 
 - 🔨 **Watchdog resume of the dropped turn** (workstate stale 19 min at
