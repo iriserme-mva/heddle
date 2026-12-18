@@ -449,6 +449,7 @@
         <ComponentRef Id="cmpRender"/>
         <ComponentRef Id="cmpProxy"/>
         <ComponentRef Id="cmpDocs"/>
+        <ComponentRef Id="cmpSkills"/>
       </Feature>
       <Feature Id="FeaturePlugins" Title="VST3 plugins (install dir configurable)" Level="1">
         <ComponentRef Id="cmpProxyVst"/>
