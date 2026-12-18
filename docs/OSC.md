@@ -1,7 +1,8 @@
 # Heddle OSC protocol
 
-> Last verified against: **0.1.44** (2026-12-16: morph command surface +
-> match command surface `/chain/match/*` P1-P3).
+> Last verified against: **0.1.45** (2026-12-18: HeddleControl MORPH
+> PRESETS seeds the six morph routes — 00045; 0.1.44: morph command
+> surface + match command surface `/chain/match/*` P1-P3).
 
 Transport: **OSC 1.0 over UDP** (the same framing works over TCP).
 Types used: `f` (float32), `i` (int32), `s` (string), `b` (blob).
@@ -93,7 +94,11 @@ states disagree (no route config needed).
 | `/morph/stop` | Deactivate; values hold; trim resets to unity |
 | `/morph/status` | Capture stamps, managed count, `pos=`, `active=`, `trimDb=`, and the current interpolated `vals=` per managed target |
 
-Replies arrive at `/reply/morph`. Interpolation domains (per param name /
+Replies arrive at `/reply/morph`. Since 0.1.45 (task 00045) HeddleControl's
+**MORPH PRESETS** button seeds the six user-facing routes (captureA/B/C
+fixed-arg, set float 0..1 passthrough, stop, status) as command-route rows —
+idempotent, lock-aware, APPLY round-trips them; no proxy change needed
+(empty-cmdArg routes pass surface args through). Interpolation domains (per param name /
 VST3 metadata): frequency-like = geometric (log) in raw Hz; gain-like =
 dB-domain; everything else linear; discrete/categorical params snap by
 thirds (no half-states). Constant volume is enforced host-side: a slow

@@ -1,7 +1,7 @@
 # Heddle
 
-> Last verified against: **0.1.44** (2026-12-16 docs resync: 00039 adaptive
-> display cadence + 00034 M2 morph engine).
+> Last verified against: **0.1.45** (2026-12-18 docs resync: 00045 morph
+> user surface — HeddleControl MORPH PRESETS route seeding).
 
 **Heddle** — a C++ audio-plugin chain host: load VST 2 / VST 3 plugins into an
 ordered processing chain, drive every parameter live over **OSC**, describe the
@@ -22,6 +22,13 @@ whole setup in a small **JSON** config, and run it offline from a CLI.
 |---|---|---|
 | `core/` | Platform-agnostic C++17 library: param model, chain, JSON config, OSC wire + addressing, UDP transport, time-series params (static or curve), OSC fan-out router | **building & tested** (159 test cases) |
 | `host/` | JUCE-based VST3 wrapper backend + `heddle_smoke` introspection CLI + `heddle-render` offline audio→audio CLI | **building & CI-tested** |
+
+**0.1.45 (2026-12-18):** morph user surface (task 00045) — HeddleControl
+grows a **MORPH PRESETS** button that seeds the six morph command routes
+(`/morph/captureA|B|C`, `/morph/set` float 0..1, `/morph/stop`,
+`/morph/status`) as command-route rows, making the morph engine operable
+from the plugin UI / any OSC surface without hand-written routes
+(idempotent, lock-aware; see [docs/OSC.md](docs/OSC.md)).
 
 **0.1.44 (2026-12-16):** adaptive display cadence (task 00039 — the
 param->GUI relay steps 4→10→20 Hz, gated on relay health with hysteresis,

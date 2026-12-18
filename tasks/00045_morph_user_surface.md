@@ -1,7 +1,19 @@
 # 00045 — Morph user-facing surface (unblock field-test steps 3–4)
 
-Status: **PROPOSAL (2026-12-18, post field-test feedback)**. First task
+Status: **v1 IMPLEMENTED (2026-12-18, `53fa16a`) — shipping in 0.1.45**.
+Originally PROPOSAL (2026-12-18, post field-test feedback). First task
 after the holidays per the email reply of the same date.
+
+**v1 as built:** HeddleControl **MORPH PRESETS** button (no separate
+widgets) — seeds six command-route rows via the 00040(a) mechanism:
+`/morph/captureA|B|C` (fixed string arg), `/morph/set` (float 0..1
+passthrough — proxy command routes with EMPTY cmdArg pass surface args
+through, proxy.cpp:384-403, so the slider IS the morph position),
+`/morph/stop`, `/morph/status`. Idempotent + lock-aware; `cfg_.routes`
+store + ctor-loop rows (APPLY round-trips). Strings verified in the
+built `heddle_control_plugin_VST3` binary. E2E (task item 3) runs
+against the shipped build in the field test (steps 3-4 of the 0.1.44
+plan); headless E2E harness = optional follow-up.
 
 ## Problem (user feedback, msg/email #29, 2026-12-18)
 
