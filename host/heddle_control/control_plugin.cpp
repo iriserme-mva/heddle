@@ -1918,6 +1918,7 @@ public:
         if (routeTable_ != nullptr) routeTable_->setLocked(on);
         if (addTargetBtn_ != nullptr) addTargetBtn_->setEnabled(!on);
         if (addRouteBtn_ != nullptr) addRouteBtn_->setEnabled(!on);
+        if (morphBtn_ != nullptr) morphBtn_->setEnabled(!on);
     }
 
     ~ProxyEditor() override {
@@ -2130,6 +2131,9 @@ public:
         routeTable_->setActiveRows(numRows_);
         addRouteBtn_->setBounds(16, HeddleLayout::addRouteY(numTargets_, numRows_),
                                 110, 28);
+        if (morphBtn_ != nullptr)
+            morphBtn_->setBounds(134, HeddleLayout::addRouteY(numTargets_, numRows_),
+                                 140, 28);
 
         // Discover block + learn panel (both under the routes table).
         const int d0 = HeddleLayout::d0(numTargets_, numRows_);
@@ -3031,6 +3035,54 @@ private:
             addRouteRow();
         };
         content_->addAndMakeVisible(addRouteBtn_);
+
+        // 00045: MORPH PRESETS - seed the six morph command routes (capture
+        // A/B/C fixed-arg, /morph/set float passthrough, stop, status) so
+        // morph needs no manual dragging. The surface side (TouchOSC or any
+        // OSC tool) sends the documented srcAddrs; the proxy forwards each
+        // command verbatim (command routes bypass remap; an EMPTY cmdArg
+        // passes the surface's own args through, so a 0..1 slider rides
+        // /morph/set directly). Press APPLY to persist, as with ADD ROUTE.
+        morphBtn_ = new HeddleButton("mrb", "MORPH PRESETS", HeddleButton::Kind::Neutral);
+        morphBtn_->onClick = [this] {
+            if (locked_) return;
+            seedMorphRoutes();
+        };
+        content_->addAndMakeVisible(morphBtn_);
+    }
+    // 00045: seed the morph command routes (idempotent - srcAddrs already
+    // present are skipped). cfg_.routes is the store; rows are built from
+    // it exactly like the ctor loop, so APPLY/fieldSnapshot round-trip
+    // them unchanged. targetIdx 0 = first target (the host).
+    void seedMorphRoutes() {
+        struct Seed { const char* src; const char* cmd; const char* arg; };
+        static const Seed kSeeds[] = {
+            { "/morph/captureA", "/morph/capture", "A" },
+            { "/morph/captureB", "/morph/capture", "B" },
+            { "/morph/captureC", "/morph/capture", "C" },
+            { "/morph/set",      "/morph/set",      ""  },
+            { "/morph/stop",     "/morph/stop",     ""  },
+            { "/morph/status",   "/morph/status",   ""  },
+        };
+        int added = 0;
+        for (const auto& s : kSeeds) {
+            bool exists = false;
+            for (const auto& r : owner_.cfg_.routes)
+                if (r.srcAddr == s.src) { exists = true; break; }
+            if (exists) continue;
+            ProxyRoute nr;
+            nr.srcAddr = s.src;
+            nr.targetIdx = 0;
+            nr.cmd = s.cmd;
+            nr.cmdArg = s.arg;
+            owner_.cfg_.routes.push_back(nr);
+            buildRouteRow(&owner_.cfg_.routes.back());
+            ++added;
+        }
+        refreshLayout();
+        status_->setText(added ? (juce::String(added) + " morph routes seeded - press APPLY")
+                               : juce::String("morph routes already seeded"),
+                         juce::dontSendNotification);
     }
     // Drop payload -> one route row. `discovered` fills TGT+SLOT+PARAM;
     // `received` fills SURFACE ADDR (+ARG when the msg carries several floats,
@@ -3271,6 +3323,7 @@ private:
     std::vector<juce::TextEditor*> routeK_;
     std::vector<juce::Button*> routeClr_;
     juce::Button* addRouteBtn_ = nullptr;
+    juce::Button* morphBtn_ = nullptr;   // 00045: seed morph command routes
     int numRows_ = 0;  // ACTIVE route rows (== routeSrc_.size(); unbounded)
 
     juce::Button* discBtn_ = nullptr;
