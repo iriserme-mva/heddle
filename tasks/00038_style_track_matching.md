@@ -235,6 +235,21 @@ family's drier central tendency. Wrong tool family, correctly executed.
   restarts, gap 0, fresh --rng-seed 202) LAUNCHED ~18:50 ->
   reports/style_mindpalace/repl202/; its final is the clean replication
   number for 12.6935.
+- **PROTOCOL-MATCHED REPLICATION RESULT (repl202, done; log
+  scratch/v4_repl202.log):** initial 17.9001 bit-identical (4th
+  determinism confirmation); final **12.0310** (best seed 1; per-seed
+  13.1010 / 12.0310) - deep inside the style-core, better than the
+  original 12.6935 AND the X2 walk's 12.4520. BUT protocol mismatch
+  #2: the relaunch line lacked --optimizer cma, so repl202 ran
+  COMPASS (default), not CMA. Findings: (1) COMPASS beat CMA at the
+  same 1200/2 budget on this chain family (12.03 vs 12.69 - one
+  sample, an optimizer-comparison datapoint, not a verdict); (2) its
+  theta differs strongly from the original (Threshold 0.72 vs 0.13,
+  Release RMS 0.006 vs 0.12, Attack 0.97 vs 0.91, eq frequencies
+  moved) = a DIFFERENT near-core basin - the landscape holds multiple
+  good solutions, consistent with the sweep's top-5 cluster. TRUE
+  protocol match (--optimizer cma --rng-seed 202, same budget/structure)
+  launched as repl202cma -> its final is the clean cma-vs-cma number.
 - Backlog (small): --params "slot:#ID" passthrough for title-less params
   (VST3 param IDs are stable ints - the proxy dump prints them; the
   backend sets values by ID internally, titles are a lookup layer).
