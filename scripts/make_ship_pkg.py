@@ -49,6 +49,11 @@ ARTIFACTS = {
     os.path.join("plugins", "HeddleRack.vst3"):
         os.path.join(BUILD, "host", "heddle_rack", "heddle_rack_plugin_artefacts",
                     "RelWithDebInfo", "VST3", "HeddleRack.vst3"),
+    os.path.join("plugins", "HeddleInstrument.vst3"):
+        os.path.join(BUILD, "host", "heddle_instrument", "heddle_instrument_plugin_artefacts",
+                    "RelWithDebInfo", "VST3", "HeddleInstrument.vst3"),
+    os.path.join("bin", "morph_remote.py"):
+        os.path.join(REPO, "scripts", "morph_remote.py"),
     os.path.join("plugins", "HeddleSmokePlugin.vst3"):
         os.path.join(BUILD, "host", "test_plugin", "heddle_smoke_plugin_artefacts",
                     "RelWithDebInfo", "VST3", "HeddleSmokePlugin.vst3"),
@@ -166,8 +171,10 @@ def main():
             print("  " + s, file=sys.stderr)
         r = subprocess.run([CMAKE, "--build", BUILD, "--config", "RelWithDebInfo",
                             "--target", "heddle-host", "heddle-render",
-                            "heddle-proxy", "heddle_loader", "--", "-m"],
-                           capture_output=True, text=True)
+                            "heddle-proxy", "heddle_loader",
+                            "heddle_control_plugin_VST3", "heddle_rack_plugin_VST3",
+                            "heddle_instrument_plugin_VST3", "--", "-m"],
+                            capture_output=True, text=True)
         if r.returncode != 0:
             print((r.stdout or "")[-2000:], file=sys.stderr)
             print((r.stderr or "")[-2000:], file=sys.stderr)
@@ -230,6 +237,7 @@ def main():
     for dest_rel, target in {
         os.path.join("plugins", "HeddleControl.vst3"): "heddle_control_plugin_VST3",
         os.path.join("plugins", "HeddleRack.vst3"): "heddle_rack_plugin_VST3",
+        os.path.join("plugins", "HeddleInstrument.vst3"): "heddle_instrument_plugin_VST3",
         os.path.join("plugins", "HeddleSmokePlugin.vst3"): "heddle_smoke_plugin_VST3",
     }.items():
         got = pe_file_version(ARTIFACTS[dest_rel])

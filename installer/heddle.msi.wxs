@@ -11,7 +11,7 @@
         the machine-wide VST3 discovery folder). The user can browse/type any existing
         VST3 location (e.g. their DAW's Plugins\VST3). NOTE: for 32-bit-only DAWs use a
         path inside "Program Files (x86)", since they only scan their own half.
-        HeddleControl.vst3\, HeddleSmokePlugin.vst3\, HeddleRack.vst3\, HeddleProbeAudio.vst3\
+        HeddleControl.vst3\, HeddleSmokePlugin.vst3\, HeddleRack.vst3\, HeddleProbeAudio.vst3\, HeddleInstrument.vst3\
 
   The standard WixUI_InstallDir reference only has ONE directory field, so the
   install flow is extended: a second dialog (HeddleInstallDirDlg, a NEW Id - the
@@ -294,6 +294,7 @@
             <File Id="fLicense" Source="$(var.HEDDLE_SRC)\LICENSE"
                   KeyPath="yes" Checksum="yes"/>
             <File Id="fReadme" Source="$(var.HEDDLE_SRC)\README.txt"/>
+            <File Id="fMorphRemote" Source="$(var.HEDDLE_SRC)\bin\morph_remote.py"/>
             <RemoveFolder Id="CleanBinDir" Directory="BINDIR" On="uninstall"/>
           </Component>
 
@@ -412,6 +413,17 @@
                 </Directory>
               </Directory>
             </Directory>
+            <Directory Id="VST3INSTR" Name="HeddleInstrument.vst3">
+              <Directory Id="VST3INSTRC" Name="Contents">
+                <Directory Id="VST3INSTRW" Name="x86_64-win">
+                  <Component Id="cmpInstrumentVst" Guid="27CCFDC2-EFE5-4DEF-9866-56356ABDDE2B">
+                    <File Source="$(var.HEDDLE_SRC)\plugins\HeddleInstrument.vst3\Contents\x86_64-win\HeddleInstrument.vst3"
+                          KeyPath="yes" Checksum="yes"/>
+                    <RemoveFolder Id="CleanVst3Instr" Directory="VST3INSTR" On="uninstall"/>
+                  </Component>
+                </Directory>
+              </Directory>
+            </Directory>
           </Directory>
         </Directory>
       </Directory>
@@ -456,6 +468,7 @@
         <ComponentRef Id="cmpSmokeVst"/>
         <ComponentRef Id="cmpBridgeVst"/>
         <ComponentRef Id="cmpProbeVst"/>
+        <ComponentRef Id="cmpInstrumentVst"/>
       </Feature>
       <Feature Id="FeatureMenu" Title="Start menu links" Level="1">
         <ComponentRef Id="cmpMenu"/>
