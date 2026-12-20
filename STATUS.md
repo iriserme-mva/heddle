@@ -30,6 +30,11 @@ current after every session** — last section first.
   volume compensation (ungated K-weighted loudness, exact
   mo_loudness biquad port; per-dim sensitivities + trim prediction).
   n=120, step 0.05, 4 workers, seed evaluated as incumbent first.
+  **RESULT: best 12.4520 < champion 12.6935; cloud 120, rejected 0**
+  (boundary never fired - the neighborhood is entirely in-style);
+  loudness-hot axes = eq Band 3 Gain/Freq (+0.83/+0.62 LU per theta
+  unit); trim prediction -0.02 dB (walk loudness-neutral). A/B + PCA
+  map delivered (reports/x2_walk_tdr_v1/).
 - Push queue: e754715, 85888c2, 6fd84fa, 6fa8c73 all pushed (178a0b5).
 
 ## Track D scoped + USAGE.md gap fixed (watchdog resume, 2026-12-20)

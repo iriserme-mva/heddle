@@ -15,6 +15,25 @@ then .plot-venv python scripts/manifold_viewer.py --features
 risers_aug_feats.json --manifest
 match_assets/reports/augment_cloud_v1/CLOUD_MANIFEST.json --mark
 chain_036_v0 --out manifold_risers_aug.png.
+- **X2 v1 RESULT (2026-12-20, scripts/x2_walk.py on the v4 champion
+  seed):** 120/120 proposals rendered+scored, cloud=120, **rejected=0**
+  (boundary 24.249 never fired - at step 0.05 the champion's neighborhood
+  is entirely in-style; cloud max 21.57 approached it). Greedy walk
+  improved the champion: best **12.4520** (prop039) vs seed 12.6935
+  (-1.9%); cloud cost min/med/max = 12.4520/14.0494/21.5682. Learned
+  volume compensation (ungated K-weighted loudness, exact mo_loudness
+  biquads): loudness-hot axes = eq Band 3 Gain +0.83, Band 3 Freq +0.62,
+  Band 4 Gain +0.34, Band 1 Gain -0.33 LU per unit theta (the K-weighting
+  peak region dominates, as physics says); seed->best predicted dL =
+  +0.02 LU -> trim -0.02 dB (the walk stayed loudness-neutral - the
+  compensation mechanism measures, correction near zero). theta moves of
+  the best: comp Ratio +0.105, Release +0.086, Threshold -0.049; eq B4
+  Gain +0.045, B2 Freq -0.042. A/B x2_walk_compare.mp3 (target|raw|
+  seed|walk-best) + walk_map.png (PCA2 of cloud deltas, cost-colored)
+  delivered. Caveat: measured with eval-gap 0 (same conditions as the
+  original v4 run; the s2 replication suggests a +0.41 gap-shift on
+  finals - same-conditions comparison 12.4520 vs 12.6935 is apples-to-
+  apples).
 Family integration: **docs/MATCH_FAMILY.md** - shared substrate (F1-F4 core,
 E1-E4 engines), what changes after integration, build order, risk register.
 
