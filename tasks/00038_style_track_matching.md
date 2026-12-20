@@ -209,6 +209,32 @@ family's drier central tendency. Wrong tool family, correctly executed.
   matched.json there (and clobbering the tracked 00042 verdict
   artifact); style_run_v4.py now sets cwd=OUTDIR, s2's report is
   salvaged as mp4_tdr_s2_report.md, artifact restored from 4d77454.
+- **v4 REPLICATION s101 + ACCIDENTAL BUDGET STUDY (completed 18:32):**
+  `--seeds` is a COUNT of CMA restarts (s2 confirmed: 2 x 600 = 1200),
+  so the "s101" relaunch ran 101 restarts x 100 evals = **10,100 evals
+  (8.4x budget, 3.3 h)**. Initial 17.9001 bit-identical (theta0
+  determinism confirmed x3); final **12.6621** (best seed 84).
+  Per-seed stats (n=101): min 12.6621 / p25 14.5172 / med 18.2932 /
+  p75 21.4166 / max 36.1019; 44/101 inside style-core (<=16.5792),
+  85/101 inside the boundary (<=24.249). Findings: (1) the front-loaded
+  budget curve REPLICATES on this chain family - 8.4x budget bought
+  only -0.25% (12.6935 -> 12.6621); (2) a single 1200-eval run already
+  lands near the best-of-101 floor (top-5: 12.6621/12.7318/12.7898/
+  13.2289/13.2870); (3) the X2 local walk (121 evals from the champion)
+  reached **12.4520 - BELOW the 10,100-eval multi-restart best**: local
+  exploration around a learned seed beat blind restarts at ~1/84th the
+  cost. Direct support for the R6 manifold premise.
+- **REPLICATION VERDICT (methodology-corrected per the watchdog 18:00
+  watch marker):** s101 is a RESTART-SPREAD SWEEP (101x100), NOT a
+  like-for-like replication - its 12.6621 must not be compared directly
+  against the 1200-eval 12.6935 (budget+structure asymmetry; the
+  budget-curve reading above stays valid as a curve point). theta0
+  initial bit-identical (17.9001) in every run - determinism confirmed
+  x3. s2 (same 1200/2 budget, gap 2.0): 13.1006, inside style-core.
+  PROTOCOL-MATCHED REPLICATION (original structure: 1200 total / 2
+  restarts, gap 0, fresh --rng-seed 202) LAUNCHED ~18:50 ->
+  reports/style_mindpalace/repl202/; its final is the clean replication
+  number for 12.6935.
 - Backlog (small): --params "slot:#ID" passthrough for title-less params
   (VST3 param IDs are stable ints - the proxy dump prints them; the
   backend sets values by ID internally, titles are a lookup layer).

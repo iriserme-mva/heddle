@@ -46,6 +46,9 @@ BASE = [
     "--warmup-sec", "0.5",
 ]
 
+# NOTE: --seeds is a COUNT of CMA restarts (each gets max-evals/seeds
+# evals), NOT a seed value - "s101" below therefore ran 101 x 100 =
+# 10,100 evals (a useful accidental budget study; see tasks/00038).
 RUNS = [("mp4_tdr_s2", "2"), ("mp4_tdr_s101", "101")]
 
 
