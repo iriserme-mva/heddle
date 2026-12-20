@@ -1,7 +1,8 @@
 # 00037 — Hum-to-sound: creative proposals from a hummed gesture
 
-Status: PLANNED (design discussion with user 2026-12-15; the family's
-creative capstone; awaiting GO).
+Status: PLANNED - v1 slice H1 scoped 2026-12-20 (watchdog resume);
+design discussion with user 2026-12-15; the family's creative capstone;
+implementation awaits attended GO.
 Family: docs/MATCH_FAMILY.md (00033/34/35/36 substrate).
 
 ## Concept (user's words, paraphrased)
@@ -107,3 +108,36 @@ parameter space, directly.
 - File-based hum capture first (DAW-recorded take): CONFIRMED.
 - Bass mapping first: CONFIRMED.
 - One mapping rule per axis direction, user-tunable constants: CONFIRMED.
+
+## v1 slice H1 scoped (2026-12-20, watchdog resume of the dropped turn)
+
+Status line updated to: PLANNED - v1 slice H1 scoped, implementation
+not started (attended session; no formal GO yet).
+
+**H1 = capture-in + contour extraction + report** ("what the hum
+says"), the only slice that does NOT need 00036's axes:
+
+1. **core/: YIN-class pitch tracker** - `core/include/heddle/yin.hpp` +
+   `core/src/yin.cpp`: difference function d(tau), CMNDC, absolute
+   threshold (default 0.1), parabolic interpolation; f0 search clamp
+   (default 50-2000 Hz, hum lives 80-400); frame 2048 / hop 512
+   configurable. Deterministic, no new deps.
+2. **core/tests/test_yin.cpp** - synthetic glides per the task's own
+   pitch: steady sine 220 Hz -> f0 within 1%; glide 100->400 Hz ->
+   monotone track, max err < 2%; +-3% vibrato -> tracked; silence ->
+   no detection (-1). Register in the core test list (pattern:
+   test_mo_density).
+3. **Report script** `scripts/hum_report.py` (IN REPO): WAV in (stdlib
+   `wave` + numpy - no new deps; native rate, or documented linear
+   resample to 22050) -> f0 contour (median/range/glide direction),
+   RMS envelope, RELATIVE spectral tilt/centroid trajectory (never
+   absolute hum spectrum - the scientific trap above) -> markdown
+   report.
+4. **Acceptance**: yin tests green in the core suite; report runs on a
+   real hum recording (user provides - DAW-take file, CONFIRMED
+   default); no absolute-spectrum numbers anywhere in the output.
+
+NOT in H1 (documented as planned): H2 mappings (character -> axis
+positions, contour -> curves) need 00036's calibrated direction basis
+(gated on D1 -> X1-X3); H3 island selection needs the manifold; H4
+refinement loop deferred with R3.

@@ -1,7 +1,8 @@
 # 00036 — Genre-valid parameter manifold → 6-axis producer macro surface
 
-Status: PLANNED (design discussion with user 2026-12-15; "last example"
-of the 00033/34/35/36 family; awaiting GO).
+Status: PLANNED - v1 slice D1 scoped 2026-12-20 (watchdog resume);
+design discussion with user 2026-12-15; "last example" of the
+00033/34/35/36 family; implementation awaits attended GO.
 Family integration: **docs/MATCH_FAMILY.md** - shared substrate (F1-F4 core,
 E1-E4 engines), what changes after integration, build order, risk register.
 
@@ -246,3 +247,52 @@ the X2 sampler are unchanged - they all feed or bound this one equation.
   sounds and morph states; walk provenance recorded.
 - STILL OPEN (gates X1/sampler only): genre corpus - which genre, where
   the tracks come from (user's call).
+
+## v1 slice D1 scoped (2026-12-20, watchdog resume of the dropped turn)
+
+Status line updated to: PLANNED - v1 slice D1 scoped, implementation
+not started (MSVC build slice -> attended session; no formal GO yet).
+
+**D1 = manifold viewer diagnostic** - see what the production density
+model sees, using 00047's existing artifacts (no new renders, no X1/X2
+dependency): PCA 2D of the 102-point risers_aug space in the SAME
+z-scored feature space the density model uses.
+
+Steps (machine-executable):
+
+1. **match.cpp dump flag** (only product change; diagnostic-only):
+   - args struct (anchor: `int featureMode = 0;`): add
+     `std::string dumpFeatures;`
+   - arg parsing (anchor: `if (fv == "v0") a.featureMode = 0;` chain):
+     add `--dump-features <out.json>` branch (requires --folder).
+   - folder block (anchor: the `heddle-match: folder '%s': %d file(s)
+     used` printf, after `feats`/`folderUsed` are final): `folderUsed[i]`
+     <-> `feats[i]` are PARALLEL (the `fMax <= fMin` skip `continue`s
+     before both pushes - verified in source). Write JSON
+     `{"featureMode": N, "k": K, "sourceFolder": ..., "points":
+     [{"name": ..., "features": [...]}]}`, then exit 0 (dump mode needs
+     no chain/render).
+2. **Build** heddle-match (JUCE target -> MSVC recipe per skill:
+   Enter-VsDevShell 05b31e49 -Arch amd64; warm dir: build-msvc-perf2,
+   last heddle-match.exe 2026-12-20 10:23 - ninja incremental; tee log
+   to logs/build.log).
+3. **Dump**: `heddle-match --folder
+   D:/Hermes/MV/scratch/match_assets/families/risers_aug --features v2
+   --dump-features <scratch>/risers_aug_feats.json` -> expect 102
+   points (37 family + 65 cloud; CLOUD_MANIFEST.json labels chain_*).
+4. **Viewer**: `scripts/manifold_viewer.py` (IN REPO - scratch prunes
+   ~24h idle): numpy PCA (SVD) -> 2D; matplotlib Agg; family vs cloud
+   colors from CLOUD_MANIFEST; `--mark <name>` highlights the champion
+   (dexed5 seed101 export); `--out <png>`. Env:
+   D:/Hermes/MV/scratch/.plot-venv (numpy 2.5.4 + matplotlib 3.11.2
+   verified present 2026-12-20).
+5. **Acceptance**: PNG shows 102 points, cloud cluster around the
+   champion visible, family spread legible; viewer script committed
+   (code-only policy: the dump JSON stays in scratch - data, not code);
+   regeneration command recorded here.
+6. Docs: STATUS entry + this doc's Status line.
+
+NOT in D1 (documented as planned, not built): the real X1-X4 pipeline
+(genre corpus, multi-seed validity walks, island clustering, live
+surface) - D1 is the diagnostic that validates the feature-space view
+before that investment. Open questions 1-8 above still gate X1.

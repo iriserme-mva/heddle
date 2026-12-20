@@ -3,6 +3,28 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## Track D scoped + USAGE.md gap fixed (watchdog resume, 2026-12-20)
+
+- 🔨 **Watchdog resumed the dropped turn** (workstate stale 12 min at
+  11:00; the turn had dropped immediately after writing the workstate —
+  the 0.1.46 ship/mail + 00047 + 00038 work was already committed).
+  Resumed to a safe checkpoint:
+- **docs/USAGE.md committed**: the 0.1.46 release commit `e1b02c8` AND
+  the STATUS entry below cite it, but the file was never added to the
+  index (untracked since 10:19) — the gap is now closed; content
+  verified complete (116 lines, usage guide 0.1.46).
+- **Track D scoped, not started** (next queue item): 00036 v1 = slice
+  D1 manifold viewer diagnostic (`--dump-features` flag on heddle-match
+  + PCA viewer over the 102-point risers_aug z-space; full
+  machine-executable recipe + acceptance in the task doc); 00037 v1 =
+  slice H1 hum report (YIN tracker in core/ + synthetic-glide tests +
+  contour/envelope/relative-feature report; spec in the task doc).
+  Both are attended-session work (MSVC build slice; docs say awaiting
+  GO — no formal GO given yet).
+- **PUSH PENDING** (cron cannot push; an attended turn pushes):
+  `b2b21f4` (00047+STATUS) + `9e21904` + `e9a40b2` (00038 x2) + this
+  resume commit (USAGE.md + slice scoping + this entry).
+
 ## 00045 follow-up: morph remote DELIVERED; 00042 verdict docs (2026-12-18)
 
 - 🔨 **Watchdog resumed the dropped turn** (workstate stale 20 min at
