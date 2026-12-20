@@ -52,6 +52,22 @@ chain_036_v0 --out manifold_risers_aug.png.
   cloud - walk from the compass basin (repl202) and cma basin
   (repl202cma) theta exports, union with the original-basin walk, then
   re-cluster; three distinct near-core basins already observed (00038).
+- **X3 v1.5 methodology upgrade (2026-12-20, user guidance):** clustering
+  moved OFF any 2-D PCA shadow - scripts/x3_clusters.py clusters in the
+  standardized theta14 space AND a UMAP(10) embedding (umap-learn 0.6.1
+  installed in .plot-venv via uv+ensurepip, python 3.14.7); per-cluster
+  axis counts from LOCAL INTRINSIC DIMENSION (KNN-MLE
+  d_i = 1/mean_j log(r_k/r_j), k=10; per-cluster 76th percentile,
+  10x-sample-rule cap); sample-size audit per cluster; --walk-multi
+  union mode for the multi-basin cloud. Single-cloud result: theta14
+  silhouette -0.017 AND UMAP silhouette -0.017 - the continuous-manifold
+  negative result is SPACE-ROBUST, not a projection artifact.
+  Local-dim surprise: p76 = 9.95 / 12.17 (clusters 0/1) - the explored
+  neighborhood is nearly FULL-dimensional (10-12 of 14 axes), so the
+  capped 4/7-axis laws are deliberately conservative compressions;
+  n-per-local-dim = 4.1 / 6.5 - the union cloud (360 pts) is what makes
+  per-cluster laws statistically meaningful. 2-D projections are
+  viewing-only, per guidance.
 Family integration: **docs/MATCH_FAMILY.md** - shared substrate (F1-F4 core,
 E1-E4 engines), what changes after integration, build order, risk register.
 
