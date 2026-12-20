@@ -3,6 +3,35 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## v4 style match SUCCESS; D1 manifold viewer; H1 hum report; X2 v1 launched (2026-12-20)
+
+- **00038 v4: SUCCESS on every pre-registration.** TDR Kotelnikov+Nova
+  (14 dims, processor-only typed slots, factory start) on held-out
+  mp_source10 vs the 7-excerpt style family: initial 17.9001 (61.90th
+  pct, inside spread) -> final **12.6935 = 9.52nd percentile** (below
+  the 16.5792 style-core line), -29.1%. FIRST FX-tool-family style
+  match on held-out material. A/B: reports/style_mindpalace/
+  mp4_compare.mp3 (target|raw|initial|best). Gap-corrected replication
+  in flight (proc_644e9baaadd8, --eval-gap-sec 2.0). Budget note:
+  --seeds SPLITS --max-evals (1200 total, 600/seed), not 2x1200.
+  Correction: the original run completed 15:21 - an earlier "died
+  silently" call came from a truncated tasklist check (head -6).
+- **00036 D1 SHIPPED**: --dump-features (folder-only gate, 44.1k rate
+  default) + scripts/manifold_viewer.py PCA; risers_aug = 102 pts x 208
+  dims; PC1 39.5% / PC2 10.9%; family-vs-cloud PNG delivered.
+- **00037 H1 code-complete**: YIN pitch tracker in core/ (CMNDC from
+  tau=1, threshold-dip unvoiced, energy gate; suite 181/181, 4570
+  assertions) + scripts/hum_report.py (numpy mirror; 16-bit dtype bug
+  fixed; demo verified 169/169 voiced, f0 149.9 Hz on a 120->180 Hz
+  glide, clarity 1.00). Real-hum acceptance awaits a user recording.
+- **X2 v1 LAUNCHED** (R6 first executable slice): scripts/x2_walk.py -
+  musicality-bounded local walk around the v4 champion theta (boundary
+  = family calibration max 24.249, rejection default-on) + learned
+  volume compensation (ungated K-weighted loudness, exact
+  mo_loudness biquad port; per-dim sensitivities + trim prediction).
+  n=120, step 0.05, 4 workers, seed evaluated as incumbent first.
+- Push queue: e754715, 85888c2, 6fd84fa, 6fa8c73 all pushed (178a0b5).
+
 ## Track D scoped + USAGE.md gap fixed (watchdog resume, 2026-12-20)
 
 - 🔨 **Watchdog resumed the dropped turn** (workstate stale 12 min at
