@@ -1,6 +1,14 @@
 # 00046 — HeddleInstrument: the instrument plugin form
 
-Status: **PROPOSAL + design (2026-12-18)**. Next big build after 00045.
+Status: **IMPLEMENTED 2026-12-18 - build clean** (`host/heddle_instrument/`,
+target `heddle_instrument_plugin_VST3`, VERSION 0.1.46). Clone of the rack
+with the three instrument-form deltas: output-only bus layout (no audio
+input -> DAWs list it under instruments), `acceptsMidi()=true` (DAW notes
+relay via the 00041 broadcast-OSC path), ringIn fed with silence (no input
+bus; FX-first chains get silence, never output-buffer garbage). Binary
+identity verified (HeddleInstrument + com.heddle.instrument strings).
+Runtime instrument-classification + playability = user DAW field test
+(0.1.46 ship). Design below stands as built.
 Design rooted in the 00044 plugin-forms section (user co-designed: audio
 processor / instrument / host — same chain engine, different front door,
 both host arbitrary further VSTs) and the user's runtime ask (msg 28504:

@@ -42,6 +42,7 @@ add_subdirectory(test_plugin)
 add_subdirectory(probe_plugin)
 add_subdirectory(heddle_rack)
 add_subdirectory(heddle_control)
+add_subdirectory(heddle_instrument)
 
 # ---- smoke CLI -------------------------------------------------------------
 add_executable(heddle_smoke
