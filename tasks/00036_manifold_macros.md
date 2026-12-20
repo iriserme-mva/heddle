@@ -1,8 +1,20 @@
 # 00036 — Genre-valid parameter manifold → 6-axis producer macro surface
 
-Status: PLANNED - v1 slice D1 scoped 2026-12-20 (watchdog resume);
-design discussion with user 2026-12-15; "last example" of the
-00033/34/35/36 family; implementation awaits attended GO.
+Status: **D1 SHIPPED 2026-12-20** (viewer diagnostic live; R6 amendments
+below; X2-X4 remain designed-not-built). Design discussion 2026-12-15;
+"last example" of the 00033/34/35/36 family.
+
+D1 result (2026-12-20): --dump-features (Release build; folder-only gate,
+44.1k rate default) dumped risers_aug = **102 points x 208 dims** (v3,
+k=5, 303.1 s audio, 1 file skipped); manifold_viewer.py PCA: PC1 39.5% +
+PC2 10.9% (cum 50.4%), family 37 vs cloud 65 colored, champion marked.
+Artifacts: scratch/risers_aug_feats.json + scratch/manifold_risers_aug.png.
+Regenerate: Release heddle-match.exe --folder
+.../families/risers_aug --features v3 --dump-features risers_aug_feats.json
+then .plot-venv python scripts/manifold_viewer.py --features
+risers_aug_feats.json --manifest
+match_assets/reports/augment_cloud_v1/CLOUD_MANIFEST.json --mark
+chain_036_v0 --out manifold_risers_aug.png.
 Family integration: **docs/MATCH_FAMILY.md** - shared substrate (F1-F4 core,
 E1-E4 engines), what changes after integration, build order, risk register.
 
