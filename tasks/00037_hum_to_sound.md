@@ -1,8 +1,13 @@
 # 00037 — Hum-to-sound: creative proposals from a hummed gesture
 
-Status: PLANNED - v1 slice H1 scoped 2026-12-20 (watchdog resume);
-design discussion with user 2026-12-15; the family's creative capstone;
-implementation awaits attended GO.
+Status: **H1 CODE COMPLETE 2026-12-20** - YIN tracker core/ (yin.hpp/
+yin.cpp, deterministic, no deps; tests: steady sine within 1%, glide
+100->400 monotone <2%, +-3% vibrato tracked, silence -> -1; suite
+181/181, 4570 assertions) + scripts/hum_report.py (numpy mirror of the
+core algorithm; 16-bit dtype bug fixed same-day; demo verified: 169/169
+voiced, median f0 149.9 Hz on a 120->180 Hz glide, rising, clarity 1.00).
+REMAINS: real-hum acceptance (needs a user recording). Design discussion
+2026-12-15; the family's creative capstone.
 Family: docs/MATCH_FAMILY.md (00033/34/35/36 substrate).
 
 ## Concept (user's words, paraphrased)

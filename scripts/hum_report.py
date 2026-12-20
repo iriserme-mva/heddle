@@ -36,7 +36,8 @@ def read_wav_mono(path):
         raw = w.readframes(nf)
     a = np.frombuffer(raw, dtype=np.uint8)
     if sw == 2:
-        x = a.astype(np.int16).astype(np.float64) / 32768.0
+        # reinterpret as 16-bit LE pairs - NOT a per-byte widening cast
+        x = np.frombuffer(raw, dtype="<i2").astype(np.float64) / 32768.0
     elif sw == 3:
         b = a.reshape(-1, 3).astype(np.int32)
         v = b[:, 0] | (b[:, 1] << 8) | (b[:, 2] << 16)

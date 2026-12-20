@@ -163,6 +163,16 @@ family's drier central tendency. Wrong tool family, correctly executed.
   (comp+eq, processor-only typed slots, factory params, 14 dims managed)
   x held-out source x 9-excerpt family, 2x1200 evals -> mp4_tdr.*.
   The "acquisition wall" was a search bug, not a wall.
+- **v4 RELAUNCH (2026-12-20 ~15:45):** the original launch died silently
+  (no process, no artifacts, no completion notification) and its scratch
+  script was lost to the 24h pruner. Reconstructed as
+  scripts/style_run_v4.py (repo, not scratch - lesson in the script
+  header): same design PLUS --eval-gap-sec 2.0 (release-tail fix; TDR
+  comps have moderate memory) and both seeds in parallel (seats free).
+  Managed 14 dims confirmed from the theta0 export: comp 6 (Ratio /
+  Threshold / Attack / Release RMS / Makeup / Soft Knee) + eq 8
+  (Band 1-4 Gain / Frequency); Band Active left binary-factory.
+  Pre-registrations unchanged. Outputs mp4_tdr_s2.* / mp4_tdr_s101.*
 - Backlog (small): --params "slot:#ID" passthrough for title-less params
   (VST3 param IDs are stable ints - the proxy dump prints them; the
   backend sets values by ID internally, titles are a lookup layer).
