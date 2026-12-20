@@ -153,3 +153,18 @@ family's drier central tendency. Wrong tool family, correctly executed.
   ~1 min): grab TDR Nova "Windows (No Installer)" from the Tokyo Dawn
   site -> drop in match_assets/plugins -> LICENSES.md entry -> v4 runs
   with Nova's named EQ/dynamic dims per the spec above.
+- **CORRECTION + REOPEN (2026-12-20, user caught my search error):** the
+  TDR plugins were ON THIS HOST ALL ALONG - match_assets/vst/ (sibling of
+  plugins/, missed by my earlier find): "TDR Kotelnikov (no installer)" +
+  "TDR Nova (no installer)" portable VST3s (zip + extracted). Prior theta0
+  exports (chain_tdr_test2_theta0.json) carry their exact param titles
+  (comp: Ratio/Threshold/Attack/Release RMS/Makeup/Soft Knee; eq: Band
+  1-4 Gain/Frequency/Active). v4 LAUNCHED: chain_tdr_style.json
+  (comp+eq, processor-only typed slots, factory params, 14 dims managed)
+  x held-out source x 9-excerpt family, 2x1200 evals -> mp4_tdr.*.
+  The "acquisition wall" was a search bug, not a wall.
+- Backlog (small): --params "slot:#ID" passthrough for title-less params
+  (VST3 param IDs are stable ints - the proxy dump prints them; the
+  backend sets values by ID internally, titles are a lookup layer).
+  Not needed for TDR; useful for Surge-FX-style surfaces IF their
+  unnamed dims ever gain semantics (blind dims stay unmanaged regardless).
