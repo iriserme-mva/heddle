@@ -34,6 +34,24 @@ chain_036_v0 --out manifold_risers_aug.png.
   original v4 run; the s2 replication suggests a +0.41 gap-shift on
   finals - same-conditions comparison 12.4520 vs 12.6935 is apples-to-
   apples).
+- **X3 v1 RESULT (2026-12-20, scripts/x3_islands.py over the X2 cloud):**
+  k-means + silhouette over the 120-point walk cloud: **silhouette
+  negative for every k=2..5 (-0.017..-0.043) - the cloud is ONE
+  CONTINUOUS manifold region, not discrete islands.** Honest negative
+  result: per-island decomposition is not structure here; the k=2 split
+  (41/79) is kept only as a control-law decomposition. Truncated control
+  laws are faithful: island 0 = 4 axes (95% var), recon err mean 0.031 /
+  max 0.057; island 1 = 7 axes, 0.028 / 0.049 (theta units).
+  PER-ISLAND LOUDNESS SIGNATURES DIFFER (the R6 argument for per-island
+  compensation): island 1 B3 Gain +1.01 LU/unit (~2x the pooled +0.83),
+  B3 Freq +0.68, B4 Gain +0.45; island 0 B1 Freq -0.72, B3 Gain +0.57,
+  B1 Gain -0.40 - pooling masks island-specific sensitivities. Artifact
+  x3_islands.json = machine-readable control law for X4/host
+  ("theta = seed + center_d + (z * std) @ V, |z| <= 2 in-style by
+  construction"). X3 v2 (queued, cheap): real islands need a MULTI-BASIN
+  cloud - walk from the compass basin (repl202) and cma basin
+  (repl202cma) theta exports, union with the original-basin walk, then
+  re-cluster; three distinct near-core basins already observed (00038).
 Family integration: **docs/MATCH_FAMILY.md** - shared substrate (F1-F4 core,
 E1-E4 engines), what changes after integration, build order, risk register.
 
