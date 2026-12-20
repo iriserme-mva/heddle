@@ -3,6 +3,28 @@
 Updated by whoever works on the project (human or agent). **Keep this file
 current after every session** — last section first.
 
+## X3 v2 COMPLETE; watchdog resume cleared stale workstate (2026-12-20)
+
+- 🔨 **Watchdog resumed the dropped turn** (workstate stale 23 min at
+  22:20; the turn had finished X3 v2 + the doc-dedup commit `de62395`
+  at 21:57 and dropped before push/workstate-clear). Resume verified:
+  tree clean, all walk runs (x2_walk_{tdr,compass,cma}_v1) + union
+  clustering have complete artifacts in reports/ (last writes
+  21:54-21:56), no stray match processes. Workstate cleared.
+- **X3 v2 results** (full record in tasks/00036): 360-pt multi-basin
+  union; k=2 = compass basin alone (n=120) vs tdr+cma merged (n=240);
+  silhouette -0.006 BOTH spaces = shallow connected basins (continuity
+  verdict refined, not overturned); NEW CHAMPION **11.5313** (cma-basin
+  walk prop070; lineage 12.6935 -> 11.8642 -> 11.5313); per-cluster
+  laws statistically meaningful (n/axis 26.7/13.3, recon <=0.059);
+  per-island loudness laws DIVERGE (island0 B3 Gain +0.73 vs compass
+  B2 Gain -0.26 dominant) -> a pooled trim would mis-trim the compass
+  basin by design: R6 per-cluster compensation validated on real basins.
+- **Next queue** (attended): X3 host-side trim integration (apply the
+  per-cluster law at render time), then H2 (00037), 00042.
+- **PUSH PENDING** (cron cannot push; an attended turn pushes):
+  `de62395` (00036 dedup) + this entry.
+
 ## v4 style match SUCCESS; D1 manifold viewer; H1 hum report; X2 v1 launched (2026-12-20)
 
 - **00038 v4: SUCCESS on every pre-registration.** TDR Kotelnikov+Nova
