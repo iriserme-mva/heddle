@@ -29,6 +29,7 @@ add_library(heddle_core STATIC
     core/src/mo_cma.cpp
     core/src/mo_density.cpp
     core/src/mo_model.cpp
+    core/src/yin.cpp
 )
 set_target_properties(heddle_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(heddle_core PUBLIC
@@ -62,6 +63,7 @@ add_executable(heddle_core_tests
   core/tests/test_mo_density.cpp
   core/tests/test_mo_model.cpp
   core/tests/test_mo_morph.cpp
+  core/tests/test_yin.cpp
 )
 target_link_libraries(heddle_core_tests PRIVATE heddle_core)
 target_include_directories(heddle_core_tests PRIVATE third_party/doctest)
