@@ -141,6 +141,7 @@ struct Args {
     unsigned rngSeed = 20261215u;
     int rankSamples = 0;
     double cmaSigma0 = 0.25;
+    std::string dumpFeatures;  // 00036 D1: --dump-features <out.json> (folder feature dump, diagnostic)
     int densityK = 5;
     int featureMode = 0;       // --features: 0 = v0 (24-band mean spectrum),
                                // 2 = v2 (onset-aligned pooled + envelope +
@@ -242,6 +243,7 @@ int main(int argc, char** argv) {
             else if (fv == "v3") a.featureMode = 3;
             else { std::fprintf(stderr, "heddle-match: --features must be 'v0', 'v2' or 'v3'\n"); return 2; }
         }
+        else if (!std::strcmp(argv[i], "--dump-features")) a.dumpFeatures = next("--dump-features");
         else if (!std::strcmp(argv[i], "--explore")) a.exploreN = std::atoi(next("--explore"));
         else if (!std::strcmp(argv[i], "--explore-chains")) a.exploreChains = next("--explore-chains");
         else if (!std::strcmp(argv[i], "--explore-top")) a.exploreTop = std::atoi(next("--explore-top"));
@@ -594,6 +596,39 @@ int main(int argc, char** argv) {
                     a.folder.c_str(), (int)folderUsed.size(), (int)folderSkipped.size(),
                     folderRateMin, folderRateMax, folderSeconds, densityModel.k,
                     std::min(densityModel.k, (int)folderUsed.size()));
+
+        // 00036 D1: --dump-features - write the folder's feature matrix as
+        // JSON for scripts/manifold_viewer.py (diagnostic-only; no chain or
+        // renders needed). Points are PARALLEL to folderUsed (the skip
+        // continue happens before both pushes).
+        if (!a.dumpFeatures.empty()) {
+            std::ofstream df(a.dumpFeatures);
+            if (!df) {
+                std::fprintf(stderr, "heddle-match: cannot write '%s'\n", a.dumpFeatures.c_str());
+                return 2;
+            }
+            df << "{\n  \"featureMode\": " << a.featureMode
+               << ",\n  \"k\": " << densityModel.k
+               << ",\n  \"sourceFolder\": \"" << a.folder << "\",\n  \"points\": [\n";
+            for (size_t i = 0; i < folderUsed.size(); ++i) {
+                std::string nm;
+                for (char ch : folderUsed[i]) {           // JSON-escape backslashes/quotes
+                    if (ch == '\\' || ch == '"') nm += '\\';
+                    nm += ch;
+                }
+                df << "    {\"name\": \"" << nm << "\", \"features\": [";
+                for (size_t j = 0; j < feats[i].size(); ++j) {
+                    if (j) df << ", ";
+                    df << feats[i][j];
+                }
+                df << "]}" << (i + 1 < folderUsed.size() ? "," : "") << "\n";
+            }
+            df << "  ]\n}\n";
+            df.close();
+            std::printf("heddle-match: dumped %d feature vectors -> %s\n",
+                        (int)folderUsed.size(), a.dumpFeatures.c_str());
+            return 0;
+        }
     }
 
     // ---- chain setup (re-loadable: --explore swaps chain files) ---------------

@@ -296,3 +296,47 @@ NOT in D1 (documented as planned, not built): the real X1-X4 pipeline
 (genre corpus, multi-seed validity walks, island clustering, live
 surface) - D1 is the diagnostic that validates the feature-space view
 before that investment. Open questions 1-8 above still gate X1.
+
+## Revision R6 (user, 2026-12-20): musicality-defined neighborhood + learned volume compensation
+
+User feature request (verbatim): "As for manifold learning- add another
+feature: given current VSP Params set but user, explore their variation,
+learn to compensate for volume, map in reduced dimension, preventing very
+out-or-style areas by default. Neighbourhood is defined as becoming not
+really musical at all (very out of style)"
+
+Mapping onto the existing design (AMENDS X2/X3 semantics; no new X1/X4):
+
+1. **Explore from the user's CURRENT parameter set**: theta_0 = the live
+   user params is the walk CENTER (R5's control law already centers on
+   theta_0; R6 makes the live session's params the DEFAULT seed -
+   presets/factory/morph-states remain the wider seed mix per R7).
+2. **LEARNED volume compensation** (amends X3's "RMS-normalized renders"):
+   beyond per-render normalization, the walk FITS the loudness response
+   across the explored cloud: K-weighted loudness (BS.1770 core shipped
+   61907a9) ~ linear model in theta -> per-dimension sensitivities
+   d(L)/d(theta_i) reported per axis; the 00034 M2 trim can pre-compensate
+   the dominant direction; the calibration report flags loudness-hot axes.
+   Normalization stays the floor; the learned model is the report+trim
+   upgrade.
+3. **Musicality-defined neighborhood** (THE key semantic): the valid
+   region's boundary - X2's accept/reject test and R4's projection support
+   - is DEFINED by musicality collapse: "becoming not really musical at
+   all (very out of style)" = the rendered sample's density cost leaves
+   the reference family's own variation. Operational threshold = the
+   family calibration line every match report already prints (min /
+   median / max of pairwise distances): median = inside the style's core,
+   max = "still plausibly the style", beyond max = out-of-style. The
+   genre corpus (X1) IS the musicality reference, and 00038's content-class
+   law applies: the reference family must be content-comparable to the
+   renders (synth renders need a synth family for a meaningful musicality
+   test).
+4. **Preventing out-of-style areas BY DEFAULT** = R4's nearest-point
+   projection stays the default runtime constraint (commands outside the
+   valid support map to the closest valid point). R6 confirms default-on;
+   no opt-out in v1.
+
+D1 (viewer diagnostic) unaffected; R6's learned-compensation report is a
+D2+ viewer addition (loudness overlay on the PCA map - manifest/loudness
+columns make it a plotting-only change once X2 records loudness per
+sample).
