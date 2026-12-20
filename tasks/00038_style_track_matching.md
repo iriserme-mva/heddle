@@ -130,3 +130,26 @@ family's drier central tendency. Wrong tool family, correctly executed.
   documented research finding (pipeline + calibration + content-class law
   all proven; the FX-tool-family gap becomes the next asset-acquisition
   task, e.g. TDR Nova per earlier field tests).
+
+## v4 acquisition wall + CLOSURE (2026-12-20)
+
+- Surge XT Effects param dump: 62 params, ~60 UNNAMED ("-" titles) -
+  only "Output Width"/"Output Mix"/"Input Channel" usable; title-based
+  --params cannot target unnamed dims -> v4 via this plugin IMPOSSIBLE.
+- No TDR/Nova/EQ/comp VST3 on this host (match_assets/plugins = dexed,
+  dragonfly, surge only; no system VST3 dirs).
+- TDR Nova official page CONFIRMED to exist (Tokyo Dawn Records -
+  "Windows Installer / Windows (No Installer) / TDR Collector", free
+  donationware) but the search backend masks all result URLs and
+  web_extract is search-only here -> direct link unreachable without
+  domain guessing; skill rule (no wall-banging) applies -> STOP.
+- **00038 status: CLOSED as research finding (v1-v3).** Proven: full
+  acquire->family->match->calibrated-report->artifact pipeline on the
+  user's own track; meaningful calibration for the first time (v3
+  initial inside family spread); the CONTENT-CLASS LAW (synth render vs
+  full-mix family = structural wall; synth-family vs synth-render =
+  content-comparable, 2.35th pct); theta0-candidate safety net verified
+  in production (v3 converged AT theta0). Open thread (user-assisted,
+  ~1 min): grab TDR Nova "Windows (No Installer)" from the Tokyo Dawn
+  site -> drop in match_assets/plugins -> LICENSES.md entry -> v4 runs
+  with Nova's named EQ/dynamic dims per the spec above.
