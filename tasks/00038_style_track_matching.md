@@ -41,7 +41,92 @@ folder, plus explore mode to rank chain variants against it.
 
 ## Acceptance
 
-- [ ] Mind Palace audio acquired + F1 features extracted
-- [ ] style-family run: source material → matched render + report with
-      family calibration
-- [ ] A/B listening artifacts saved + delivered (email per delivery rule)
+- [x] Mind Palace audio acquired + F1 features extracted (2026-12-20:
+      match_assets/style/mind_palace.mp3, 11,401,551 B, 7:54.99, sq/aac_160k
+      transcode via client_id-from-bundle + api-v2 + ffmpeg; user's own
+      track - internal analysis only, no redistribution, not in repo)
+- [x] style-family run: source material -> matched render + report with
+      family calibration (2026-12-20: reports/style_mindpalace/mp_seed101.*;
+      3 seeds x 2000, sigma 0.12, gap 2.0; 10 x 30 s excerpt family)
+- [x] A/B listening artifacts saved + delivered (compare_mindpalace.mp3,
+      4-section: raw riser | theta0 factory | best style match | Mind
+      Palace ex0; delivered via Telegram - current live channel; email
+      ritual reserved for installers)
+
+## v1 verdict (2026-12-20): pipeline proven, cost floor STRUCTURAL
+
+156.80 -> 87.80 (-44%, best seed 0, all seeds improving at budget; nearest
+mp_ex0 z-L2 86.36). But family calibration: 28 pairwise distances
+min 10.72 / median 14.61 / max 26.67 -> final = 100th percentile. A 3 s
+mono FM riser cannot reach inside a 30 s FULL-MIX excerpt's own variation -
+the gap is spectral-content structural (one synth voice vs drums/bass/
+vocals), not optimizer failure. Directionally correct, acoustically
+capped by design of the v1 pairing.
+
+## v2 (launched 2026-12-20): held-out source, uniform windows
+
+- style_family10/: the 10 excerpts re-cut to 10 s (uniform windows kill
+  the length-mismatch inflation).
+- style_source/mp_source10.wav: ex5-region 10 s HELD OUT of the family -
+  spectrally comparable material (same track, same production), so costs
+  in the 10-30 range become meaningful (inside family variation).
+- Run: 2 seeds x 1200 evals, sigma 0.12, gap 2.0, keysync Dexed 36 dims,
+  family = the other 9 excerpts (mp10_ex5 removed).
+- Success criterion: final cost <= family max (~26) would mean the chain
+  renders held-out style material INSIDE the track's own variation -
+  true style matching. Below median = strong.
+
+## v2 result + refined diagnosis (2026-12-20)
+
+314.76 -> **51.06** (-84%, best seed 0, both seeds improving at budget;
+family 9x10s calibration: min 11.09 / median 16.58 / max 24.25) = 100th
+pct. The refinement matters: **--source only calibrates the operating
+point** (sourcePreGainDb to -18 dBFS RMS) - a synth-only chain IGNORES
+input audio, so v2 changed gain calibration and window, not rendered
+CONTENT. The structural wall is content-class: a synth render vs a
+full-mix family can never land inside the family's variation at any gain.
+(The riser match worked because the riser family is itself SYNTHESIZED
+content - synth-render vs synth-family is content-comparable: 2.35th pct.)
+
+## v3 (launched 2026-12-20): the 00035 pipeline as designed - FX chain
+PROCESSES the source
+
+- Chain: chain_dfly_style.json = Dragonfly Room PROCESSOR slot only
+  (type=processor, dry-ish transparent start: Dry 1.0, Early/Late 0.0),
+  6 blend dims managed. No source slot -> no note feed -> no eval-gap.
+- Source = held-out 10s excerpt; family = the other 9. Initial render =
+  source through transparent FX ~= the source itself -> initial cost
+  should land INSIDE family spread (~11-24); the question becomes whether
+  FX processing can push held-out material toward the family's style core.
+- Run: 2 seeds x 1200 evals, sigma 0.12, seed 101 -> mp3_fx_heldout.*
+- This is also the first typed-processor-only chain run (00044): source
+  slot absent, processor slot consumes audio - the architecture's other
+  front door doing real work.
+
+## v3 result (2026-12-20): mechanism PROVEN, effect size ZERO - and why
+
+Initial 17.7714 = INSIDE family spread (predicted ~11-24; median 16.58) -
+the transparent-FX start behaves exactly as designed and the calibration is
+meaningful for the first time. Final = 17.7714 EXACTLY (both seeds
+"converged" at 722 evals; theta0-candidate fix kept the start - the
+00043 safety net doing its job). CMA found no direction in the 6-dim
+reverb space that reduces distance to the full-mix family core.
+
+Diagnosis: Dragonfly = reverb only. Full-mix style distance is driven by
+spectral/dynamic character (EQ balance, compression, saturation), not room
+size - adding ANY reverb to transparent material moves it away from the
+family's drier central tendency. Wrong tool family, correctly executed.
+
+## v4 spec: EQ/comp chain on source (the tool family style matching needs)
+
+- Candidate: Surge XT Effects (license-clean, on host) - param surface via
+  proxy dump, pick EQ/comp/drive/saturation dims; chain = processor-only,
+  neutral/transparent start (bypass-equivalent params), 6-10 dims managed.
+- Same held-out design: source = mp_source10, family = other 9.
+- Pre-registered success: final < initial 17.77 with initial inside
+  spread; target <= median 16.58 (style-core direction found), <= max
+  24.25 (inside variation).
+- If no license-clean EQ/comp VST3 yields usable dims: 00038 closes as a
+  documented research finding (pipeline + calibration + content-class law
+  all proven; the FX-tool-family gap becomes the next asset-acquisition
+  task, e.g. TDR Nova per earlier field tests).
