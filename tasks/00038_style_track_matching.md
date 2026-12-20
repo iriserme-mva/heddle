@@ -1,9 +1,14 @@
 # 00038 — Style/track matching: reference track → parameter search → material in the reference's style
 
-Status: IN PROGRESS (asset-acquisition step; user directive 2026-12-15:
-"think of creative power you can get, eg make a track matching my style
-(soundcloud.com/anp_music/mind-palace), or match mine and yours then to
-greatest hist of next year ;)"). Vision logged as family R9.
+Status: **v4 SUCCESS (2026-12-20)** - every pre-registration met:
+initial 17.9001 (61.90th pct, inside spread) -> final 12.6935
+(9.52nd percentile, BELOW the 16.5792 style-core line), -29.1%. First
+FX-tool-family style match on a held-out source. Gap-corrected
+replication in flight (proc_644e9baaadd8, --eval-gap-sec 2.0).
+User directive 2026-12-15: "think of creative power you can get, eg
+make a track matching my style (soundcloud.com/anp_music/mind-palace),
+or match mine and yours then to greatest hist of next year ;)" - vision
+logged as family R9.
 
 ## Concept
 
@@ -173,6 +178,27 @@ family's drier central tendency. Wrong tool family, correctly executed.
   Threshold / Attack / Release RMS / Makeup / Soft Knee) + eq 8
   (Band 1-4 Gain / Frequency); Band Active left binary-factory.
   Pre-registrations unchanged. Outputs mp4_tdr_s2.* / mp4_tdr_s101.*
+- **v4 RESULT (2026-12-20 15:21, original run - SUCCESS on every
+  pre-registration):** initial 17.9001 (61.90th pct, inside the family
+  spread [11.0928-24.249]) -> final **12.6935 = 9.52nd percentile**,
+  -29.1%, below the style-core line (16.5792). Budget clarification:
+  --max-evals 1200 --seeds 2 = 1200 TOTAL (600/seed), not 2x1200;
+  per-seed finals 12.6935 / 12.8417, best seed 0 (budget spent).
+  Nearest family member mp10_ex0.wav (z-L2 24.056). FIRST FX-tool-family
+  style match on a held-out source: EQ+comp theta lands inside the
+  track's own variation near its core. Theta moves: Makeup 0.50->0.91,
+  Attack 0.39->0.91, Release RMS 0.52->0.12, Threshold 0->0.13, Ratio
+  0.5->0; eq gains up (B3 0.76, B1 0.69), B2 freq ->0.97.
+  CORRECTION to the relaunch note above: the original did NOT die - it
+  completed 15:21 while my process check was truncated (`tasklist |
+  head -6` showed six python lines before any heddle-match line) and my
+  artifact ls hit the scratch root instead of reports/style_mindpalace/.
+  The relaunch (proc_644e9baaadd8) continues as the gap-corrected
+  replication: the original report shows no eval-gap line, so it ran
+  without --eval-gap-sec; the relaunch adds 2.0 s.
+  A/B delivered: mp4_compare.mp3 (target | raw | initial(theta0) |
+  best; -18 dBFS sections; initial rendered via heddle-render on the
+  -9.0067 dB pre-gained source = match operating point).
 - Backlog (small): --params "slot:#ID" passthrough for title-less params
   (VST3 param IDs are stable ints - the proxy dump prints them; the
   backend sets values by ID internally, titles are a lookup layer).
