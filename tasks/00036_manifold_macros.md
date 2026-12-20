@@ -90,7 +90,9 @@ chain_036_v0 --out manifold_risers_aug.png.
   law would mis-trim the compass basin by design. R6 per-island (later
   host-side) compensation validated on real distinct basins, not just a
   k=2 control split. Artifact reports/x3_union_v1/ (x3_clusters.json +
-  x3_clusters_map.png; walks in reports/x2_walk_{tdr,compass,cma}_v1/).
+  x3_clusters_map.png; A/B of the 11.5313 champion (walk prop070) vs
+  11.8642 in ab_115313.mp3; walks in reports/x2_walk_{tdr,compass,cma}
+  _v1/; seed self-verifies exact both: compass 12.0310, cma 11.8642).
   Next: X3 host-side trim integration (apply per-cluster law at render
   time), then H2, 00042.
 Family integration: **docs/MATCH_FAMILY.md** - shared substrate (F1-F4 core,
