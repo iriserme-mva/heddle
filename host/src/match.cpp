@@ -332,7 +332,9 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
-    if (!haveSource || !haveChain) { usage(); return 2; }
+    // 00036 D1: dump mode (--dump-features) needs only --folder; source/chain
+    // are optional there (the dump exits before any chain/render machinery).
+    if (a.dumpFeatures.empty() && (!haveSource || !haveChain)) { usage(); return 2; }
     if (!haveRef && !haveFolder) {
         std::fprintf(stderr, "heddle-match: a target is required: --ref r.wav and/or --folder dir\n");
         return 2;
@@ -353,8 +355,15 @@ int main(int argc, char** argv) {
     int srcCh = 0, refCh = 0;
     int64_t srcTotal = 0, refTotal = 0;
     std::string err;
-    if (!readWavPlanar(a.source, 2, &srcData, &srcRate, &srcCh, &srcTotal, &err)) return fail(err);
-    if (srcTotal <= 0) return fail("source is empty: " + a.source);
+    if (!a.dumpFeatures.empty() && !haveSource) {
+        // 00036 D1: folder-only dump - the density/feature config needs a
+        // sample rate (scfgDens.sampleRate); 44.1 kHz is every corpus so
+        // far. Folder rates are still reported min-max by the scan.
+        srcRate = 44100.0;
+    } else {
+        if (!readWavPlanar(a.source, 2, &srcData, &srcRate, &srcCh, &srcTotal, &err)) return fail(err);
+        if (srcTotal <= 0) return fail("source is empty: " + a.source);
+    }
     if (haveRef) {
         if (!readWavPlanar(a.ref, 2, &refData, &refRate, &refCh, &refTotal, &err)) return fail(err);
         if (refTotal <= 0) return fail("reference is empty: " + a.ref);
