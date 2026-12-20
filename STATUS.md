@@ -17,6 +17,26 @@ current after every session** — last section first.
 - Tree clean after this commit. PUSH PENDING (cron cannot push; an
   attended turn pushes).
 
+## 0.1.46 shipped: HeddleInstrument + morph remote bundled (2026-12-20)
+
+- ✅ **0.1.46 shipped** — MSI 32,403,456 B (sha 2bde5dd3985b…), 7z
+  23,990,806 B (sha 7d944cdc045d…), build `0ae0b1f`. Carries: host/render/
+  proxy/match, HeddleControl (MORPH PRESETS), HeddleRack, **HeddleInstrument
+  (new — 00046: instrument plugin form, output-only buses, acceptsMidi,
+  ringIn silence)**, probe/smoke, loader, skills, **bin/morph_remote.py**.
+- Verification sweep on fresh binaries: synth_note_e2e ALL PASS; staged
+  Control carries MORPH PRESETS + Instrument identity strings confirmed;
+  core suite unchanged since 4540/4540 (no core-source edits this cycle).
+- Ship-robustness: make_ship_pkg stale-rebuild list now covers ALL THREE
+  VST3 targets (control/rack/instrument — the 0.1.45 near-miss); bump
+  version list includes the instrument CMakeLists (9th location).
+- docs/USAGE.md: usage examples (host flags, match command with pitfalls,
+  morph via remote + presets, all four plugin forms, field-test checklist).
+- Density integration (00047): champion re-scored vs augmented 102-point
+  model = 8.8355 (2.35th pct) vs 12.8575 (12.46th pct) pure-family.
+- Cloud v1: 65/65 renders audited (00047 doc); families/risers_aug =
+  37 family + 65 cloud, feed-ready via --folder.
+
 ## 0.1.45 shipped: morph user surface (00045) — HeddleControl MORPH PRESETS (2026-12-18)
 
 - ✅ **0.1.45 (`332e2ec`) shipped** — MSI 29,487,104 B, 7z 21,247,305 B
