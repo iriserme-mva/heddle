@@ -3,8 +3,10 @@
 Status: **v4 SUCCESS (2026-12-20)** - every pre-registration met:
 initial 17.9001 (61.90th pct, inside spread) -> final 12.6935
 (9.52nd percentile, BELOW the 16.5792 style-core line), -29.1%. First
-FX-tool-family style match on a held-out source. Gap-corrected
-replication in flight (proc_644e9baaadd8, --eval-gap-sec 2.0).
+FX-tool-family style match on a held-out source. Replication arc
+CLOSED: theta0 initial bit-identical across 5 runs; true cma match
+(rng 202) -> **11.8642** new single-run best; every final inside
+style-core; verdict ROBUST (details below).
 User directive 2026-12-15: "think of creative power you can get, eg
 make a track matching my style (soundcloud.com/anp_music/mind-palace),
 or match mine and yours then to greatest hist of next year ;)" - vision
@@ -250,6 +252,23 @@ family's drier central tendency. Wrong tool family, correctly executed.
   good solutions, consistent with the sweep's top-5 cluster. TRUE
   protocol match (--optimizer cma --rng-seed 202, same budget/structure)
   launched as repl202cma -> its final is the clean cma-vs-cma number.
+- **TRUE PROTOCOL-MATCHED REPLICATION RESULT (repl202cma: cma / rng 202
+  / 1200-2 / gap 0 - exact original structure):** initial 17.9001
+  bit-identical (5th determinism confirmation); final **11.8642** (best
+  seed 0; seed 1 12.1899, converged at 1173 evals) = NEW single-run
+  best at this budget, better than the original 12.6935 (same
+  optimizer+budget, fresh rng). Nearest mp10_ex0 z-L2 23.597. A THIRD
+  distinct near-core basin (Threshold 0.686, Soft Knee 0.643, B3 Gain
+  0.945) - multiple good solutions confirmed.
+- **REPLICATION ARC CLOSED - FINAL VERDICT:** theta0 initial 17.9001
+  bit-identical across FIVE runs (cma/compass x rng 101/202 x gap 0/2 x
+  budgets 1200/10100). Finals: 12.6935 (cma/101) / 11.8642 (cma/202) /
+  12.0310 (compass/202) / 13.1006 (compass-gap2/s2) / 12.6621 (sweep
+  best of 101) / 12.4520 (X2 walk, 121 evals) - ALL inside the
+  style-core (<=16.5792). cma rng-spread at 1200 budget: 12.69 vs
+  11.86 (~+-0.4 run noise) - the original was the pessimistic draw.
+  v4 SUCCESS verdict: ROBUST. A/B delivered: mp4_compare_repl202cma.mp3
+  (target|raw|12.6935 champion|11.8642 new best).
 - Backlog (small): --params "slot:#ID" passthrough for title-less params
   (VST3 param IDs are stable ints - the proxy dump prints them; the
   backend sets values by ID internally, titles are a lookup layer).
