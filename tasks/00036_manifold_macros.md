@@ -68,6 +68,31 @@ chain_036_v0 --out manifold_risers_aug.png.
   n-per-local-dim = 4.1 / 6.5 - the union cloud (360 pts) is what makes
   per-cluster laws statistically meaningful. 2-D projections are
   viewing-only, per guidance.
+- **X3 v2 RESULT (2026-12-20, multi-basin union, x3_clusters.py
+  --walk-multi):** three 120-pt basin walks unioned to a 360-pt cloud -
+  original/tdr basin (seed repl202, best 12.4520), compass basin
+  (repl202 rng202, best 11.8205), cma basin (repl202cma rng303, best
+  **11.5313** = new walk best, same eval-gap-0 conditions); 120/120
+  rendered, rejected=0, all 360 pts inside boundary 24.249. k=2 split:
+  the COMPASS basin separates as its own cluster (n=120, cost
+  11.82-16.26, med 13.00) while tdr+cma merge (n=240, cost 11.53-21.57,
+  med 13.86) - REAL basin structure at union scale, but silhouette only
+  -0.006 in BOTH theta14 and UMAP(10) (vs -0.017 single-cloud): basins
+  are shallow connected regions, not discrete islands - the continuity
+  verdict is refined, not overturned. Local dim p76 = 9.12 / 9.10 (~9 of
+  14 axes; 10x-sample cap active for island 1), n-per-axis 26.7 / 13.3
+  -> per-cluster laws now statistically meaningful (the union's purpose).
+  Truncated-law recon err mean/max: 0.026/0.059 (island 0), 0.019/0.043
+  (island 1). PER-ISLAND LOUDNESS SIGNATURES DIVERGE HARDER at union
+  scale - island 0 B3 Gain +0.73 dominates (matches pooled +0.83);
+  island 1 (compass) B3 Gain only +0.16, carried instead by B2 Gain
+  -0.26 / B4 Gain +0.24 / B1 Gain +0.20: a single pooled compensation
+  law would mis-trim the compass basin by design. R6 per-island (later
+  host-side) compensation validated on real distinct basins, not just a
+  k=2 control split. Artifact reports/x3_union_v1/ (x3_clusters.json +
+  x3_clusters_map.png; walks in reports/x2_walk_{tdr,compass,cma}_v1/).
+  Next: X3 host-side trim integration (apply per-cluster law at render
+  time), then H2, 00042.
 Family integration: **docs/MATCH_FAMILY.md** - shared substrate (F1-F4 core,
 E1-E4 engines), what changes after integration, build order, risk register.
 
