@@ -199,6 +199,16 @@ family's drier central tendency. Wrong tool family, correctly executed.
   A/B delivered: mp4_compare.mp3 (target | raw | initial(theta0) |
   best; -18 dBFS sections; initial rendered via heddle-render on the
   -9.0067 dB pre-gained source = match operating point).
+- **v4 REPLICATION s2 (gap-corrected, completed 15:36):** initial
+  17.9001 - BIT-IDENTICAL to the original (theta0 deterministic);
+  final **13.1006** vs original 12.6935 (+0.41). Both finals sit
+  inside the style-core region (< 16.5792); the eval-gap shifts the
+  measured landscape slightly (TDR comp state memory) but no verdict
+  changes. s101 still running. Repo-hygiene note: the relaunch
+  orchestrator ran match with CWD=repo-root, dropping report.md/
+  matched.json there (and clobbering the tracked 00042 verdict
+  artifact); style_run_v4.py now sets cwd=OUTDIR, s2's report is
+  salvaged as mp4_tdr_s2_report.md, artifact restored from 4d77454.
 - Backlog (small): --params "slot:#ID" passthrough for title-less params
   (VST3 param IDs are stable ints - the proxy dump prints them; the
   backend sets values by ID internally, titles are a lookup layer).

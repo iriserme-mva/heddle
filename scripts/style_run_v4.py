@@ -59,7 +59,8 @@ def main():
         log = open(os.path.join(ROOT, "scratch", "v4_%s.log" % stem), "w")
         print("launch", stem, "seed", seed, flush=True)
         procs.append((stem, subprocess.Popen(cmd, stdout=log,
-                                             stderr=subprocess.STDOUT)))
+                                             stderr=subprocess.STDOUT,
+                                             cwd=OUTDIR)))  # CWD=reports dir: match drops report.md/matched.json there, never repo-root
     rc = 0
     for stem, p in procs:
         r = p.wait()
