@@ -204,3 +204,32 @@ family's drier central tendency. Wrong tool family, correctly executed.
   backend sets values by ID internally, titles are a lookup layer).
   Not needed for TDR; useful for Surge-FX-style surfaces IF their
   unnamed dims ever gain semantics (blind dims stay unmanaged regardless).
+- **v4 GAP-CORRECTED REPLICATION collected (2026-12-20 ~15:53, watchdog
+  triage of the stale workstate; spawning session's turn had ended, the
+  completion-notify was orphaned):**
+  - **s2 run = the true replication** (original design - 2 seeds x 600
+    evals - plus --eval-gap-sec 2.0). DONE 15:36: initial 17.9001
+    (identical - theta0 deterministic) -> final **13.1006** (seed 1 best;
+    seed 0: 13.1175) vs original 12.6935 / 12.8417. **Gap effect: +0.41
+    (+3.2%) on the best final** - still ~21% below the style-core line
+    16.5792; every pre-registration holds with the release-tail fix.
+    Nearest family member mp10_ex0.wav, z-L2 23.6545 (original 24.056,
+    marginally closer). s2 theta differs from the original theta (Ratio
+    0.62 vs 0.00, Attack 0.16 vs 0.91, Soft Knee 0.46 vs 0.09) at
+    comparable cost = a second local optimum of the same density, not a
+    regression. **Verdict: v4 SUCCESS is robust to the eval-gap
+    correction; not materially different -> A/B mp4_compare.mp3 stands,
+    no re-delivery needed.**
+  - **Semantics note (pitfall):** `--seeds N` is a COUNT of restarts that
+    splits --max-evals (s2 log: "optimizer=compass seeds=2" -> seed lines
+    0+1, 600 evals each), NOT a seed value. The s101 run is therefore
+    101 restarts x ~12 evals - a restart-robustness sweep, not a
+    single-seed replication; its per-seed finals are under-optimized by
+    construction. Still running at collection time (CPU-active; the log
+    stays empty until exit due to block buffering). Collect
+    mp4_tdr_s101.* when it lands and judge it as a sweep (spread of
+    restart finals), not against 12.6935.
+  - Repo at collection: HEAD 178a0b5 == origin/main - everything pushed.
+    The workstate's "pending push 85888c2/6fd84fa" note was stale: both
+    hashes exist as objects but are no longer in main's history
+    (rewritten/squashed away; their content is in 5db95de/178a0b5).
