@@ -28,6 +28,8 @@ def locs(old, new):
          f"project(heddle_core VERSION {new} "),
         ("host/heddle_rack/CMakeLists.txt",
          f'VERSION "{old}"', f'VERSION "{new}"'),
+        ("host/heddle_instrument/CMakeLists.txt",
+         f'VERSION "{old}"', f'VERSION "{new}"'),
         ("host/heddle_control/CMakeLists.txt",
          f'VERSION "{old}"', f'VERSION "{new}"'),
         ("host/test_plugin/CMakeLists.txt",
